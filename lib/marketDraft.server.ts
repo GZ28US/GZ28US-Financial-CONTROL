@@ -56,7 +56,10 @@ async function claude(content: any[], maxTokens = 1200): Promise<{ text: string;
       headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY || '', 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content }] }) })
     const j: any = await res.json().catch(() => null)
-    if (res.ok) return { text: (j?.content || []).map((c: any) => c.text || '').join(''), model }
+    if (res.ok) {
+      if (j?.stop_reason === 'max_tokens') throw new Error(`IA: resposta cortada no limite (${model}, max_tokens ${maxTokens})`)
+      return { text: (j?.content || []).map((c: any) => c.text || '').join(''), model }
+    }
     last = `${model}: ${res.status} ${String(j?.error?.message || '').slice(0, 120)}`
     if (!/model|not_found/i.test(last)) break   // only an unknown model falls through to the next one
   }
@@ -79,9 +82,9 @@ Look at the photos (front, back, the label or part-number sticker, any damage). 
  "warnings": ["anything the human must check: unreadable label, possible damage, missing parts, uncertain fitment…"]}`
   const content: any[] = o.photoUrls.slice(0, 8).map(url => ({ type: 'image', source: { type: 'url', url } }))
   content.push({ type: 'text', text: prompt })
-  const { text, model } = await claude(content)
+  const { text, model } = await claude(content, 4000)   // 1200 cut the JSON in the middle on the 1st live test (28/11)
   const m = text.match(/\{[\s\S]*\}/)
-  if (!m) throw new Error(`IA não devolveu JSON (${model}): ${text.replace(/s+/g, ' ').slice(0, 300)}`)
+  if (!m) throw new Error(`IA não devolveu JSON (${model}): ${text.replace(/\s+/g, ' ').slice(0, 300)}`)
   const d = JSON.parse(m[0])
   const clean = (s: unknown) => (s == null || String(s).trim() === '' || /^null$/i.test(String(s))) ? null : String(s).trim()
   return { model, draft: { title: String(d.title || o.inventoryDesc).slice(0, 80), description: String(d.description || '').replace(/(\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/g, '').trim(),
