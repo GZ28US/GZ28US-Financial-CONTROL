@@ -1,6 +1,6 @@
 // /ca/api/income-charge — COBRAR VIA STRIPE a partir de uma renda em aberto (28/11/2026; lib/incomeCharge.server.ts). HUMAN staff login only.
 //   GET  ?invoice=<id>                                → os links (vivos, pagos, velhos) das rendas da invoice + os repasses
-//   POST {action:'create', income_id, scope:'PIX'|'CARD'} → Payment Link de uso único com gross-up (o mesmo link se já existe igual)
+//   POST {action:'create', income_id, scope:'ANY'|'CARD'} (ANY = Pix + cartão) → Payment Link de uso único com gross-up (o mesmo link se já existe igual)
 //   POST {action:'void', attempt_id}                  → desativa o link
 //   POST {action:'adopt', income_id, ref}             → liga um link feito no painel (plink_… ou URL buy.stripe.com) a esta renda
 // Nada aqui manda mensagem: o link aparece na tela e quem envia é o Márcio.
@@ -27,8 +27,8 @@ export async function POST(req: NextRequest) {
   const db = serviceDb()
   try {
     if (b.action === 'create') {
-      const scope = b.scope === 'CARD' ? 'CARD' : b.scope === 'PIX' ? 'PIX' : null
-      if (!scope) return bad('scope = PIX | CARD')
+      const scope = b.scope === 'CARD' ? 'CARD' : b.scope === 'ANY' ? 'ANY' : null
+      if (!scope) return bad('scope = ANY | CARD')
       return NextResponse.json({ ok: true, attempt: await createIncomeLink(db, String(b.income_id || ''), scope, staff.email) })
     }
     if (b.action === 'void') return NextResponse.json({ ok: true, voided: await voidLink(db, String(b.attempt_id || ''), 'voided on screen', staff.email) })

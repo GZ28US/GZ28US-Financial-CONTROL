@@ -1,6 +1,6 @@
 'use client'
-// COBRAR VIA STRIPE numa renda (28/11/2026; /api/income-charge). Renda em aberto: «PIX LINK» / «CARD LINK» geram um Payment Link de uso único
-// com gross-up (o líquido = o valor em aberto); o link aparece com COPY e WHATSAPP (abre o WhatsApp do Márcio com o texto — quem envia é ele).
+// COBRAR VIA STRIPE numa renda (28/11/2026; /api/income-charge). Renda em aberto: «STRIPE PIX/CARD» gera o link de uso único (/ca/pay/…;
+// Pix + cartão, gross-up pela pior taxa = cartão estrangeiro: o líquido nunca fica abaixo do valor em aberto); o link aparece com COPY e WHATSAPP (abre o WhatsApp do Márcio com o texto — quem envia é ele).
 // Renda paga pelo Stripe: bruto − tarifa = líquido · disponível no Stripe em · repassado à Regions em (payout).
 import { useEffect, useState } from 'react'
 import { BASE_PATH, formatUSD } from '@/lib/utils'
@@ -78,22 +78,19 @@ export default function IncomeStripe({ invoiceId, incomeId, isPaid }: { invoiceI
       {anomaly && <p className="text-sm text-red-400 font-bold">⚠ pagamento Stripe NÃO baixado (anomalia) — {formatUSD(anomaly.amount_cents / 100)}: conferir em ADM › PAYMENTS</p>}
       {live ? (
         <div className="flex flex-wrap gap-2 items-center">
-          <span className="text-sm text-sky-300">🔗 {live.link_scope === 'CARD' ? 'cartão' : live.link_scope === 'PIX' ? 'Pix' : 'link'} {formatUSD(live.amount_cents / 100)} → líquido {formatUSD(Number(live.expected_net || 0))}</span>
+          <span className="text-sm text-sky-300">🔗 {live.link_scope === 'CARD' ? 'cartão' : 'Pix / cartão'} {formatUSD(live.amount_cents / 100)} → líquido {formatUSD(Number(live.expected_net || 0))}</span>
           <button onClick={async () => { await navigator.clipboard.writeText(live.url || ''); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
             className="bg-sky-800 hover:bg-sky-700 px-2 py-0.5 rounded-lg text-xs font-bold">{copied ? '✓ COPIED' : 'COPY'}</button>
-          <a href={`https://wa.me/?text=${encodeURIComponent(`Link de pagamento GZ28 (${live.link_scope === 'CARD' ? 'cartão' : 'Pix'}, ${formatUSD(live.amount_cents / 100)} — o valor aparece em reais na tela de pagamento): ${live.url}`)}`}
+          <a href={`https://wa.me/?text=${encodeURIComponent(`Link de pagamento GZ28 (${live.link_scope === 'CARD' ? 'cartão' : 'Pix ou cartão'}, ${formatUSD(live.amount_cents / 100)} — o valor aparece em reais na tela de pagamento): ${live.url}`)}`}
             target="_blank" rel="noopener noreferrer" className="bg-green-800 hover:bg-green-700 px-2 py-0.5 rounded-lg text-xs font-bold">WHATSAPP</a>
           <button disabled={busy} onClick={() => { if (confirm('Desativar este link no Stripe?')) post({ action: 'void', attempt_id: live.id }) }}
             className="bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded-lg text-xs font-bold">✕</button>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2 items-center">
-          <button disabled={busy} onClick={() => post({ action: 'create', income_id: incomeId, scope: 'PIX' })}
-            title="Payment Link de uso único, só Pix, com a tarifa (3,5%) somada: o líquido = este valor"
-            className="bg-teal-800 hover:bg-teal-700 disabled:opacity-60 px-2 py-0.5 rounded-lg text-xs font-bold">{busy ? '…' : 'STRIPE PIX'}</button>
-          <button disabled={busy} onClick={() => post({ action: 'create', income_id: incomeId, scope: 'CARD' })}
-            title="Payment Link de uso único, só cartão, com a tarifa do pior cartão (estrangeiro, 4,4% + 0,30) somada"
-            className="bg-indigo-800 hover:bg-indigo-700 disabled:opacity-60 px-2 py-0.5 rounded-lg text-xs font-bold">STRIPE CARD</button>
+          <button disabled={busy} onClick={() => post({ action: 'create', income_id: incomeId, scope: 'ANY' })}
+            title="Link de uso único: Pix ou cartão (em reais na tela do cliente). Tarifa somada pela pior forma (cartão estrangeiro, 4,4% + 0,30): o líquido nunca fica abaixo deste valor"
+            className="bg-teal-800 hover:bg-teal-700 disabled:opacity-60 px-2 py-0.5 rounded-lg text-xs font-bold">{busy ? '…' : 'STRIPE PIX/CARD'}</button>
           <button disabled={busy} onClick={() => { const ref = prompt('Link já feito no painel do Stripe para esta renda (plink_… ou https://buy.stripe.com/…):'); if (ref) post({ action: 'adopt', income_id: incomeId, ref }) }}
             className="text-xs text-gray-400 hover:text-gray-200 underline">link existente</button>
         </div>

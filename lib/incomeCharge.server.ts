@@ -1,10 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // SERVER-ONLY — COBRAR VIA STRIPE a partir de uma RENDA EM ABERTO (Márcio 28/11/2026, via CC Sidney: «redondíssimo» no app).
 //
-// • Um link por renda: /ca/pay/<attempt> → Checkout Session do Stripe (links do painel adotados seguem como Payment Link), PIX ou CARTÃO (nunca os dois no mesmo link),
+// • Um link por renda: /ca/pay/<attempt> → Checkout Session do Stripe (links do painel adotados seguem como Payment Link): Pix + cartão, ou só cartão,
 //   com GROSS-UP para o líquido = valor em aberto («não quero receber nem 1 centavo a menos»). Taxas MEDIDAS na nossa conta:
-//   Pix 2% + 1,5% internacional (amostra SEMA 25/11); cartão estrangeiro 2,9% + 0,30 + 1,5% (pior caso de cartão; Afterpay/Klarna ficam
-//   fora porque o link de cartão aceita SÓ card). Adaptive Pricing mostra em BRL ao cliente; o câmbio é dele.
+//   Pix 2% + 1,5% internacional (amostra SEMA 25/11); cartão estrangeiro 2,9% + 0,30 + 1,5% = a PIOR taxa oferecida, e é por ela o gross-up
+//   («independente da condição que ele escolher»). Afterpay/Klarna/Affirm ficam fora. Adaptive Pricing mostra em BRL ao cliente; o câmbio é dele.
 // • O link vive em payment_attempts (LINK_ACTIVE). O webhook (checkout.session.completed) baixa a renda pelo LÍQUIDO real
 //   (book_income_charge): bruto ≠ esperado, renda já paga ou link velho → PAYMENT_ANOMALY, nada baixado no escuro.
 // • Link velho: renda mudou de valor / foi paga por outro canal / saiu → o gatilho do banco põe LINK_VOID; sweepVoidLinks() desativa no Stripe.
@@ -17,20 +17,22 @@ import { stripeClient, stripeMode } from './stripe.server'
 import { orlandoDay } from './orlando'
 import { PUBLIC_BASE } from './quoteDoc.server'
 
-export type LinkScope = 'PIX' | 'CARD'
+// ANY = Pix + cartão + Link (o cliente BR vê o Pix pelo Adaptive Pricing); CARD = só cartão. Pix SÓ é impossível em USD (Stripe 28/11/2026:
+// «pix only supports brl» no Payment Link; «no valid payment method types» na Session sem cartão). Os dois cobram pela PIOR taxa oferecida.
+export type LinkScope = 'ANY' | 'CARD'
 const cents = (n: number) => Math.round(n * 100)
 const rc = (x: number) => Math.round(x)   // fee components are rounded to the cent each (measured: 275,00 → 5,50 + 4,13)
 const cap = (s: string, n: number) => String(s || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n)
 
 // worst-case fee (cents) of a gross amount (cents) for the scope
 export function feeCents(grossCents: number, scope: LinkScope): number {
-  if (scope === 'PIX') return rc(grossCents * 0.02) + rc(grossCents * 0.015)
+  void scope   // the worst method on either link is a foreign card: 2,9% + 0,30 + 1,5% (Pix costs 3,5%: paying by Pix leaves GZ28 a little MORE)
   return rc(grossCents * 0.029) + 30 + rc(grossCents * 0.015)
 }
 // the smallest gross whose net after the worst-case fee is ≥ the open amount
 export function grossCentsFor(netUsd: number, scope: LinkScope): number {
   const want = cents(netUsd)
-  let g = scope === 'PIX' ? Math.floor(want / 0.965) : Math.floor((want + 30) / 0.956)
+  let g = Math.floor((want + 30) / 0.956)
   while (g - feeCents(g, scope) < want) g++
   return g
 }
@@ -49,7 +51,7 @@ async function openIncome(db: SupabaseClient, incomeId: string) {
 
 // ── CREATE ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // 28/11/2026: Pix só existe em BRL e o Payment Link não exclui meios — o link do cliente é do APP (/ca/pay/<attempt>): cada abertura usa
-// (ou abre) UMA Checkout Session válida por 23 h, SÓ Pix (excluded_payment_method_types) ou SÓ cartão, com Adaptive Pricing (BRL na tela).
+// (ou abre) UMA Checkout Session válida por 23 h: cartão + Link + Pix (BNPL e afins excluídos) ou SÓ cartão, com Adaptive Pricing (BRL na tela).
 export const payUrl = (attemptId: string) => `${PUBLIC_BASE}/pay/${attemptId}`
 export async function createIncomeLink(db: SupabaseClient, incomeId: string, scope: LinkScope, actor: string) {
   const mode = stripeMode(); if (!mode) throw new Error('Stripe não configurado')
@@ -82,8 +84,8 @@ export async function createIncomeLink(db: SupabaseClient, incomeId: string, sco
   return upd
 }
 
-// every method the account may show, except Pix — the PIX link offers Pix ONLY (the gross-up is Pix's 3,5%)
-const NOT_PIX = ['card', 'cashapp', 'amazon_pay', 'us_bank_account', 'afterpay_clearpay', 'klarna', 'affirm', 'zip', 'paypal', 'crypto', 'boleto', 'alipay', 'wechat_pay',
+// methods that cost MORE than a foreign card (BNPL) or make no sense for a BR client — never offered on an income link
+const EXCLUDED = ['cashapp', 'amazon_pay', 'us_bank_account', 'afterpay_clearpay', 'klarna', 'affirm', 'zip', 'paypal', 'crypto', 'boleto', 'alipay', 'wechat_pay',
   'revolut_pay', 'samsung_pay', 'kakao_pay', 'naver_pay', 'payco', 'kr_card', 'sunbit']
 
 // the client opens /ca/pay/<id> → the session to redirect to (reused while it has > 30 min), or why there is none
@@ -115,7 +117,7 @@ export async function openPaySession(db: SupabaseClient, attemptId: string): Pro
     expires_at: exp,
   }
   if (a.link_scope === 'CARD') params.payment_method_types = ['card']
-  else params.excluded_payment_method_types = NOT_PIX
+  else params.excluded_payment_method_types = EXCLUDED
   const s = await stripe.checkout.sessions.create(params as Stripe.Checkout.SessionCreateParams, { idempotencyKey: `pay:${a.id}:${Math.floor(Date.now() / 600e3)}` })
   // the previous session (if any) is closed so only ONE can ever be paid
   if (a.checkout_session_id && a.checkout_session_id !== s.id) { try { await stripe.checkout.sessions.expire(a.checkout_session_id) } catch { /* already closed */ } }
