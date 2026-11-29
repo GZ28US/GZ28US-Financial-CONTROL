@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { streamDb } from '@/lib/stream.server'
 import { getMailAuth, freshAccessToken, mailProvider } from '@/lib/streamMail.server'
 import { watchBounce, findBounce, isOutboundSpamBlock, type Bounce } from '@/lib/mailBounce.server'
+import { NEW_MAIL_SLOT, gmailBounce } from '@/lib/mailOut.server'
 
 // Envio de e-mail pelas caixas do Márcio, com anexo. Mesma chave de leitura das
 // outras rotas de correio; o token do Graph nunca sai do servidor.
 //
 // POST { key, slot?, to[], cc?[], subject, body, replyTo?, attachments?[{name,contentType,base64}] }
+// Sem `slot`: conversa nova → Gmail (slot 4); resposta (`replyTo`) → caixa 1.
 //
 // Com `replyTo` (id da mensagem) a resposta entra na MESMA thread — o Graph cria
 // o rascunho de resposta, a gente troca o corpo, pendura os anexos e envia.
@@ -24,7 +26,7 @@ import { watchBounce, findBounce, isOutboundSpamBlock, type Bounce } from '@/lib
 // reenviada uma vez (`resent:true`) e vigiada de novo. Qualquer devolução que sobre sai na resposta em `bounced`; se ninguém
 // recebeu, a rota responde 502 com o motivo — `ok:true` deixou de significar «o Graph aceitou» e passou a significar «saiu e
 // não voltou». Devolução parcial ou de outro tipo (endereço inexistente) NÃO é reenviada: reenviar duplicaria para quem recebeu.
-// `bounceWait:false` no corpo pula a espera. Caixa Google não passa por aqui.
+// `bounceWait:false` no corpo pula a espera. Caixa Google (29/11/2026): confere a devolução na própria thread (gmailBounce), sem reenvio.
 // SÓ CONFERIR, SEM ENVIAR: POST { key, slot, checkBounce: { since, until?, recipients[], subject? } } → { bounce } (ou null).
 
 export const dynamic = 'force-dynamic'
@@ -97,7 +99,17 @@ async function gmailSend(auth: any, b: any, to: string[], cc: string[]): Promise
   })
   const sent = await r.json().catch(() => null)
   if (!r.ok || !sent?.id) return NextResponse.json({ error: sent?.error?.message || 'gmail send falhou' }, { status: 502 })
-  return NextResponse.json({ ok: true, account: auth.account, provider: 'gmail', threaded: !!threadId, attachments: atts.length, id: sent.id, threadId: sent.threadId })
+  const base = { account: auth.account, provider: 'gmail', threaded: !!threadId, attachments: atts.length, id: sent.id, threadId: sent.threadId, to, cc }
+  if (b.bounceWait === false) return NextResponse.json({ ok: true, ...base, bounce_checked: false })
+  // DEVOLUÇÃO (29/11/2026): o aviso do mailer-daemon do Gmail entra na mesma thread; ~16 s de espera, como na caixa Outlook. Sem reenvio.
+  const w = await gmailBounce(tk.access_token, sent.threadId, sent.id)
+  if (!w.checked) return NextResponse.json({ ok: true, ...base, bounce_checked: false, warning: 'sent, but the bounce check could not read the thread: ' + w.error })
+  if (!w.bounce) return NextResponse.json({ ok: true, ...base, bounce_checked: true })
+  const everyone = [...to, ...cc].map(x => x.toLowerCase())
+  const failed = w.bounce.failed.map(x => x.toLowerCase())
+  const all = !failed.length || everyone.every(x => failed.includes(x))
+  if (all) return NextResponse.json({ error: 'bounced — nobody received it: ' + w.bounce.reason, ...base, bounce_checked: true, bounced: [w.bounce] }, { status: 502 })
+  return NextResponse.json({ ok: true, ...base, bounce_checked: true, bounced: [w.bounce], warning: 'delivery failed for: ' + w.bounce.failed.join(', ') + ' — ' + w.bounce.reason })
 }
 
 export async function POST(req: NextRequest) {
@@ -125,7 +137,9 @@ export async function POST(req: NextRequest) {
   }
 
   const db = streamDb()
-  const slot = Number(b.slot) || 1
+  // CAIXA PADRÃO (29/11/2026, Márcio: «option 2»): conversa NOVA sem `slot` sai pelo Gmail (slot 4) — o Hotmail devolve «5.7.501 Spam abuse
+  // detected from IP range» de forma intermitente. Com `replyTo` sem `slot`, continua a caixa 1 (a thread mora lá); `slot` explícito sempre vence.
+  const slot = Number(b.slot) || (b.replyTo ? 1 : NEW_MAIL_SLOT)
   const auth = await getMailAuth(db, slot)
   if (!auth) return NextResponse.json({ error: 'slot sem autenticação' }, { status: 404 })
 

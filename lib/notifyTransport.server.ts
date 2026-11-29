@@ -7,7 +7,7 @@
 //     resend without `mentions` on a field refusal). The house signature is applied BEFORE this layer (lib/waSignature.ts,
 //     the same rule /api/whatsapp applies). Every attempt — sent or refused — leaves a `wa_send_log` row, like the route does
 //     (enviaUltra itself logs nothing). The OTP message passes its own `logHead`, so the code never lands in the log.
-//   • e-mail → Microsoft Graph /me/sendMail on mailbox slot 1 (the token path of lib/streamMail.server.ts) — the sender the
+//   • e-mail → Gmail, mailbox slot 4 (lib/mailOut.server.ts; until 29/11/2026 it was Graph /me/sendMail on slot 1) — the sender the
 //     switchboard already used for client e-mails.
 // Both are lazy-imported: loaded only when a message really goes out.
 import { createClient } from '@supabase/supabase-js'
@@ -28,7 +28,6 @@ async function waLog(row: { destination: string; kind: string; body_head: string
   } catch { /* the log never brings a send down */ }
 }
 
-const G = 'https://graph.microsoft.com/v1.0'
 
 export const realTransport: Transport = {
   name: 'real',
@@ -41,17 +40,10 @@ export const realTransport: Transport = {
     return { ok: r.ok, error, status: r.status, id }
   },
   async email(m) {
-    const { getMailAuth, freshAccessToken } = await import('./streamMail.server')
+    // 29/11/2026: conversa nova sai pelo Gmail (lib/mailOut.server.ts) — o Hotmail devolve «5.7.501» de forma intermitente
+    const { sendNewMail } = await import('./mailOut.server')
     const { streamDb } = await import('./stream.server')
-    const mdb = streamDb()
-    const auth = await getMailAuth(mdb, 1)
-    if (!auth?.refresh_token) return 'mailbox not connected'
-    const token = await freshAccessToken(mdb, auth)
-    if (!token) return 'mail token refresh failed'
-    const r = await fetch(`${G}/me/sendMail`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: { subject: m.subject, body: { contentType: 'HTML', content: m.html }, toRecipients: [{ emailAddress: { address: m.to } }],
-        attachments: m.attachments.map(a => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: a.name, contentType: 'application/pdf', contentBytes: a.base64 })) }, saveToSentItems: true }) })
-    return r.ok ? null : `graph ${r.status}: ${(await r.text()).slice(0, 200)}`
+    return sendNewMail(streamDb(), { to: m.to, subject: m.subject, html: m.html, attachments: m.attachments.map(x => ({ name: x.name, contentType: 'application/pdf', base64: x.base64 })) })
   },
 }
 

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from 'next/server'
 import { streamDb } from '@/lib/stream.server'
-import { getMailAuth, freshAccessToken } from '@/lib/streamMail.server'
+import { sendNewMail } from '@/lib/mailOut.server'
 import { requireUser, sendKeyOk } from '@/lib/apiAuth.server'
 import { clientSpeaksPortuguese } from '@/lib/utils'
 import { requireStaff } from '@/lib/auth.server'
@@ -34,7 +34,6 @@ import { buildPortalMail, isPortalMailKind, PORTAL_MAIL_KINDS } from '@/lib/quot
 
 export const dynamic = 'force-dynamic'
 
-const G = 'https://graph.microsoft.com/v1.0'
 const SITE = 'https://www.gz28us.com/ca'
 
 function emailHtml(o: { first: string; isPT: boolean; kind: 'car-photo' | 'client-form'; link: string }): { subject: string; html: string } {
@@ -106,24 +105,8 @@ export async function POST(req: NextRequest) {
     if (!pdf.ok) return NextResponse.json({ error: `pdf fetch failed (${pdf.status})` }, { status: 502 })
     const base64 = Buffer.from(await pdf.arrayBuffer()).toString('base64')
 
-    const auth2 = await getMailAuth(db, 1)
-    if (!auth2?.refresh_token) return NextResponse.json({ error: 'mailbox not connected' }, { status: 502 })
-    const token2 = await freshAccessToken(db, auth2)
-    if (!token2) return NextResponse.json({ error: 'mail token refresh failed' }, { status: 502 })
-    const r2 = await fetch(`${G}/me/sendMail`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token2}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: {
-          subject,
-          body: { contentType: 'HTML', content: html },
-          toRecipients: [{ emailAddress: { address: c.email } }],
-          attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: filename, contentType: 'application/pdf', contentBytes: base64 }],
-        },
-        saveToSentItems: true,
-      }),
-    })
-    if (!r2.ok) return NextResponse.json({ error: (await r2.text()).slice(0, 300) }, { status: 502 })
+    const err2 = await sendNewMail(db, { to: c.email, subject, html, attachments: [{ name: filename, contentType: 'application/pdf', base64 }] })
+    if (err2) return NextResponse.json({ error: err2 }, { status: 502 })
     return NextResponse.json({ ok: true, to: c.email, subject, attached: filename })
   }
   let clientRow: { name: string | null; email: string | null; country: string | null } | null = null
@@ -150,24 +133,8 @@ export async function POST(req: NextRequest) {
     kind, link,
   })
 
-  const auth = await getMailAuth(db, 1)
-  if (!auth?.refresh_token) return NextResponse.json({ error: 'mailbox not connected' }, { status: 502 })
-  const token = await freshAccessToken(db, auth)
-  if (!token) return NextResponse.json({ error: 'mail token refresh failed' }, { status: 502 })
-
-  const r = await fetch(`${G}/me/sendMail`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message: {
-        subject,
-        body: { contentType: 'HTML', content: html },
-        toRecipients: [{ emailAddress: { address: clientRow.email } }],
-      },
-      saveToSentItems: true,
-    }),
-  })
-  if (!r.ok) return NextResponse.json({ error: (await r.text()).slice(0, 300) }, { status: 502 })
+  const err = await sendNewMail(db, { to: clientRow.email, subject, html })
+  if (err) return NextResponse.json({ error: err }, { status: 502 })
   return NextResponse.json({ ok: true, to: clientRow.email, subject })
 }
 
@@ -178,18 +145,8 @@ async function portalMail(req: NextRequest, b: any) {
   const db = serviceDb()
   const m = await buildPortalMail(db, b.kind, id, { human: !!staff, attemptId: b?.attempt_id ? String(b.attempt_id) : null })
   if ('error' in m) return NextResponse.json({ error: m.error }, { status: m.status })
-  const mdb = streamDb()
-  const auth = await getMailAuth(mdb, 1)
-  if (!auth?.refresh_token) return NextResponse.json({ error: 'mailbox not connected' }, { status: 502 })
-  const token = await freshAccessToken(mdb, auth)
-  if (!token) return NextResponse.json({ error: 'mail token refresh failed' }, { status: 502 })
-  const r = await fetch(`${G}/me/sendMail`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: { subject: m.subject, body: { contentType: 'HTML', content: m.html }, toRecipients: [{ emailAddress: { address: m.to } }],
-      attachments: m.attachments.map(a => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: a.name, contentType: 'application/pdf', contentBytes: a.base64 })) }, saveToSentItems: true }),
-  })
-  if (!r.ok) return NextResponse.json({ error: (await r.text()).slice(0, 300) }, { status: 502 })
+  const errP = await sendNewMail(streamDb(), { to: m.to, subject: m.subject, html: m.html, attachments: m.attachments.map(a => ({ name: a.name, contentType: 'application/pdf', base64: a.base64 })) })
+  if (errP) return NextResponse.json({ error: errP }, { status: 502 })
   await db.rpc('doc_event', { p_invoice: m.invoiceId, p_revision: m.revisionId, p_kind: 'NOTIFIED', p_actor: staff ? 'STAFF' : 'SYSTEM', p_actor_id: staff?.email || 'send-key',
     p_payload: { kind: b.kind, channel: 'EMAIL', to: maskEmail(m.to), by_app: !!staff, attachments: m.attachments.map(a => a.name) } })
   return NextResponse.json({ ok: true, to: maskEmail(m.to), subject: m.subject, attached: m.attachments.map(a => a.name) })
