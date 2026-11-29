@@ -7,9 +7,9 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { formatUSD } from '@/lib/utils'
 import { usdBrlSpot, usdOf } from '@/lib/fx'
-import SeasonI94, { type I94 } from '@/components/SeasonI94'
+import SeasonI94, { type I94Row } from '@/components/SeasonI94'
 
-type Season = I94 & {
+type Season = {
   id: string
   season_code: string
   date_entry: string | null
@@ -146,6 +146,7 @@ export default function SeasonsPage() {
 
   const [staff, setStaff] = useState<StaffMember | null>(null)
   const [seasons, setSeasons] = useState<Season[]>([])
+  const [i94s, setI94s] = useState<Record<string, I94Row[]>>({})
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [loading, setLoading] = useState(true)
   const [confirmId, setConfirmId] = useState<string | null>(null)
@@ -211,6 +212,11 @@ export default function SeasonsPage() {
         .in('season_id', seasonIds)
 
       setExpenses(expenseData || [])
+      // I-94s of each stay (entry → change of status → extension), 28/11/2026
+      const { data: i94Data } = await supabase.from('season_i94s').select('*').in('season_id', seasonIds)
+      const m: Record<string, I94Row[]> = {}
+      for (const r of (i94Data || []) as (I94Row & { season_id: string })[]) (m[r.season_id] ||= []).push(r)
+      setI94s(m)
     }
 
     setLoading(false)
@@ -326,7 +332,7 @@ export default function SeasonsPage() {
                   <p className="text-lg text-gray-400">Entry: {formatDate(season.date_entry)}</p>
                   <p className="text-lg text-gray-400">Conclusion: {formatDate(season.date_conclusion)}</p>
                   <p className="text-lg text-gray-400">Days: {days}</p>
-                  <SeasonI94 season={season} />
+                  <SeasonI94 season={season} rows={i94s[season.id] || []} />
                   {/* Só a TAXA. Quem paga não se deduz da moeda (Márcio, 26/ago/2026):
                       uma taxa em reais pode ser paga por qualquer uma das empresas, e o
                       pagador só existe no PAID FROM do pagamento em si. */}
