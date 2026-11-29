@@ -103,13 +103,13 @@ export async function openPaySession(db: SupabaseClient, attemptId: string): Pro
   }
   const { inc, inv } = await openIncome(db, a.income_id)
   if (inc.paid_at) return { state: 'paid' }
-  const code = `US.${inv.invoice_code}`
+  const code = String(inv.invoice_code || "").startsWith("US.") ? String(inv.invoice_code) : `US.${inv.invoice_code}`
   const meta = { app: 'control-app', charge_kind: 'INCOME_CHARGE', attempt_id: a.id, invoice_id: inv.id, income_id: a.income_id }
   const exp = Math.floor(Date.now() / 1000) + 23 * 3600
   const params: Record<string, any> = {
     mode: 'payment', locale: 'pt-BR', submit_type: 'pay',
     line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: Number(a.amount_cents),
-      product_data: { name: cap(`GZ28 — ${code}${inc.description ? ' · ' + inc.description : ''}`, 120) } } }],
+      product_data: { name: cap(`GZ28 V8 SpeedShop — ${code}`, 120) } } }],   // the client sees only the invoice code: the income's description is internal (it carries the NET amount)
     adaptive_pricing: { enabled: true },
     metadata: meta,
     payment_intent_data: { metadata: meta, description: cap(`${code} — ${inc.description || 'pagamento'}`, 300) },
