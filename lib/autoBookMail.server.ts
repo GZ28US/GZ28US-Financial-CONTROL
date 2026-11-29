@@ -1192,7 +1192,7 @@ export async function runAutoBookMail(db: SupabaseClient, horas = 3, trigger = '
         const hpt = vendor === 'HP Tuners' ? parseHptOrder(msg.subject, msg.text) : null
         if (hpt) {
           const v = await whichCar(db, msg.received, hpt.qty, hpt.order)
-          const ctx = `pasta: ${v.fileCands.join('; ') || '—'} · chat: ${v.chatText || '—'}${v.chatCands.length ? ` → ${v.chatCands.join(', ')}` : ''}`
+          const ctx = `pasta: ${v.fileCands.join('; ') || '—'} · chat: ${v.chatText || '—'}${v.chatCands.length ? ` → ${v.chatCands.join(', ')}` : ''}${v.nearCands.length ? ` · citados perto do pedido (candidatos, não lançados): ${v.nearCands.join(' | ')}` : ''}`
           let booked: { table: string; id: string; invoice: string } | null = null
           let question = ''
           if (v.ride && v.ride.app === 'US') {
@@ -1207,7 +1207,7 @@ export async function runAutoBookMail(db: SupabaseClient, horas = 3, trigger = '
           await db.from('auto_book_mail').insert({
             message_key: chave, slot: caixa.slot, account: auth.account, received_at: msg.received, from_addr: msg.fromAddr, subject: msg.subject, kind: c.kind, vendor,
             order_number: hpt.order, currency: 'USD', amount: hpt.total, cands: [],
-            extracted: { hpt, verdict: { why: v.why, fileCands: v.fileCands, chatCands: v.chatCands, chatQty: v.chatQty, chatText: v.chatText, ride: v.ride || null } },
+            extracted: { hpt, verdict: { why: v.why, fileCands: v.fileCands, chatCands: v.chatCands, chatQty: v.chatQty, chatText: v.chatText, nearCands: v.nearCands, ride: v.ride || null } },
             ...(booked ? { status: 'BOOKED', booked_table: booked.table, booked_id: booked.id, answered_at: new Date().toISOString(),
               question: `LANCADA PELO ROBO HP TUNERS na ${booked.invoice} (${v.why}). ${ctx}`.slice(0, 1900) } : { question: question.slice(0, 1900) }),
           })

@@ -69,13 +69,34 @@ export function parseHptOrder(subject: string, text: string): HptOrder | null {
 
 // ── 3. WHICH CAR ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Ride = { id: string; code: string; name: string; app: 'US' | 'BR' }
-export type HptVerdict = { ride?: Ride; why: string; fileCands: string[]; chatCands: string[]; chatQty: number | null; chatText: string | null }
+export type HptVerdict = { ride?: Ride; why: string; fileCands: string[]; chatCands: string[]; chatQty: number | null; chatText: string | null; nearCands: string[] }
+
+// OS CHATS DO HERALDO (Email ROUND 28/11): grupos «HB GZ28US» (US) e «GZ28BR Tcal HBT» (BR) — só as mensagens DELE (autor); privados US
+// 13213153157, BR 5511934893535 e HB Tuning BR 5511911311980 — o que ele manda (from_me = false).
+const NEAR_MIN = 60
+const HERALDO_IDS = ['13213153157@c.us', '5511934893535@c.us', '5511911311980@c.us']
+const HERALDO_GROUPS: Record<string, string> = { [HB_GROUP]: 'HB GZ28US', '5511981215678-1634250713@g.us': 'GZ28BR Tcal HBT' }
+type HMsg = { body: string; sent_at: string; chat: string }
+async function heraldoMsgs(db: SupabaseClient, fromMs: number, toMs: number): Promise<HMsg[]> {
+  const span = (q: any) => q.gte('sent_at', new Date(fromMs).toISOString()).lte('sent_at', new Date(toMs).toISOString())
+  const [g, p] = await Promise.all([
+    span(db.from('whatsapp_messages').select('chat_id, body, sent_at').in('chat_id', Object.keys(HERALDO_GROUPS)).in('author', HERALDO_IDS)),
+    span(db.from('whatsapp_messages').select('chat_id, body, sent_at').in('chat_id', HERALDO_IDS).eq('from_me', false)),
+  ])
+  return [...(g.data || []), ...(p.data || [])].filter((m: any) => m.body)
+    .map((m: any) => ({ body: String(m.body), sent_at: m.sent_at, chat: HERALDO_GROUPS[m.chat_id] || `privado ${String(m.chat_id).replace('@c.us', '')}` }))
+    .sort((a, b) => a.sent_at.localeCompare(b.sent_at))
+}
 
 async function ridesOf(db: SupabaseClient): Promise<Ride[]> {
   const us = await db.from('rides').select('id, project_code, project_name')
   const br = supabaseBRService() ? await supabaseBRService()!.from('rides').select('id, project_code, project_name') : { data: [] as any[] }
-  return [...(us.data || []).map((r: any) => ({ id: r.id, code: r.project_code, name: r.project_name || '', app: 'US' as const })),
+  // the car lives in BOTH apps (cars-always-both-apps): one entry per code, the app of the code's own prefix wins
+  const all = [...(us.data || []).map((r: any) => ({ id: r.id, code: r.project_code, name: r.project_name || '', app: 'US' as const })),
     ...(br.data || []).map((r: any) => ({ id: r.id, code: r.project_code, name: r.project_name || '', app: 'BR' as const }))].filter(r => r.code)
+  const byCode = new Map<string, Ride>()
+  for (const r of all) { const home = String(r.code).startsWith('BR.') ? 'BR' : 'US'; const prev = byCode.get(r.code); if (!prev || (prev.app !== home && r.app === home)) byCode.set(r.code, r) }
+  return [...byCode.values()]
 }
 async function alreadyCredited(db: SupabaseClient, ride: Ride, order?: string): Promise<boolean> {
   if (ride.app !== 'US') return false   // the BR side is not read here: a BR car is never excluded by this rule
@@ -99,16 +120,25 @@ export async function whichCar(db: SupabaseClient, atIso: string, qty: number, o
     if (ride && !(await alreadyCredited(db, ride, order))) fileRides.push(ride)
   }
   const fileCands = fileRides.map(r => byCode.get(r.code)!)
-  // chat
-  const { data: msgs } = await db.from('whatsapp_messages').select('body, sent_at').eq('chat_id', HB_GROUP)
-    .gte('sent_at', new Date(at - CHAT_H * 3600e3).toISOString()).lte('sent_at', new Date(at + 3600e3).toISOString()).ilike('body', '%crédito%')
-  const asks = (msgs || []).filter(m => /\d+\s*cr[eé]ditos?/i.test(String(m.body)))
+  // chat — TODOS os chats do Heraldo nos dois espelhos (Email ROUND 28/11: no pedido 2054828 ele estava no grupo BR, não no HB GZ28US)
+  const heraldo = await heraldoMsgs(db, at - CHAT_H * 3600e3, at + 3600e3)
+  const asks = heraldo.filter(m => /\d+\s*cr[eé]ditos?/i.test(String(m.body)))
   const ask = asks[asks.length - 1] || null
   const chatQty = ask ? Number(String(ask.body).match(/(\d+)\s*cr[eé]ditos?/i)![1]) : null
   const words = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 4 || /\d/.test(w) && w.length >= 3)
-  const chatRides = ask ? rides.filter(r => { const msgW = new Set(words(String(ask.body))); const first = words(r.name)[0]; return !!first && msgW.has(first) }) : []
+  const named = (body: string) => { const msgW = new Set(words(body)); return rides.filter(r => { const first = words(r.name)[0]; return !!first && msgW.has(first) }) }
+  const chatRides = ask ? named(String(ask.body)) : []
   const chatCands = chatRides.map(r => `${r.code} ${r.name}`)
-  const base = { fileCands, chatCands, chatQty, chatText: ask ? `${L(ask.sent_at)} «${String(ask.body).slice(0, 120)}»` : null }
+  // CARRO CITADO perto do pedido (60 min antes a 15 depois), sem falar em crédito: só CANDIDATO, do mais perto ao mais longe — nunca lança sozinho
+  const near = heraldo.filter(m => { const t = new Date(m.sent_at).getTime(); return t >= at - NEAR_MIN * 60e3 && t <= at + 15 * 60e3 })
+  const nearSeen = new Map<string, { ride: Ride; dt: number; text: string }>()
+  for (const m of near) for (const r of named(String(m.body))) {
+    const dt = Math.abs(new Date(m.sent_at).getTime() - at) / 60e3
+    const prev = nearSeen.get(r.code)
+    if (!prev || dt < prev.dt) nearSeen.set(r.code, { ride: r, dt, text: `${L(m.sent_at)} (${m.chat}) «${String(m.body).slice(0, 100)}»` })
+  }
+  const nearCands = [...nearSeen.values()].sort((a, b) => a.dt - b.dt).map(c => `${c.ride.code} ${c.ride.name} — ${Math.round(c.dt)} min do pedido: ${c.text}`)
+  const base = { fileCands, chatCands, chatQty, chatText: ask ? `${L(ask.sent_at)} (${ask.chat}) «${String(ask.body).slice(0, 120)}»` : null, nearCands }
   // decide
   if (fileRides.length === 1 && (!chatRides.length || chatRides.some(r => r.code === fileRides[0].code)) && (chatQty == null || chatQty === qty))
     return { ...base, ride: fileRides[0], why: `pasta${chatRides.length ? ' + chat' : ''}` }
@@ -117,7 +147,7 @@ export async function whichCar(db: SupabaseClient, atIso: string, qty: number, o
     if (both.length === 1 && (chatQty == null || chatQty === qty)) return { ...base, ride: both[0], why: 'pasta ∩ chat' }
   }
   if (!fileRides.length && chatRides.length === 1 && chatQty === qty) return { ...base, ride: chatRides[0], why: 'chat (sem arquivo na pasta)' }
-  return { ...base, why: !fileRides.length && !chatRides.length ? 'nenhum .hpt na janela e nada no chat'
+  return { ...base, why: !fileRides.length && !chatRides.length ? (nearCands.length ? 'nenhum .hpt na janela e nenhum pedido de crédito; só carro citado perto do pedido (candidato, não lançado)' : 'nenhum .hpt na janela e nada no chat')
     : chatQty != null && chatQty !== qty ? `o chat pediu ${chatQty} créditos e o pedido tem ${qty}` : 'mais de um carro possível' }
 }
 
