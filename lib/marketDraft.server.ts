@@ -81,7 +81,7 @@ Look at the photos (front, back, the label or part-number sticker, any damage). 
   content.push({ type: 'text', text: prompt })
   const { text, model } = await claude(content)
   const m = text.match(/\{[\s\S]*\}/)
-  if (!m) throw new Error('IA não devolveu JSON')
+  if (!m) throw new Error(`IA não devolveu JSON (${model}): ${text.replace(/s+/g, ' ').slice(0, 300)}`)
   const d = JSON.parse(m[0])
   const clean = (s: unknown) => (s == null || String(s).trim() === '' || /^null$/i.test(String(s))) ? null : String(s).trim()
   return { model, draft: { title: String(d.title || o.inventoryDesc).slice(0, 80), description: String(d.description || '').replace(/(\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/g, '').trim(),
