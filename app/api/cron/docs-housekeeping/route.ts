@@ -59,6 +59,9 @@ export async function GET(req: NextRequest) {
   }
   out.requeued = (stuck || []).length; out.rerun = rerun
 
+  // 3b. COBRAR VIA STRIPE (28/11/2026): income links the DB voided (income changed / paid elsewhere) → deactivated in Stripe
+  if (!dry) { try { const { sweepVoidLinks } = await import('@/lib/incomeCharge.server'); out.income_links_deactivated = await sweepVoidLinks(db) } catch (x) { out.income_links_error = String((x as Error).message).slice(0, 120) } }
+
   // 4. trims
   if (!dry) {
     await db.from('public_hits').delete().lt('bucket', new Date(now - 48 * 3600e3).toISOString())

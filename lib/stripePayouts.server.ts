@@ -31,11 +31,13 @@ export async function syncPayout(db: SupabaseClient, p: Stripe.Payout): Promise<
     const row = { id: bt.id, type: bt.type, source: sid, amount: bt.amount / 100, fee: bt.fee / 100, net: bt.net / 100, ours: false }
     let ours = false
     if (bt.type === 'charge' || bt.type === 'payment') {
-      const { data: att } = await db.from('payment_attempts').select('id, income_id').eq('charge_id', sid).maybeSingle()
+      const { data: att } = await db.from('payment_attempts').select('id, income_id, link_scope').eq('charge_id', sid).maybeSingle()
       if (att?.income_id) {
         const { data: inc } = await db.from('invoice_incomes').select('id, amount').eq('id', att.income_id).maybeSingle()
         if (inc) { members.push({ table: 'invoice_incomes', id: inc.id }); net += Number(inc.amount); ours = true; chargeIds.push(sid) }
-        if (ours && bt.fee > 0) {
+        // COBRAR VIA STRIPE (28/11/2026): income booked by the NET (the client paid the fee in the gross-up) → no fee row; the income alone is the member
+        if (ours && bt.fee > 0 && att.link_scope && Math.abs(Number(inc!.amount) - bt.net / 100) < 0.011) { /* resolved */ }
+        else if (ours && bt.fee > 0) {
           const { data: fee } = await db.from('invoice_expenses').select('id, price').eq('order_number', bt.id).eq('payment_method', 'STRIPE').maybeSingle()
           if (fee) { members.push({ table: 'invoice_expenses', id: fee.id }); net -= Number(fee.price) } else { ours = false; members.pop(); net -= Number(inc!.amount) }   // fee row missing → not resolvable yet
         }

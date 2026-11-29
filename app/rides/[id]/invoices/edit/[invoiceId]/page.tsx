@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter, usePathname } from 'next/navigation'
 import Header from '@/components/Header'
 import DatePicker from '@/components/DatePicker'
+import IncomeStripe from '@/components/IncomeStripe'
 import { supabase } from '@/lib/supabase'
 import { flTaxStatus, invoiceMoney, FL_TAX_STATUS_LABEL, FL_TAX_RATE_LABEL, type FlTaxOverride } from '@/lib/flTax'
 import { servicesHours, fmtServiceHours } from '@/lib/serviceHours'
@@ -4609,6 +4610,7 @@ export default function EditInvoicePage() {
                             <p className="text-sm text-gray-400">{[payment.source, payment.paid_to === 'GZ28BR' ? '→ PAID TO GZ28BR' : ''].filter(Boolean).join(' · ')}{payment.paid_to === 'GZ28BR' && payment.amount_brl ? ` · R$ ${(parseFloat(payment.amount_brl) || 0).toFixed(2)}` : ''}{payment.date_label ? ` — ${payment.date_label}` : payment.payment_date ? ` — ${formatDate(payment.payment_date)}` : ''}</p>
                             {isPaid && <p className="text-sm text-green-400">Paid: {formatTsDate(payment.paid_at)}</p>}
                             {payment.description && <p className="text-sm text-gray-500 truncate" title={payment.description}>{payment.description}</p>}
+                            {payment.id && !isQuote && !isClient && <IncomeStripe invoiceId={invoiceId} incomeId={payment.id} isPaid={isPaid} />}
                           </div>
                           <div className="flex gap-2 shrink-0">
                             {urlsDoRecibo(payment.receipt_url).map((url, ui, all) => {

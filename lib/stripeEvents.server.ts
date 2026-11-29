@@ -127,6 +127,8 @@ export async function claimAndFulfil(db: SupabaseClient, sessionId: string, acto
 export async function fulfillCheckout(db: SupabaseClient, sessionId: string, actor: string, eventCreatedSec?: number): Promise<FulfilResult> {
   const stripe = stripeClient()
   const s = await stripe.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent.latest_charge.balance_transaction'] })
+  // COBRAR VIA STRIPE (28/11/2026): a session of an income Payment Link goes to its own booking (net, gross-up), never to book_payment
+  { const ic = await import('./incomeCharge.server'); if (await ic.attemptForSession(db, s)) return ic.fulfilIncomeCharge(db, sessionId, actor) }
   if (s.metadata?.app !== 'control-app') return { state: 'noop', detail: { reason: 'not a Control App session' } }
   if (s.livemode !== (stripeMode() === 'live')) return { state: 'noop', detail: { reason: 'livemode mismatch' } }
   const attemptId = s.metadata?.attempt_id
@@ -300,7 +302,8 @@ export async function handleStripeEvent(ev: Stripe.Event): Promise<StripeHandled
     case 'checkout.session.async_payment_succeeded':
     case 'checkout.session.async_payment_failed': {
       const s = ev.data.object as Stripe.Checkout.Session
-      if (s.metadata?.app !== 'control-app') return { handled: false, note: 'session not from the Control App' }
+      if (s.metadata?.app !== 'control-app' && !(s.payment_link && await (await import('./incomeCharge.server')).attemptForSession(db, s)))
+        return { handled: false, note: 'session not from the Control App' }
       const r = await claimAndFulfil(db, s.id, 'webhook', ev.created)
       return { handled: true, ref: s.id, note: r.state === 'in_flight' ? 'duplicate (claimed elsewhere)' : r.state }
     }
