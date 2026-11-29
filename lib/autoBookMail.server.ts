@@ -62,7 +62,7 @@ import { matchSupplier, supplierDirectoryFrom, type SupplierEntry } from './supp
 import { cacaNaPasta, respostaUnica, type PastaHit } from './dropboxHunt.server'
 import { tabelaAtual } from './tableRenames'
 import { hiddenPayers } from './payerRule'
-import { homeShipTo, HOME_TARGET, logHomePurchase } from './homeRobot.server'
+import { homeShipTo, homeCategory, HOME_TARGET, logHomePurchase } from './homeRobot.server'
 import { carregaIndiceCarros, carrosDaCarta, arquivaNoCarro, esqueceCachePastas, type IndiceCarros } from './carMail.server'
 
 export type AbKind = 'PURCHASE' | 'REFUND' | 'CHARGE'
@@ -1186,29 +1186,30 @@ export async function runAutoBookMail(db: SupabaseClient, horas = 3, trigger = '
           continue
         }
 
-        // ROBÔ HOME (28/11/2026, GZ28 Home 2): pedido entregue no apartamento Luma 01-306 → inputs APARTMENT, nunca a linha do aluguel.
+        // ROBÔ HOME (28/11/2026, GZ28 Home 2): pedido entregue no apartamento Luma 01-306 → inputs APARTMENT (pet → CATS), nunca a linha do aluguel.
         // Só com valor de rótulo FORTE e pedido na mão (como a regra BOOK); sem isso, segue o caminho de sempre (dúvida na fila).
         const casa = c.kind === 'PURCHASE' ? homeShipTo(texto) : null
-        if (casa && it.strong && it.amount && it.order) {
-          const r = await lancar(db, HOME_TARGET, { vendor, order: it.order, amount: it.amount, date: data, desc: `${desc} — entrega: ${casa}`.slice(0, 300), pago: true, metodo: cartaoDoEmail(msg.text, vendor) })
+        const cat = casa ? homeCategory(msg.subject, item?.nome) : null   // pet → CATS (Márcio 28/11); misto ou item desconhecido → dúvida
+        if (casa && cat && 'category' in cat && it.strong && it.amount && it.order) {
+          const r = await lancar(db, { ...HOME_TARGET, category: cat.category }, { vendor, order: it.order, amount: it.amount, date: data, desc: `${desc} — entrega: ${casa}`.slice(0, 300), pago: true, metodo: cartaoDoEmail(msg.text, vendor) })
           if ('erro' in r) { out.erros.push(`${vendor} ${it.order} (HOME): ${r.erro}`) }
           else {
             await db.from('auto_book_mail').insert({
               message_key: chave, slot: caixa.slot, account: auth.account, received_at: msg.received,
               from_addr: msg.fromAddr, subject: msg.subject, kind: c.kind, vendor, order_number: it.order,
-              currency: it.currency, amount: it.amount, extracted: { label: it.label, orders: c.orders, home: casa, item: item?.nome ?? null },
+              currency: it.currency, amount: it.amount, extracted: { label: it.label, orders: c.orders, home: casa, category: cat.category, item: item?.nome ?? null },
               status: 'BOOKED', booked_table: r.table, booked_id: r.id, answered_at: new Date().toISOString(),
               question: 'LANCADA PELO ROBO HOME (entrega no apartamento Luma 01-306) — falta a printable invoice (PDF do vendedor) no receipt_url',
             })
-            try { await logHomePurchase(db, chave, { status: 'DONE', summary: `${vendor} ${it.order} ${it.currency} ${it.amount} → inputs APARTMENT (${casa})`, ref_table: r.table, ref_ids: [r.id], detail: { item: item?.nome ?? null } }) } catch { /* the diary never blocks the booking */ }
+            try { await logHomePurchase(db, chave, { status: 'DONE', summary: `${vendor} ${it.order} ${it.currency} ${it.amount} → inputs ${cat.category} (${casa})`, ref_table: r.table, ref_ids: [r.id], detail: { item: item?.nome ?? null } }) } catch { /* the diary never blocks the booking */ }
             naFila.add(chave)
-            out.lancados.push(`${vendor} ${it.order} ${it.currency} ${it.amount} → ${r.table}:${r.id.slice(0, 8)} (HOME)`)
+            out.lancados.push(`${vendor} ${it.order} ${it.currency} ${it.amount} → ${r.table}:${r.id.slice(0, 8)} (HOME ${cat.category})`)
             out.semRecibo.push(`${r.table}:${r.id.slice(0, 8)} — ${vendor} ${it.order}`)
             if (caixa.token) await arquiva(indiceCarros, caixa.token, caixa, msg, vendor, out)
             continue
           }
         } else if (casa) {
-          try { await logHomePurchase(db, chave, { status: 'DOUBT', summary: `${vendor} ${it.order || '(sem pedido)'} para o apartamento, mas sem ${it.order ? 'total forte' : 'número de pedido'} — ficou na fila da AutoBook`, detail: { amount: it.amount, subject: msg.subject } }) } catch { /* idem */ }
+          try { await logHomePurchase(db, chave, { status: 'DOUBT', summary: `${vendor} ${it.order || '(sem pedido)'} para o apartamento: ${cat && 'doubt' in cat ? cat.doubt : `sem ${it.order ? 'total forte' : 'número de pedido'}`} — nada lançado, ficou na fila da AutoBook`, detail: { amount: it.amount, subject: msg.subject } }) } catch { /* idem */ }
         }
 
         const regra = ruleFor(msg, vendor, rules, item?.nome)

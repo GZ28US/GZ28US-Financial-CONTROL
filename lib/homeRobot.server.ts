@@ -269,4 +269,20 @@ export function homeShipTo(text: string): string | null {
   return null
 }
 export const HOME_TARGET = { table: 'inputs', category: 'APARTMENT', paid_from: 'GZ28US' }
+// PET vai pra CATS (Márcio 28/11/2026 via GZ28 Home 2: «pet vai pra CATS»). Pedido MISTO (pet + casa) seria dividido por item com o preço e a
+// parte do imposto de cada um — mas as confirmações da Amazon («Grand Total» só) e do Walmart («See item») não trazem preço por item, e sem
+// preço por item é DÚVIDA, nunca chute. Sem saber o que é o item, também dúvida.
+const PET_RX = /\bpet\b|pet supplies|\bcats?\b|kitten|feline|cat ?litter|\blitter\b|catnip|scratch(er|ing post)|cat (food|tree|toy|bed)|ração|areia (de|para) gato/i
+export function homeCategory(subject: string, itemName: string | null | undefined): { category: 'CATS' | 'APARTMENT' } | { doubt: string } {
+  const amz = subject.match(/Ordered\s+\d+\s+items?:\s*(.+)$/i)
+  if (amz) {
+    const cats = amz[1].split(/,|\band\b/i).map(s => s.trim()).filter(Boolean)
+    const pet = cats.filter(c => PET_RX.test(c))
+    if (pet.length === cats.length) return { category: 'CATS' }
+    if (!pet.length) return { category: 'APARTMENT' }
+    return { doubt: `pedido misto (pet + casa: ${cats.join(', ')}) e o e-mail não traz o preço de cada item — dividir entre CATS e APARTMENT exige os preços` }
+  }
+  if (itemName) return { category: PET_RX.test(itemName) ? 'CATS' : 'APARTMENT' }
+  return { doubt: 'o e-mail não diz qual é o item — não dá para saber se é pet (CATS) ou casa (APARTMENT)' }
+}
 export async function logHomePurchase(db: SupabaseClient, key: string, e: Omit<HomeEvent, 'kind'>) { await log(db, key, { ...e, kind: 'HOME_PURCHASE' }) }
