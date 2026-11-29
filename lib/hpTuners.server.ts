@@ -1,0 +1,137 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// ROBÔ HP TUNERS — de que carro é cada pedido de créditos (28/11/2026, Márcio via Email ROUND: «for the HP Tuners credit, always check the cars
+// folders and you'll find the carrier, that should be automatic»).
+//
+// GATILHO: «Your HP Tuners order is now complete» (updates@hptuners.com) — Universal Credits, quantidade, serial da MPVI, pedido, total.
+// DUAS FONTES, nunca chute:
+//   1. A PASTA DO CARRO: o .hpt (a afinação gravada — .hpl é log e não gasta crédito) escrito de 12 h ANTES a 6 h DEPOIS do pedido, nas raízes
+//      US e BR. O índice tuning_files vem do feed do Dropbox (syncTuningFiles, a cada 5 min). Carro que JÁ tem crédito HP Tuners lançado fica
+//      fora: regravar a afinação de um carro licenciado não gasta crédito (o HellMonster é salvo o dia inteiro).
+//      Caso real: pedido 2055635 (6 créditos, 27/11 16:35 Orlando) ↔ «US.005 - Swinger 1/HB Tuning/… HBT01.hpt» de 27/11 09:36.
+//   2. O CHAT do Heraldo («HB GZ28US», 120363431668621044@g.us): «preciso de 6 créditos para o Swinger» nas 24 h antes do pedido.
+// DECIDE: uma pasta só (e o chat, se falou, concorda) → esse carro. Sem pasta, o chat com UM carro e a MESMA quantidade → esse carro. Qualquer
+// outra coisa → «HP Tuners — carro desconhecido» na fila da AutoBook, com os candidatos das duas fontes. Nada é lançado em silêncio.
+// LANÇA (carro US): invoice_expenses na invoice mais recente do carro (não quote), como a linha da 033.1 de 24/11: SERVICE, preço por crédito
+// × quantidade, pedido, pago, PAID FROM GZ28US. CARRO BR: a empresa segue o carro (despesa do BR paga com dinheiro do US → travessia 006.N);
+// o robô identifica o carro e deixa o lançamento no BR para a AutoBook BR (fila com o carro já dito).
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbxAccessToken, dbx, ROOTS } from './dropboxRides.server'
+import { readSetting, writeSetting } from './appSettings.server'
+import { supabaseBRService } from './supabaseBR.server'
+import { hiddenPayers } from './payerRule'
+
+export const HB_GROUP = '120363431668621044@g.us'
+const BEFORE_H = 12, AFTER_H = 6, CHAT_H = 24
+const r2 = (n: number) => Math.round(n * 100) / 100
+const fmt = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/New_York', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+const L = (s: string) => fmt.format(new Date(s)).replace(',', '')
+
+// ── 1. THE INDEX: Dropbox feed → tuning_files ────────────────────────────────────────────────────────────────────────────────
+export async function syncTuningFiles(db: SupabaseClient, maxPages = 6) {
+  const tok = await dbxAccessToken()
+  const out: Record<string, { pages: number; files: number; done: boolean; error?: string }> = {}
+  for (const [root, path] of Object.entries(ROOTS)) {
+    const key = `tuning.cursor.${root}`
+    let cursor = await readSetting<string>(key)
+    const st = { pages: 0, files: 0, done: false } as { pages: number; files: number; done: boolean; error?: string }
+    for (; st.pages < maxPages; st.pages++) {
+      const r = cursor ? await dbx(tok, 'files/list_folder/continue', { cursor })
+        : await dbx(tok, 'files/list_folder', { path, recursive: true, include_deleted: false, limit: 2000 })
+      if (!r.ok) {
+        if (/reset/.test(r.text)) { await writeSetting(key, null, 'hp-tuners-robot', 'cursor reset pelo Dropbox — relista'); cursor = undefined; continue }
+        st.error = `${r.status} ${String(r.text).slice(0, 120)}`; break
+      }
+      const rows = (r.data.entries || []).filter((e: any) => e['.tag'] === 'file' && /\.(hpt|hpl)$/i.test(e.name)).map((e: any) => ({
+        path_lower: e.path_lower, path_display: e.path_display, root, ext: e.name.toLowerCase().endsWith('.hpt') ? 'hpt' : 'hpl',
+        ride_code: (String(e.path_display).match(/\/((?:US|BR)\.\d{3})\s*-/) || [])[1] || null,
+        client_modified: e.client_modified, server_modified: e.server_modified, size: e.size ?? null, seen_at: new Date().toISOString() }))
+      if (rows.length) { const { error } = await db.from('tuning_files').upsert(rows, { onConflict: 'path_lower' }); if (error) { st.error = error.message; break } }
+      st.files += rows.length
+      cursor = r.data.cursor
+      await writeSetting(key, cursor, 'hp-tuners-robot')
+      if (!r.data.has_more) { st.done = true; break }
+    }
+    out[root] = st
+  }
+  return out
+}
+
+// ── 2. THE ORDER ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+export type HptOrder = { order: string; qty: number; total: number; serial: string | null; payment: string | null }
+export function parseHptOrder(subject: string, text: string): HptOrder | null {
+  if (!/HP Tuners order is now complete/i.test(subject)) return null
+  const order = text.match(/Order\s*#\s*(\d{6,8})/i)?.[1]
+  const m = text.match(/Universal Credits[\s\S]{0,120}?Serial Number\s*:\s*(\d+)\s+(\d+)\s+\$\s*([\d,]+\.\d{2})/i)
+  const total = text.match(/\bTotal:\s*\$\s*([\d,]+\.\d{2})/i)?.[1]
+  if (!order || !m) return null
+  return { order, qty: Number(m[2]), total: r2(parseFloat((total || m[3]).replace(/,/g, ''))), serial: m[1], payment: text.match(/Payment method:\s*([^\n]+?)\s+Total:/i)?.[1]?.trim() || null }
+}
+
+// ── 3. WHICH CAR ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+type Ride = { id: string; code: string; name: string; app: 'US' | 'BR' }
+export type HptVerdict = { ride?: Ride; why: string; fileCands: string[]; chatCands: string[]; chatQty: number | null; chatText: string | null }
+
+async function ridesOf(db: SupabaseClient): Promise<Ride[]> {
+  const us = await db.from('rides').select('id, project_code, project_name')
+  const br = supabaseBRService() ? await supabaseBRService()!.from('rides').select('id, project_code, project_name') : { data: [] as any[] }
+  return [...(us.data || []).map((r: any) => ({ id: r.id, code: r.project_code, name: r.project_name || '', app: 'US' as const })),
+    ...(br.data || []).map((r: any) => ({ id: r.id, code: r.project_code, name: r.project_name || '', app: 'BR' as const }))].filter(r => r.code)
+}
+async function alreadyCredited(db: SupabaseClient, ride: Ride, order?: string): Promise<boolean> {
+  if (ride.app !== 'US') return false   // the BR side is not read here: a BR car is never excluded by this rule
+  const { data: invs } = await db.from('invoices').select('id').eq('ride_id', ride.id).eq('is_quote', false)
+  if (!invs?.length) return false
+  const { data } = await db.from('invoice_expenses').select('id').in('invoice_id', invs.map(i => i.id)).ilike('supplier', 'HP Tuners%').ilike('item', '%credit%').not('order_number', 'is', null).neq('order_number', order || '-').limit(1)
+  return !!data?.length
+}
+
+export async function whichCar(db: SupabaseClient, atIso: string, qty: number, order?: string): Promise<HptVerdict> {
+  const at = new Date(atIso).getTime()
+  const rides = await ridesOf(db)
+  // folder
+  const { data: files } = await db.from('tuning_files').select('ride_code, path_display, client_modified').eq('ext', 'hpt')
+    .gte('client_modified', new Date(at - BEFORE_H * 3600e3).toISOString()).lte('client_modified', new Date(at + AFTER_H * 3600e3).toISOString())
+  const byCode = new Map<string, string>()
+  for (const f of files || []) if (f.ride_code) byCode.set(f.ride_code, `${f.ride_code} (${L(f.client_modified)} Orlando · ${String(f.path_display).split('/').pop()})`)
+  const fileRides: Ride[] = []
+  for (const code of byCode.keys()) {
+    const ride = rides.find(r => r.code === code)
+    if (ride && !(await alreadyCredited(db, ride, order))) fileRides.push(ride)
+  }
+  const fileCands = fileRides.map(r => byCode.get(r.code)!)
+  // chat
+  const { data: msgs } = await db.from('whatsapp_messages').select('body, sent_at').eq('chat_id', HB_GROUP)
+    .gte('sent_at', new Date(at - CHAT_H * 3600e3).toISOString()).lte('sent_at', new Date(at + 3600e3).toISOString()).ilike('body', '%crédito%')
+  const asks = (msgs || []).filter(m => /\d+\s*cr[eé]ditos?/i.test(String(m.body)))
+  const ask = asks[asks.length - 1] || null
+  const chatQty = ask ? Number(String(ask.body).match(/(\d+)\s*cr[eé]ditos?/i)![1]) : null
+  const words = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 4 || /\d/.test(w) && w.length >= 3)
+  const chatRides = ask ? rides.filter(r => { const msgW = new Set(words(String(ask.body))); const first = words(r.name)[0]; return !!first && msgW.has(first) }) : []
+  const chatCands = chatRides.map(r => `${r.code} ${r.name}`)
+  const base = { fileCands, chatCands, chatQty, chatText: ask ? `${L(ask.sent_at)} «${String(ask.body).slice(0, 120)}»` : null }
+  // decide
+  if (fileRides.length === 1 && (!chatRides.length || chatRides.some(r => r.code === fileRides[0].code)) && (chatQty == null || chatQty === qty))
+    return { ...base, ride: fileRides[0], why: `pasta${chatRides.length ? ' + chat' : ''}` }
+  if (fileRides.length > 1) {
+    const both = fileRides.filter(r => chatRides.some(c => c.code === r.code))
+    if (both.length === 1 && (chatQty == null || chatQty === qty)) return { ...base, ride: both[0], why: 'pasta ∩ chat' }
+  }
+  if (!fileRides.length && chatRides.length === 1 && chatQty === qty) return { ...base, ride: chatRides[0], why: 'chat (sem arquivo na pasta)' }
+  return { ...base, why: !fileRides.length && !chatRides.length ? 'nenhum .hpt na janela e nada no chat'
+    : chatQty != null && chatQty !== qty ? `o chat pediu ${chatQty} créditos e o pedido tem ${qty}` : 'mais de um carro possível' }
+}
+
+// ── 4. BOOK (US car) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+export async function bookHptCredits(db: SupabaseClient, ride: Ride, o: HptOrder, date: string, why: string): Promise<{ table: string; id: string; invoice: string } | { erro: string }> {
+  const { data: inv } = await db.from('invoices').select('id, invoice_code').eq('ride_id', ride.id).eq('is_quote', false).order('created_at', { ascending: false }).limit(1).maybeSingle()
+  if (!inv) return { erro: `${ride.code} não tem invoice (não quote) para receber a despesa` }
+  const unit = r2(o.total / o.qty)
+  const row = {
+    invoice_id: inv.id, supplier: 'HP Tuners', nature: 'SERVICE', price: unit, quantity: o.qty, order_number: o.order, source: 'GZ28US',
+    item: `HP Tuners Universal Credits — ${o.qty} crédito(s) (licença da calibração do ${ride.name}). Pedido #${o.order}, US$ ${o.total.toFixed(2)}${o.serial ? `, MPVI serial ${o.serial}` : ''}${o.payment ? `, ${o.payment}` : ''} · carro achado pelo robô HP TUNERS (${why})`,
+    payment_date: date, expense_date: date, payment_method: o.payment ? `${o.payment}` : null, ...hiddenPayers('invoice_expenses', null, true), paid_from: 'GZ28US',
+  }
+  const { data, error } = await db.from('invoice_expenses').insert(row).select('id').single()
+  if (error) return { erro: error.message }
+  return { table: 'invoice_expenses', id: data.id, invoice: inv.invoice_code }
+}

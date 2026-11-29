@@ -109,6 +109,9 @@ async function run(force: boolean): Promise<NextResponse> {
   // destino por regra; sem regra → TRIAGEM (Claudinha) + pergunta no grupo.
   let inboxZero: { actions: string[] } = { actions: [] }
   // ROBÔ HOME (28/11/2026): Luma statement / Zego / Duke do apartamento 01-306 + débitos da Regions — antes do inbox-zero arquivar
+  // ROBÔ HP TUNERS (28/11/2026): o feed do Dropbox mantém o índice dos .hpt/.hpl das pastas de carro (tuning_files)
+  let tuningFiles: unknown = null
+  try { const { syncTuningFiles } = await import('@/lib/hpTuners.server'); tuningFiles = await syncTuningFiles(db) } catch (e) { console.error('[tuning-files]', e) }
   let home: unknown = null
   try { const { runHomeRobot } = await import('@/lib/homeRobot.server'); home = await runHomeRobot(db) } catch (e) { console.error('[home-robot]', e) }
   try { inboxZero = await runInboxZero(db) } catch (e) { console.error('[inbox-zero]', e) }
@@ -163,7 +166,7 @@ async function run(force: boolean): Promise<NextResponse> {
     }).then(r => r.json())
   } catch (e) { console.error('[financeiro-ping]', e) }
 
-  return NextResponse.json({ ok: true, scanned: msgs.length, boxes, updated, trackAsked, details, refunded, trackRefresh, moved: organizer.moved, doubts: organizer.doubts, spamDeleted: spam.deleted, spamLogFalhou: spam.logFalhou, marketingDeleted: marketing.deleted, marketingLogFalhou: marketing.logFalhou, appsPayments, staffTravel, receiptPaid, reportNet, purchases, home, inboxZero, vipMail, zelle, duty, mailWatch, mailToItem, streamAnswers, financeiro, payroll })
+  return NextResponse.json({ ok: true, scanned: msgs.length, boxes, updated, trackAsked, details, refunded, trackRefresh, moved: organizer.moved, doubts: organizer.doubts, spamDeleted: spam.deleted, spamLogFalhou: spam.logFalhou, marketingDeleted: marketing.deleted, marketingLogFalhou: marketing.logFalhou, appsPayments, staffTravel, receiptPaid, reportNet, purchases, tuningFiles, home, inboxZero, vipMail, zelle, duty, mailWatch, mailToItem, streamAnswers, financeiro, payroll })
 }
 
 // PORTÃO (11/set/2026): esta batida mexe nas caixas de e-mail, lança dinheiro, manda WhatsApp e acorda

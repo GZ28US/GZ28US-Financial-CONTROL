@@ -63,6 +63,7 @@ import { cacaNaPasta, respostaUnica, type PastaHit } from './dropboxHunt.server'
 import { tabelaAtual } from './tableRenames'
 import { hiddenPayers } from './payerRule'
 import { homeShipTo, homeCategory, HOME_TARGET, logHomePurchase } from './homeRobot.server'
+import { parseHptOrder, whichCar, bookHptCredits } from './hpTuners.server'
 import { carregaIndiceCarros, carrosDaCarta, arquivaNoCarro, esqueceCachePastas, type IndiceCarros } from './carMail.server'
 
 export type AbKind = 'PURCHASE' | 'REFUND' | 'CHARGE'
@@ -1183,6 +1184,35 @@ export async function runAutoBookMail(db: SupabaseClient, horas = 3, trigger = '
         if (it.amount === 0) {
           out.ignorados.push(`${vendor} ${it.order || ''} — total 0,00`)
           if (caixa.token) await arquiva(indiceCarros, caixa.token, caixa, msg, vendor, out)
+          continue
+        }
+
+        // ROBÔ HP TUNERS (28/11/2026, Márcio via Email ROUND): créditos → o carro achado pela PASTA (.hpt) e pelo CHAT do Heraldo; sem certeza,
+        // «HP Tuners — carro desconhecido» na fila com os candidatos. Nunca chuta (lib/hpTuners.server.ts).
+        const hpt = vendor === 'HP Tuners' ? parseHptOrder(msg.subject, msg.text) : null
+        if (hpt) {
+          const v = await whichCar(db, msg.received, hpt.qty, hpt.order)
+          const ctx = `pasta: ${v.fileCands.join('; ') || '—'} · chat: ${v.chatText || '—'}${v.chatCands.length ? ` → ${v.chatCands.join(', ')}` : ''}`
+          let booked: { table: string; id: string; invoice: string } | null = null
+          let question = ''
+          if (v.ride && v.ride.app === 'US') {
+            const r = await bookHptCredits(db, v.ride, hpt, data, v.why)
+            if ('erro' in r) question = `HP Tuners #${hpt.order} (${hpt.qty} créditos, US$ ${hpt.total.toFixed(2)}): carro ${v.ride.code} ${v.ride.name}, mas não lancei — ${r.erro}. ${ctx}`
+            else booked = r
+          } else if (v.ride) {
+            question = `HP Tuners #${hpt.order} (${hpt.qty} créditos, US$ ${hpt.total.toFixed(2)}, serial ${hpt.serial || '?'}): carro BR ${v.ride.code} ${v.ride.name} (${v.why}) — despesa do BR paga com dinheiro do US: lançar no BR (AutoBook BR) para a travessia levar à 006.N. ${ctx}`
+          } else {
+            question = `HP Tuners — carro desconhecido: #${hpt.order}, ${hpt.qty} créditos, US$ ${hpt.total.toFixed(2)}, serial ${hpt.serial || '?'} (${v.why}). ${ctx}`
+          }
+          await db.from('auto_book_mail').insert({
+            message_key: chave, slot: caixa.slot, account: auth.account, received_at: msg.received, from_addr: msg.fromAddr, subject: msg.subject, kind: c.kind, vendor,
+            order_number: hpt.order, currency: 'USD', amount: hpt.total, cands: [],
+            extracted: { hpt, verdict: { why: v.why, fileCands: v.fileCands, chatCands: v.chatCands, chatQty: v.chatQty, chatText: v.chatText, ride: v.ride || null } },
+            ...(booked ? { status: 'BOOKED', booked_table: booked.table, booked_id: booked.id, answered_at: new Date().toISOString(),
+              question: `LANCADA PELO ROBO HP TUNERS na ${booked.invoice} (${v.why}). ${ctx}`.slice(0, 1900) } : { question: question.slice(0, 1900) }),
+          })
+          naFila.add(chave)
+          if (booked) { out.lancados.push(`HP Tuners #${hpt.order} ${hpt.qty} créditos US$ ${hpt.total} → ${booked.invoice} (${v.why})`); if (caixa.token) await arquiva(indiceCarros, caixa.token, caixa, msg, vendor, out, booked.id) }
           continue
         }
 
