@@ -120,7 +120,7 @@ function Intake() {
     <main className="min-h-screen bg-black text-white p-4 max-w-xl mx-auto space-y-5">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">SELL AN ITEM</h1>
-        <a href={`${BASE_PATH}/inventory`} className="text-gray-400">Inventory</a>
+        <span className="flex gap-4"><a href={`${BASE_PATH}/inventory/market`} className="text-gray-400">Marketplace</a><a href={`${BASE_PATH}/inventory`} className="text-gray-400">Inventory</a></span>
       </div>
 
       {!inv ? (
