@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Header from '@/components/Header'
 import DatePicker from '@/components/DatePicker'
 import SeasonFlight from '@/components/SeasonFlight'
-import { i94Status } from '@/components/SeasonI94'
+import { i94Status, openStaffDoc } from '@/components/SeasonI94'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH, seasonHourlyRate, formatUSD } from '@/lib/utils'
 import { usdBrlSpot } from '@/lib/fx'
@@ -88,7 +88,7 @@ export default function EditSeasonPage() {
     setI94DS(!!data.i94_duration_of_status)
     setI94CheckedIso(data.i94_checked_at || null)
     setI94Checked(data.i94_checked_at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(data.i94_checked_at)) : '')
-    setI94Pdf(data.i94_pdf_url || '')
+    setI94Pdf(data.i94_pdf_path || '')
     setLoading(false)
   }
 
@@ -138,7 +138,7 @@ export default function EditSeasonPage() {
         i94_checked_at: !isValidDate(i94Checked) ? null
           : (i94CheckedIso && new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(i94CheckedIso)) === i94Checked) ? i94CheckedIso
           : new Date(i94Checked + 'T17:00:00Z').toISOString(),
-        i94_pdf_url: i94Pdf || null,
+        i94_pdf_path: i94Pdf || null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', seasonID)
@@ -297,7 +297,7 @@ export default function EditSeasonPage() {
             )}
           </div>
           <div>
-            <label className="block mb-2 text-sm text-gray-400">I-94 PDF (printout from i94.cbp.dhs.gov)</label>
+            <label className="block mb-2 text-sm text-gray-400">I-94 PDF (printout from i94.cbp.dhs.gov) — private: opens with a 2-minute signed link</label>
             <div className="flex items-center gap-3">
               <label className={`inline-flex items-center gap-2 bg-gray-600 hover:bg-gray-500 px-4 py-3 rounded-2xl font-bold ${uploadingI94 ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}>
                 {uploadingI94 ? 'UPLOADING…' : i94Pdf ? '📎 REPLACE PDF' : '📎 ATTACH PDF'}
@@ -308,13 +308,14 @@ export default function EditSeasonPage() {
                   try {
                     const ext = (file.name.split('.').pop() || 'pdf').toLowerCase()
                     const path = `staff/i94/${seasonID}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
-                    const { error: upErr } = await supabase.storage.from('expense-receipts').upload(path, file, { upsert: true })
+                    // bucket PRIVADO (28/11/2026): a tela só envia; a season guarda o CAMINHO, nunca uma URL
+                    const { error: upErr } = await supabase.storage.from('staff-docs').upload(path, file, { upsert: false, contentType: file.type || undefined })
                     if (upErr) { alert('Upload failed: ' + upErr.message); return }
-                    setI94Pdf(supabase.storage.from('expense-receipts').getPublicUrl(path).data.publicUrl)
+                    setI94Pdf(path)
                   } finally { setUploadingI94(false) }
                 }} />
               </label>
-              {i94Pdf && <a href={i94Pdf} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">open PDF</a>}
+              {i94Pdf && <button onClick={() => openStaffDoc(i94Pdf)} className="text-blue-400 hover:text-blue-300 underline">open PDF</button>}
               {i94Pdf && <button onClick={() => setI94Pdf('')} className="text-red-400 hover:text-red-300 text-sm font-bold">✕ remove</button>}
             </div>
           </div>

@@ -1,10 +1,24 @@
 'use client'
+import { BASE_PATH } from '@/lib/utils'
+import { sessionHeaders } from '@/lib/sessionHeaders'
 // I-94 DA SEASON (28/11/2026, Márcio via Immigration Process). O «Admit Until» é prazo duro: 1 dia de overstay queima o visto.
 // Alerta: 60 dias (âmbar), 30 dias (laranja), vencido com a pessoa ainda nos EUA (vermelho). Season encerrada antes do prazo = saiu a tempo.
 // A chegada do I-94 é o date_entry da season (não há campo próprio): se a data do I-94 conferido divergir, é erro de lançamento — a tela de
 // edição avisa. Datas puras (yyyy-mm-dd) são comparadas como texto/dias, sem fuso; «hoje» é o dia de Orlando.
 export type I94 = { date_entry?: string | null; date_conclusion?: string | null; i94_number?: string | null; i94_class?: string | null; i94_admit_until?: string | null
-  i94_duration_of_status?: boolean | null; i94_checked_at?: string | null; i94_pdf_url?: string | null }
+  i94_duration_of_status?: boolean | null; i94_checked_at?: string | null; i94_pdf_path?: string | null }
+
+// O PDF mora no bucket PRIVADO staff-docs (28/11/2026): abre por link assinado de 2 min (/api/staff-doc, só staff). A aba abre JÁ no clique
+// (senão o bloqueador de pop-up barra) e recebe o endereço quando o link chega.
+export async function openStaffDoc(path: string) {
+  const w = window.open('', '_blank')
+  try {
+    const r = await fetch(`${BASE_PATH}/api/staff-doc?path=${encodeURIComponent(path)}`, { headers: await sessionHeaders() })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok || !j.url) { w?.close(); alert('PDF: ' + (j.error || r.statusText)); return }
+    if (w) w.location.href = j.url; else window.location.href = j.url
+  } catch (e) { w?.close(); alert('PDF: ' + (e as Error).message) }
+}
 
 const todayOrlando = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const days = (from: string, to: string) => Math.round((Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 864e5)
@@ -37,7 +51,7 @@ export default function SeasonI94({ season }: { season: I94 }) {
     <div className="mt-1">
       <p className={`text-lg ${COLOR[st.level]}`}>
         I-94{season.i94_number ? ` ${season.i94_number}` : ''}{season.i94_class ? ` · ${season.i94_class}` : ''} — {st.text}
-        {season.i94_pdf_url && <> · <a href={season.i94_pdf_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">PDF</a></>}
+        {season.i94_pdf_path && <> · <button onClick={() => openStaffDoc(season.i94_pdf_path!)} className="text-blue-400 hover:text-blue-300 underline">PDF</button></>}
       </p>
       {st.level !== 'none' && (season.i94_checked_at
         ? <p className={`text-sm ${old != null && old > 30 && !season.date_conclusion ? 'text-amber-400' : 'text-gray-500'}`}>conferido em i94.cbp.dhs.gov em {stamp(season.i94_checked_at)}{old != null && old > 30 && !season.date_conclusion ? ` — há ${old} dias, conferir de novo` : ''}</p>
