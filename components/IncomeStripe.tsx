@@ -58,9 +58,11 @@ export default function IncomeStripe({ invoiceId, incomeId, isPaid }: { invoiceI
   if (paid) {
     const po = paid.payout_id ? st.payouts.find(p => p.id === paid.payout_id) : null
     const gross = paid.amount_cents / 100
+    const surplus = Number(paid.net || 0) - Number(paid.expected_net || 0)   // gross-up by the worst rate, paid by a cheaper method (Pix)
     return (
       <p className="text-sm text-emerald-300">
         💳 Stripe {METHOD[paid.method_type || ''] || paid.method_type || ''} · {formatUSD(gross)} − {formatUSD(Number(paid.fee || 0))} = {formatUSD(Number(paid.net || 0))}
+        {surplus > 0.005 && <span className="text-amber-300" title="O link foi calculado pela pior taxa (cartão estrangeiro) e o cliente pagou numa forma mais barata. A renda ficou com o valor em aberto; a sobra entrou no Stripe e o destino dela é decisão do Márcio."> · sobra +{formatUSD(surplus)}</span>}
         {' · '}{po ? <>repassado {dm(po.arrival_date)} <span className="text-gray-500">({po.id})</span>{po.bank_transaction_id ? ' ✓ Regions' : ''}</> : <>no Stripe · disponível {dm(paid.available_on)}</>}
       </p>
     )

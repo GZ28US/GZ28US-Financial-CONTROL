@@ -5,7 +5,7 @@
 //   com GROSS-UP para o líquido = valor em aberto («não quero receber nem 1 centavo a menos»). Taxas MEDIDAS na nossa conta:
 //   Pix 2% + 1,5% internacional (amostra SEMA 25/11); cartão estrangeiro 2,9% + 0,30 + 1,5% = a PIOR taxa oferecida, e é por ela o gross-up
 //   («independente da condição que ele escolher»). Afterpay/Klarna/Affirm ficam fora. Adaptive Pricing mostra em BRL ao cliente; o câmbio é dele.
-// • O link vive em payment_attempts (LINK_ACTIVE). O webhook (checkout.session.completed) baixa a renda pelo LÍQUIDO real
+// • O link vive em payment_attempts (LINK_ACTIVE). O webhook (checkout.session.completed) baixa a renda pelo valor em aberto (líquido ≥ aberto; a SOBRA do gross-up = attempt.net − attempt.expected_net; líquido menor = baixa o que entrou e o resto fica a receber)
 //   (book_income_charge): bruto ≠ esperado, renda já paga ou link velho → PAYMENT_ANOMALY, nada baixado no escuro.
 // • Link velho: renda mudou de valor / foi paga por outro canal / saiu → o gatilho do banco põe LINK_VOID; sweepVoidLinks() desativa no Stripe.
 // • Legado (links feitos no painel): adoptLink() liga um plink_ a uma renda (aberta → link vivo; já paga no Stripe → baixa; já baixada à mão
