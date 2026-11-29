@@ -13,7 +13,7 @@
 // DÚVIDA = NÃO CHUTA: qualquer conta que não fecha vira DOUBT em home_robot_events, com os números, e NADA é gravado. A GZ28 Home 2 lê as
 // dúvidas e pergunta ao Márcio. Cada escrita vai inteira para data_fixes (check_key 'home-robot'). Nenhuma mensagem é enviada a ninguém.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { listMailAuths, freshAccessToken, mailProvider, type MailMsg } from './streamMail.server'
+import { listMailAuths, freshAccessToken, mailProvider, fetchRecentGmail, type MailMsg } from './streamMail.server'
 import { fetchBankLines, writeMatch, adoptScheduled, MIXED_GROUP } from './bankReconcile.server'
 import { hiddenPayers } from './payerRule'
 
@@ -251,6 +251,8 @@ export async function runHomeRobot(db: SupabaseClient, horas = 72) {
       } catch (e) { res.errors.push(`${kind} «${m.subject.slice(0, 60)}»: ${(e as Error).message}`) }   // no event logged → the next run tries again
     }
   }
+  try { for (const ev of await resolveMixedOrders(db)) { if (ev.status === 'DONE') res.done.push(ev.summary); else res.doubts.push(ev.summary) } }
+  catch (e) { res.errors.push('split: ' + (e as Error).message) }
   try {
     for (const ev of await bankLinks(db)) {
       const key = String((ev.detail as any)?.key || ev.summary)
@@ -273,16 +275,98 @@ export const HOME_TARGET = { table: 'inputs', category: 'APARTMENT', paid_from: 
 // parte do imposto de cada um — mas as confirmações da Amazon («Grand Total» só) e do Walmart («See item») não trazem preço por item, e sem
 // preço por item é DÚVIDA, nunca chute. Sem saber o que é o item, também dúvida.
 const PET_RX = /\bpet\b|pet supplies|\bcats?\b|kitten|feline|cat ?litter|\blitter\b|catnip|scratch(er|ing post)|cat (food|tree|toy|bed)|ração|areia (de|para) gato/i
-export function homeCategory(subject: string, itemName: string | null | undefined): { category: 'CATS' | 'APARTMENT' } | { doubt: string } {
+export function homeCategory(subject: string, itemName: string | null | undefined): { category: 'CATS' | 'APARTMENT' } | { doubt: string; mixed?: boolean } {
   const amz = subject.match(/Ordered\s+\d+\s+items?:\s*(.+)$/i)
   if (amz) {
     const cats = amz[1].split(/,|\band\b/i).map(s => s.trim()).filter(Boolean)
     const pet = cats.filter(c => PET_RX.test(c))
     if (pet.length === cats.length) return { category: 'CATS' }
     if (!pet.length) return { category: 'APARTMENT' }
-    return { doubt: `pedido misto (pet + casa: ${cats.join(', ')}) e o e-mail não traz o preço de cada item — dividir entre CATS e APARTMENT exige os preços` }
+    return { mixed: true, doubt: `pedido misto (pet + casa: ${cats.join(', ')}) — aguardando os e-mails de envio para dividir (pet → CATS, casa → APARTMENT) pelo total de cada pacote` }
   }
   if (itemName) return { category: PET_RX.test(itemName) ? 'CATS' : 'APARTMENT' }
   return { doubt: 'o e-mail não diz qual é o item — não dá para saber se é pet (CATS) ou casa (APARTMENT)' }
 }
 export async function logHomePurchase(db: SupabaseClient, key: string, e: Omit<HomeEvent, 'kind'>) { await log(db, key, { ...e, kind: 'HOME_PURCHASE' }) }
+
+// ── PEDIDO MISTO pelos ENVIOS (28/11/2026, Márcio via GZ28 Home 2: «manda pra App Dev 2»; prova: a AutoBook US dividiu a Amazon
+// 111-5471956-6590615 assim). A confirmação mista não é lançada: espera os e-mails de envio do MESMO pedido. Cada envio da Amazon diz a
+// categoria no assunto («Shipped 1 item: Pet Supplies») e o total do pacote COM imposto («Total 6.3 USD»). Pet → CATS, o resto → APARTMENT,
+// cada um com o total do seu envio. Fecha só se a soma dos envios = Grand Total do pedido. Envio misto, soma que passa do total, ou envio
+// que não chega em 7 dias → DÚVIDA e nada lançado. Walmart: o e-mail de envio não traz total por pacote → pedido misto do Walmart segue dúvida.
+const SPLIT_WAIT_DAYS = 7
+type Ship = { id: string; cats: string[]; total: number; received: string; subject: string }
+function amazonShipment(m: MailMsg, order: string): Ship | null {
+  if (!/shipment-tracking@amazon\.com$/i.test(m.fromAddr) || !m.text.includes(order)) return null
+  const sm = m.subject.match(/Shipped\s+\d+\s+items?:\s*(.+)$/i)
+  const total = money(m.text.match(/\bTotal\s+\$?\s*([\d,]+(?:\.\d{1,2})?)\s*USD/i)?.[1])
+  const id = m.text.match(/shipmentId=([A-Za-z0-9]+)/)?.[1] || `${m.received}|${m.subject}`
+  if (!sm || total == null) return null
+  return { id, cats: sm[1].split(/,|\band\b/i).map(s => s.trim()).filter(Boolean), total, received: m.received, subject: m.subject }
+}
+export async function resolveMixedOrders(db: SupabaseClient): Promise<HomeEvent[]> {
+  const out: HomeEvent[] = []
+  const { data: pend } = await db.from('home_robot_events').select('*').eq('kind', 'HOME_PURCHASE').eq('status', 'DOUBT').is('answered_at', null).contains('detail', { mixed: true })
+  if (!pend?.length) return out
+  const auths = await listMailAuths(db)
+  const { lancar } = await import('./autoBookMail.server')
+  for (const ev of pend) {
+    const d = ev.detail as any
+    const order = String(d.order || ''), grand = Number(d.grand), slot = Number(d.slot)
+    const auth = auths.find(a => Number(a.id) === slot)
+    if (!order || !(grand > 0) || !auth) continue
+    const finalKey = `split|${order}`
+    const closeDoubt = async (summary: string, detail: Record<string, unknown>) => {
+      await log(db, finalKey, { kind: 'HOME_PURCHASE', status: 'DOUBT', summary, detail: { ...detail, order } })
+      await db.from('home_robot_events').update({ answered_at: new Date().toISOString() }).eq('id', ev.id)   // the original waits no more; the new doubt speaks
+      out.push({ kind: 'HOME_PURCHASE', status: 'DOUBT', summary })
+    }
+    let msgs: MailMsg[] = []
+    try {
+      const tok = await freshAccessToken(db, auth); if (!tok) continue
+      const since = new Date(new Date(String(d.received)).getTime() - 3600e3).toISOString()
+      msgs = mailProvider(auth) === 'gmail' ? await fetchRecentGmail(tok, since, { q: `from:shipment-tracking@amazon.com "${order}"`, max: 20 })
+        : (await fetchGraphFiltered(tok, since, `from/emailAddress/address eq 'shipment-tracking@amazon.com'`)).filter(m => m.text.includes(order))
+    } catch { continue }
+    const ships = new Map<string, Ship>()
+    for (const m of msgs) { const s = amazonShipment(m, order); if (s) ships.set(s.id, s) }
+    const list = [...ships.values()]
+    const sum = r2(list.reduce((s, x) => s + x.total, 0))
+    const age = (Date.now() - new Date(String(d.received)).getTime()) / 864e5
+    const mixedShip = list.find(s => { const p = s.cats.filter(c => PET_RX.test(c)).length; return p > 0 && p < s.cats.length })
+    if (mixedShip) { await closeDoubt(`${d.vendor} ${order}: o envio «${mixedShip.subject}» mistura pet e casa (${usd(mixedShip.total)}) — sem preço por item; nada lançado`, { ships: list }); continue }
+    if (sum > grand + 0.005) { await closeDoubt(`${d.vendor} ${order}: os envios somam ${usd(sum)}, mais que o pedido (${usd(grand)}) — nada lançado`, { ships: list, grand }); continue }
+    if (Math.abs(sum - grand) > 0.005) {
+      if (age > SPLIT_WAIT_DAYS) await closeDoubt(`${d.vendor} ${order}: ${SPLIT_WAIT_DAYS} dias e os envios somam ${usd(sum)} de ${usd(grand)} (${list.length} envio(s)) — nada lançado`, { ships: list, grand })
+      continue   // still waiting for shipments
+    }
+    // closes: one inputs row per shipment, with that shipment's total (tax included)
+    const ids: string[] = []
+    const parts: string[] = []
+    const sorted = list.sort((a, b) => a.received.localeCompare(b.received))
+    for (let i = 0; i < sorted.length; i++) {
+      const s = sorted[i]
+      const category = s.cats.every(c => PET_RX.test(c)) ? 'CATS' : 'APARTMENT'
+      const r = await lancar(db, { ...HOME_TARGET, category }, { vendor: String(d.vendor || 'Amazon'), order, amount: s.total, date: String(d.date || String(d.received).slice(0, 10)),
+        desc: `${s.cats.join(', ')} — envio ${i + 1}/${sorted.length} do pedido ${order} (total do pacote com imposto; pedido ${usd(grand)}) — entrega: ${d.home || 'Luma 01-306'}`.slice(0, 300), pago: true, metodo: d.card || null })
+      if ('erro' in r) throw new Error(`split ${order}: ${r.erro}`)
+      ids.push(r.id); parts.push(`${category} ${s.total.toFixed(2)}`)
+    }
+    await log(db, finalKey, { kind: 'HOME_PURCHASE', status: 'DONE', summary: `${d.vendor} ${order} ${usd(grand)} dividido pelos envios: ${parts.join(' + ')}`, ref_table: 'inputs', ref_ids: ids, detail: { order, ships: list } })
+    await db.from('home_robot_events').update({ answered_at: new Date().toISOString() }).eq('id', ev.id)
+    // the AutoBook queue's doubt for this order is answered by the split
+    await db.from('auto_book_mail').update({ status: 'BOOKED', booked_table: 'inputs', booked_id: ids[0], answered_at: new Date().toISOString(),
+      question: `DIVIDIDO PELO ROBO HOME pelos envios: ${parts.join(' + ')} (inputs ${ids.map(x => x.slice(0, 8)).join(', ')})` }).eq('order_number', order).eq('status', 'DOUBT')
+    out.push({ kind: 'HOME_PURCHASE', status: 'DONE', summary: `${order} dividido: ${parts.join(' + ')}` })
+  }
+  return out
+}
+async function fetchGraphFiltered(token: string, sinceIso: string, who: string): Promise<MailMsg[]> {
+  const q = new URLSearchParams({ $top: '50', $select: 'id,parentFolderId,subject,from,receivedDateTime,body', $filter: `receivedDateTime ge ${sinceIso} and (${who})` })
+  const res = await fetch(`https://graph.microsoft.com/v1.0/me/messages?${q}`, { headers: { Authorization: `Bearer ${token}` } })
+  const data: any = await res.json().catch(() => null)
+  if (!res.ok || !Array.isArray(data?.value)) throw new Error(`graph ${res.status}`)
+  return data.value.map((m: any) => ({ id: String(m.id || ''), folderId: String(m.parentFolderId || ''), subject: String(m.subject || ''), from: String(m.from?.emailAddress?.name || ''),
+    fromAddr: String(m.from?.emailAddress?.address || '').toLowerCase(), received: String(m.receivedDateTime || ''),
+    text: String(m.body?.content || '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ') }))
+}

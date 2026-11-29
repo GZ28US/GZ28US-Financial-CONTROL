@@ -1209,7 +1209,9 @@ export async function runAutoBookMail(db: SupabaseClient, horas = 3, trigger = '
             continue
           }
         } else if (casa) {
-          try { await logHomePurchase(db, chave, { status: 'DOUBT', summary: `${vendor} ${it.order || '(sem pedido)'} para o apartamento: ${cat && 'doubt' in cat ? cat.doubt : `sem ${it.order ? 'total forte' : 'número de pedido'}`} — nada lançado, ficou na fila da AutoBook`, detail: { amount: it.amount, subject: msg.subject } }) } catch { /* idem */ }
+          try { await logHomePurchase(db, chave, { status: 'DOUBT', summary: `${vendor} ${it.order || '(sem pedido)'} para o apartamento: ${cat && 'doubt' in cat ? cat.doubt : `sem ${it.order ? 'total forte' : 'número de pedido'}`} — nada lançado, ficou na fila da AutoBook`, detail: { amount: it.amount, subject: msg.subject,
+            // mixed Amazon order with a strong total: the HOME robot splits it by the shipping e-mails (resolveMixedOrders)
+            ...(cat && 'mixed' in cat && cat.mixed && it.strong && it.amount && it.order ? { mixed: true, order: it.order, grand: it.amount, vendor, slot: caixa.slot, received: msg.received, date: data, home: casa, card: cartaoDoEmail(msg.text, vendor) } : {}) } }) } catch { /* idem */ }
         }
 
         const regra = ruleFor(msg, vendor, rules, item?.nome)
