@@ -13,7 +13,7 @@ const stamp = (iso: string) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'Ame
 
 export type I94Level = 'none' | 'ok' | 'warn60' | 'warn30' | 'overdue' | 'overstayed' | 'left' | 'ds'
 export function i94Status(s: I94, today = todayOrlando()): { level: I94Level; text: string; left?: number } {
-  if (!s.i94_number && !s.i94_admit_until && !s.i94_duration_of_status) return { level: 'none', text: 'I-94 não registrado' }
+  if (!s.i94_number && !s.i94_admit_until && !s.i94_duration_of_status) return { level: 'none', text: 'não registrado' }
   if (s.i94_duration_of_status) return { level: 'ds', text: 'D/S — duration of status (sem data-limite)' }
   const until = s.i94_admit_until
   if (!until) return { level: 'none', text: 'I-94 sem «Admit Until»' }
