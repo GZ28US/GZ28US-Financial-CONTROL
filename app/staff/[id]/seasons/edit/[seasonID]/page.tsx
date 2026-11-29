@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Header from '@/components/Header'
 import DatePicker from '@/components/DatePicker'
 import SeasonFlight from '@/components/SeasonFlight'
+import { i94Status } from '@/components/SeasonI94'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH, seasonHourlyRate, formatUSD } from '@/lib/utils'
 import { usdBrlSpot } from '@/lib/fx'
@@ -33,6 +34,16 @@ export default function EditSeasonPage() {
   const [daysPerWeek, setDaysPerWeek] = useState('')
   // Câmbio comercial de hoje: a taxa pode estar em reais, mas a tela é em dólar.
   const [spot, setSpot] = useState<number | null>(null)
+  // I-94 DESTA ENTRADA (28/11/2026, Immigration Process). A chegada do I-94 é o DATE OF ENTRY acima — não há campo próprio.
+  const [i94Number, setI94Number] = useState('')
+  const [i94Class, setI94Class] = useState('')
+  const [i94Until, setI94Until] = useState('')
+  const [i94DS, setI94DS] = useState(false)
+  const [i94Checked, setI94Checked] = useState('')     // yyyy-mm-dd (Orlando) do dia em que conferimos em i94.cbp.dhs.gov
+  const [i94CheckedIso, setI94CheckedIso] = useState<string | null>(null)
+  const [i94Pdf, setI94Pdf] = useState('')
+  const [i94Arrival, setI94Arrival] = useState('')     // só para o aviso: a «Arrival/Issued Date» lida no I-94, NUNCA gravada
+  const [uploadingI94, setUploadingI94] = useState(false)
 
   useEffect(() => {
     loadStaffName()
@@ -71,6 +82,13 @@ export default function EditSeasonPage() {
     setPayDay(data.pay_day != null ? String(data.pay_day) : '')
     setHoursPerDay(data.hours_per_day != null ? String(data.hours_per_day) : '')
     setDaysPerWeek(data.days_per_week != null ? String(data.days_per_week) : '')
+    setI94Number(data.i94_number || '')
+    setI94Class(data.i94_class || '')
+    setI94Until(data.i94_admit_until || '')
+    setI94DS(!!data.i94_duration_of_status)
+    setI94CheckedIso(data.i94_checked_at || null)
+    setI94Checked(data.i94_checked_at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(data.i94_checked_at)) : '')
+    setI94Pdf(data.i94_pdf_url || '')
     setLoading(false)
   }
 
@@ -112,6 +130,15 @@ export default function EditSeasonPage() {
         pay_day: payType === 'WEEKLY' || payType === 'MONTHLY' ? (payDay !== '' ? parseInt(payDay, 10) : null) : null,
         hours_per_day: hoursPerDay !== '' ? (parseFloat(hoursPerDay) || null) : null,
         days_per_week: daysPerWeek !== '' ? (parseInt(daysPerWeek, 10) || null) : null,
+        i94_number: i94Number.trim() || null,
+        i94_class: i94Class.trim().toUpperCase() || null,
+        i94_duration_of_status: i94DS,
+        i94_admit_until: !i94DS && isValidDate(i94Until) ? i94Until : null,
+        // o dia da conferência vira meio-dia de Orlando; mantém o instante gravado se o dia não mudou
+        i94_checked_at: !isValidDate(i94Checked) ? null
+          : (i94CheckedIso && new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(i94CheckedIso)) === i94Checked) ? i94CheckedIso
+          : new Date(i94Checked + 'T17:00:00Z').toISOString(),
+        i94_pdf_url: i94Pdf || null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', seasonID)
@@ -239,6 +266,62 @@ export default function EditSeasonPage() {
               )}
             </>
           )}
+        </div>
+
+        {/* I-94 — cada entrada nos EUA tem o seu. «Admit Until» é prazo duro: 1 dia de overstay queima o visto. */}
+        <div className="bg-gray-900 border border-gray-700 rounded-2xl p-5 space-y-4">
+          <label className="block text-lg font-bold">I-94 (this entry)</label>
+          <div className="flex gap-3">
+            <div className="flex-1">
+              <label className="block mb-2 text-sm text-gray-400">I-94 NUMBER</label>
+              <input type="text" value={i94Number} onChange={e => setI94Number(e.target.value)} placeholder="290540040A5" className={inputClass} />
+            </div>
+            <div className="w-40">
+              <label className="block mb-2 text-sm text-gray-400">CLASS OF ADMISSION</label>
+              <input type="text" value={i94Class} onChange={e => setI94Class(e.target.value)} placeholder="B2" className={inputClass} />
+            </div>
+          </div>
+          <p className="text-sm text-gray-400">The class of ADMISSION printed on the I-94 (B2, WT, O1, F1…) — not the visa class: a B1/B2 visa can be admitted as B2.</p>
+          <label className="flex items-center gap-3 text-lg">
+            <input type="checkbox" checked={i94DS} onChange={e => setI94DS(e.target.checked)} className="w-6 h-6" />
+            D/S — duration of status (no date: F and J)
+          </label>
+          {!i94DS && <DatePicker label="ADMIT UNTIL DATE" value={i94Until} onChange={setI94Until} />}
+          <DatePicker label="CHECKED AT i94.cbp.dhs.gov ON" value={i94Checked} onChange={setI94Checked} />
+          <p className="text-sm text-gray-400">The record changes (departure, extension, change of status): an I-94 without the day we checked it is worth nothing.</p>
+          <div>
+            <label className="block mb-2 text-sm text-gray-400">ARRIVAL / ISSUED DATE ON THE I-94 (only to check — the entry date above is the one stored)</label>
+            <input type="date" value={i94Arrival} onChange={e => setI94Arrival(e.target.value)} className={inputClass} />
+            {isValidDate(i94Arrival) && isValidDate(dateEntry) && i94Arrival !== dateEntry && (
+              <p className="mt-2 text-sm font-bold text-red-400">The I-94 says arrival {i94Arrival.split('-').reverse().join('/')}, but this season&apos;s DATE OF ENTRY is {dateEntry.split('-').reverse().join('/')} — one of the two is wrong.</p>
+            )}
+          </div>
+          <div>
+            <label className="block mb-2 text-sm text-gray-400">I-94 PDF (printout from i94.cbp.dhs.gov)</label>
+            <div className="flex items-center gap-3">
+              <label className={`inline-flex items-center gap-2 bg-gray-600 hover:bg-gray-500 px-4 py-3 rounded-2xl font-bold ${uploadingI94 ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}>
+                {uploadingI94 ? 'UPLOADING…' : i94Pdf ? '📎 REPLACE PDF' : '📎 ATTACH PDF'}
+                <input type="file" accept=".pdf,image/*" className="hidden" disabled={uploadingI94} onChange={async (e) => {
+                  const file = e.target.files?.[0]; e.target.value = ''
+                  if (!file) return
+                  setUploadingI94(true)
+                  try {
+                    const ext = (file.name.split('.').pop() || 'pdf').toLowerCase()
+                    const path = `staff/i94/${seasonID}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
+                    const { error: upErr } = await supabase.storage.from('expense-receipts').upload(path, file, { upsert: true })
+                    if (upErr) { alert('Upload failed: ' + upErr.message); return }
+                    setI94Pdf(supabase.storage.from('expense-receipts').getPublicUrl(path).data.publicUrl)
+                  } finally { setUploadingI94(false) }
+                }} />
+              </label>
+              {i94Pdf && <a href={i94Pdf} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">open PDF</a>}
+              {i94Pdf && <button onClick={() => setI94Pdf('')} className="text-red-400 hover:text-red-300 text-sm font-bold">✕ remove</button>}
+            </div>
+          </div>
+          {(() => {
+            const st = i94Status({ date_conclusion: isValidDate(dateConclusion) ? dateConclusion : null, i94_number: i94Number, i94_admit_until: isValidDate(i94Until) ? i94Until : null, i94_duration_of_status: i94DS })
+            return st.level !== 'none' ? <p className={`text-base font-bold ${st.level === 'overdue' || st.level === 'overstayed' ? 'text-red-500' : st.level === 'warn30' ? 'text-orange-400' : st.level === 'warn60' ? 'text-amber-300' : 'text-green-400'}`}>{st.text}</p> : null
+          })()}
         </div>
 
         <SeasonFlight staffId={staffId} seasonId={seasonID} />

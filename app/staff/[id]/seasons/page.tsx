@@ -7,8 +7,9 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { formatUSD } from '@/lib/utils'
 import { usdBrlSpot, usdOf } from '@/lib/fx'
+import SeasonI94, { type I94 } from '@/components/SeasonI94'
 
-type Season = {
+type Season = I94 & {
   id: string
   season_code: string
   date_entry: string | null
@@ -325,6 +326,7 @@ export default function SeasonsPage() {
                   <p className="text-lg text-gray-400">Entry: {formatDate(season.date_entry)}</p>
                   <p className="text-lg text-gray-400">Conclusion: {formatDate(season.date_conclusion)}</p>
                   <p className="text-lg text-gray-400">Days: {days}</p>
+                  <SeasonI94 season={season} />
                   {/* Só a TAXA. Quem paga não se deduz da moeda (Márcio, 26/ago/2026):
                       uma taxa em reais pode ser paga por qualquer uma das empresas, e o
                       pagador só existe no PAID FROM do pagamento em si. */}
