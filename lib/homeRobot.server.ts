@@ -288,6 +288,15 @@ export function homeCategory(subject: string, itemName: string | null | undefine
   return { doubt: 'o e-mail não diz qual é o item — não dá para saber se é pet (CATS) ou casa (APARTMENT)' }
 }
 export async function logHomePurchase(db: SupabaseClient, key: string, e: Omit<HomeEvent, 'kind'>) { await log(db, key, { ...e, kind: 'HOME_PURCHASE' }) }
+// FALTAM OS NOMES DOS ITENS (29/11/2026, Márcio via GZ28 Home 2): o e-mail da Amazon só diz «3 items: Electronics, Pet Supplies». O lançamento
+// entra como sempre; este evento (NEEDS_ITEM_NAMES, DOUBT) pede a leitura da página do pedido. Quem lê (a Home 2, no Chrome logado) grava o nome
+// real em inputs.description (é o que o STREAM, o aviso do locker e os reports mostram) e fecha o evento com answered_at.
+export async function logNeedsItemNames(db: SupabaseClient, key: string, o: { vendor: string; order: string; ids: string[]; slot: number | null; now: string }) {
+  if (!/amazon/i.test(o.vendor)) return
+  await log(db, key, { kind: 'NEEDS_ITEM_NAMES', status: 'DOUBT', ref_table: 'inputs', ref_ids: o.ids,
+    summary: `${o.vendor} ${o.order}: o e-mail não diz os itens («${o.now.slice(0, 80)}») — ler a página do pedido e gravar o nome em inputs.description`,
+    detail: { order: o.order, slot: o.slot, inputs_ids: o.ids, url: `https://www.amazon.com/gp/your-account/order-details?orderID=${o.order}` } })
+}
 
 // ── PEDIDO MISTO pelos ENVIOS (28/11/2026, Márcio via GZ28 Home 2: «manda pra App Dev 2»; prova: a AutoBook US dividiu a Amazon
 // 111-5471956-6590615 assim). A confirmação mista não é lançada: espera os e-mails de envio do MESMO pedido. Cada envio da Amazon diz a
@@ -354,6 +363,7 @@ export async function resolveMixedOrders(db: SupabaseClient): Promise<HomeEvent[
     }
     await log(db, finalKey, { kind: 'HOME_PURCHASE', status: 'DONE', summary: `${d.vendor} ${order} ${usd(grand)} dividido pelos envios: ${parts.join(' + ')}`, ref_table: 'inputs', ref_ids: ids, detail: { order, ships: list } })
     await db.from('home_robot_events').update({ answered_at: new Date().toISOString() }).eq('id', ev.id)
+    try { await logNeedsItemNames(db, finalKey, { vendor: String(d.vendor || 'Amazon'), order, ids, slot, now: sorted.map(x => x.cats.join(', ')).join(' + ') }) } catch { /* never blocks the booking */ }
     // the AutoBook queue's doubt for this order is answered by the split
     await db.from('auto_book_mail').update({ status: 'BOOKED', booked_table: 'inputs', booked_id: ids[0], answered_at: new Date().toISOString(),
       question: `DIVIDIDO PELO ROBO HOME pelos envios: ${parts.join(' + ')} (inputs ${ids.map(x => x.slice(0, 8)).join(', ')})` }).eq('order_number', order).eq('status', 'DOUBT')

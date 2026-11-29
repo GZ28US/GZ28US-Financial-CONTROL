@@ -62,7 +62,7 @@ import { matchSupplier, supplierDirectoryFrom, type SupplierEntry } from './supp
 import { cacaNaPasta, respostaUnica, type PastaHit } from './dropboxHunt.server'
 import { tabelaAtual } from './tableRenames'
 import { hiddenPayers } from './payerRule'
-import { homeShipTo, homeCategory, HOME_TARGET, logHomePurchase } from './homeRobot.server'
+import { homeShipTo, homeCategory, HOME_TARGET, logHomePurchase, logNeedsItemNames } from './homeRobot.server'
 import { parseHptOrder, whichCar, bookHptCredits } from './hpTuners.server'
 import { carregaIndiceCarros, carrosDaCarta, arquivaNoCarro, esqueceCachePastas, type IndiceCarros } from './carMail.server'
 
@@ -1232,6 +1232,8 @@ export async function runAutoBookMail(db: SupabaseClient, horas = 3, trigger = '
               question: 'LANCADA PELO ROBO HOME (entrega no apartamento Luma 01-306) — falta a printable invoice (PDF do vendedor) no receipt_url',
             })
             try { await logHomePurchase(db, chave, { status: 'DONE', summary: `${vendor} ${it.order} ${it.currency} ${it.amount} → inputs ${cat.category} (${casa})`, ref_table: r.table, ref_ids: [r.id], detail: { item: item?.nome ?? null } }) } catch { /* the diary never blocks the booking */ }
+            // Amazon hides the item names in the e-mail: the line is booked, and the HOME queue asks for the names from the order page
+            if (!item?.nome || item.cortado) { try { await logNeedsItemNames(db, chave, { vendor, order: it.order, ids: [r.id], slot: caixa.slot, now: desc }) } catch { /* idem */ } }
             naFila.add(chave)
             out.lancados.push(`${vendor} ${it.order} ${it.currency} ${it.amount} → ${r.table}:${r.id.slice(0, 8)} (HOME ${cat.category})`)
             out.semRecibo.push(`${r.table}:${r.id.slice(0, 8)} — ${vendor} ${it.order}`)
