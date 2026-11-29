@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // SERVER-ONLY — COBRAR VIA STRIPE a partir de uma RENDA EM ABERTO (Márcio 28/11/2026, via CC Sidney: «redondíssimo» no app).
 //
-// • Um Payment Link do Stripe por renda: uso único (restrictions.completed_sessions = 1), PIX ou CARTÃO (nunca os dois no mesmo link),
+// • Um link por renda: /ca/pay/<attempt> → Checkout Session do Stripe (links do painel adotados seguem como Payment Link), PIX ou CARTÃO (nunca os dois no mesmo link),
 //   com GROSS-UP para o líquido = valor em aberto («não quero receber nem 1 centavo a menos»). Taxas MEDIDAS na nossa conta:
 //   Pix 2% + 1,5% internacional (amostra SEMA 25/11); cartão estrangeiro 2,9% + 0,30 + 1,5% (pior caso de cartão; Afterpay/Klarna ficam
 //   fora porque o link de cartão aceita SÓ card). Adaptive Pricing mostra em BRL ao cliente; o câmbio é dele.
@@ -15,6 +15,7 @@ import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { stripeClient, stripeMode } from './stripe.server'
 import { orlandoDay } from './orlando'
+import { PUBLIC_BASE } from './quoteDoc.server'
 
 export type LinkScope = 'PIX' | 'CARD'
 const cents = (n: number) => Math.round(n * 100)
@@ -47,6 +48,9 @@ async function openIncome(db: SupabaseClient, incomeId: string) {
 }
 
 // ── CREATE ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// 28/11/2026: Pix só existe em BRL e o Payment Link não exclui meios — o link do cliente é do APP (/ca/pay/<attempt>): cada abertura usa
+// (ou abre) UMA Checkout Session válida por 23 h, SÓ Pix (excluded_payment_method_types) ou SÓ cartão, com Adaptive Pricing (BRL na tela).
+export const payUrl = (attemptId: string) => `${PUBLIC_BASE}/pay/${attemptId}`
 export async function createIncomeLink(db: SupabaseClient, incomeId: string, scope: LinkScope, actor: string) {
   const mode = stripeMode(); if (!mode) throw new Error('Stripe não configurado')
   const { inc, inv } = await openIncome(db, incomeId)
@@ -61,48 +65,77 @@ export async function createIncomeLink(db: SupabaseClient, incomeId: string, sco
     if (a.link_scope === scope && Number(a.amount_cents) === gross && Number(a.expected_net) === net && a.url) return a
   }
   for (const a of live || []) await voidLink(db, a.id, `replaced by a new ${scope} link`, actor)
-
   const { data: att, error } = await db.from('payment_attempts').insert({
     invoice_id: inv.id, income_id: incomeId, provider: 'STRIPE', status: 'LINK_ACTIVE', amount_cents: gross, currency: 'usd',
-    livemode: mode === 'live', created_by: actor, link_scope: scope, expected_net: net, payment_link_id: `pending:${crypto.randomUUID()}`,
+    livemode: mode === 'live', created_by: actor, link_scope: scope, expected_net: net,
   }).select('*').single()
   if (error) throw new Error('attempt: ' + error.message)
-  const code = `US.${inv.invoice_code}`
-  const meta = { app: 'control-app', charge_kind: 'INCOME_CHARGE', attempt_id: att.id, invoice_id: inv.id, income_id: incomeId }
-  try {
-    const link = await stripeClient().paymentLinks.create({
-      line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: gross,
-        product_data: { name: cap(`GZ28 — ${code}${inc.description ? ' · ' + inc.description : ''}`, 120) } } }],
-      payment_method_types: scope === 'PIX' ? ['pix'] : ['card'],
-      restrictions: { completed_sessions: { limit: 1 } },
-      metadata: meta,
-      payment_intent_data: { metadata: meta, description: cap(`${code} — ${inc.description || 'pagamento'}`, 300) },
-      inactive_message: 'Este link de pagamento não está mais ativo. Peça o link atualizado à GZ28. / This payment link is no longer active.',
-      after_completion: { type: 'hosted_confirmation', hosted_confirmation: { custom_message: `Pagamento recebido — ${code}. Obrigado! / Payment received. Thank you!` } },
-    }, { idempotencyKey: `plink:${att.id}` })
-    const { data: upd, error: e2 } = await db.from('payment_attempts').update({ payment_link_id: link.id, url: link.url }).eq('id', att.id).select('*').single()
-    if (e2) throw new Error(e2.message)
-    await event(db, inv.id, 'CHECKOUT_OPENED', 'STAFF', { attempt_id: att.id, income_id: incomeId, payment_link: link.id, scope, gross_cents: gross, expected_net: net, by: actor })
-    return upd
-  } catch (e) {
-    await db.from('payment_attempts').update({ status: 'LINK_VOID', voided_at: new Date().toISOString(), void_reason: 'stripe create failed: ' + String((e as Error).message).slice(0, 200) })
-      .eq('id', att.id)   // keeps the pending: id (the check needs a link id on a STRIPE row without installment)
+  const { data: upd, error: e2 } = await db.from('payment_attempts').update({ url: payUrl(att.id) }).eq('id', att.id).select('*').single()
+  if (e2) throw new Error(e2.message)
+  // the session is opened right now too: a Stripe refusal shows up on Márcio's screen, never on the client's
+  try { await openPaySession(db, att.id) } catch (e) {
+    await db.from('payment_attempts').update({ status: 'LINK_VOID', voided_at: new Date().toISOString(), void_reason: 'stripe refused: ' + String((e as Error).message).slice(0, 200),
+      link_deactivated_at: new Date().toISOString() }).eq('id', att.id)
     throw e
   }
+  await event(db, inv.id, 'CHECKOUT_OPENED', 'STAFF', { attempt_id: att.id, income_id: incomeId, scope, gross_cents: gross, expected_net: net, by: actor })
+  return upd
+}
+
+// every method the account may show, except Pix — the PIX link offers Pix ONLY (the gross-up is Pix's 3,5%)
+const NOT_PIX = ['card', 'cashapp', 'amazon_pay', 'us_bank_account', 'afterpay_clearpay', 'klarna', 'affirm', 'zip', 'paypal', 'crypto', 'boleto', 'alipay', 'wechat_pay',
+  'revolut_pay', 'samsung_pay', 'kakao_pay', 'naver_pay', 'payco', 'kr_card', 'sunbit']
+
+// the client opens /ca/pay/<id> → the session to redirect to (reused while it has > 30 min), or why there is none
+export async function openPaySession(db: SupabaseClient, attemptId: string): Promise<{ url?: string; state: 'open' | 'paid' | 'void' | 'gone' }> {
+  const { data: a } = await db.from('payment_attempts').select('*').eq('id', attemptId).maybeSingle()
+  if (!a || !a.link_scope) return { state: 'gone' }
+  if (a.status === 'SUCCEEDED' || a.status === 'SUCCEEDED_UNBOOKED') return { state: 'paid' }
+  if (a.status !== 'LINK_ACTIVE') return { state: 'void' }
+  if (a.payment_link_id?.startsWith('plink_') && a.url && !a.url.includes('/pay/')) return { url: a.url, state: 'open' }   // adopted Dashboard link
+  const stripe = stripeClient()
+  if (a.checkout_session_id && a.expires_at && new Date(a.expires_at).getTime() > Date.now() + 30 * 60e3) {
+    const s = await stripe.checkout.sessions.retrieve(a.checkout_session_id)
+    if (s.status === 'open' && s.url) return { url: s.url, state: 'open' }
+    if (s.status === 'complete') return { state: 'paid' }
+  }
+  const { inc, inv } = await openIncome(db, a.income_id)
+  if (inc.paid_at) return { state: 'paid' }
+  const code = `US.${inv.invoice_code}`
+  const meta = { app: 'control-app', charge_kind: 'INCOME_CHARGE', attempt_id: a.id, invoice_id: inv.id, income_id: a.income_id }
+  const exp = Math.floor(Date.now() / 1000) + 23 * 3600
+  const params: Record<string, any> = {
+    mode: 'payment', locale: 'pt-BR', submit_type: 'pay',
+    line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: Number(a.amount_cents),
+      product_data: { name: cap(`GZ28 — ${code}${inc.description ? ' · ' + inc.description : ''}`, 120) } } }],
+    adaptive_pricing: { enabled: true },
+    metadata: meta,
+    payment_intent_data: { metadata: meta, description: cap(`${code} — ${inc.description || 'pagamento'}`, 300) },
+    success_url: `${payUrl(a.id)}?ok=1`, cancel_url: payUrl(a.id),
+    expires_at: exp,
+  }
+  if (a.link_scope === 'CARD') params.payment_method_types = ['card']
+  else params.excluded_payment_method_types = NOT_PIX
+  const s = await stripe.checkout.sessions.create(params as Stripe.Checkout.SessionCreateParams, { idempotencyKey: `pay:${a.id}:${Math.floor(Date.now() / 600e3)}` })
+  // the previous session (if any) is closed so only ONE can ever be paid
+  if (a.checkout_session_id && a.checkout_session_id !== s.id) { try { await stripe.checkout.sessions.expire(a.checkout_session_id) } catch { /* already closed */ } }
+  await db.from('payment_attempts').update({ checkout_session_id: s.id, expires_at: new Date(exp * 1000).toISOString() }).eq('id', a.id).eq('status', 'LINK_ACTIVE')
+  return { url: s.url!, state: 'open' }
 }
 
 // ── VOID / SWEEP ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-async function deactivate(db: SupabaseClient, a: { id: string; payment_link_id: string | null }) {
-  if (!a.payment_link_id || !a.payment_link_id.startsWith('plink_')) {
-    await db.from('payment_attempts').update({ link_deactivated_at: new Date().toISOString() }).eq('id', a.id); return
+async function deactivate(db: SupabaseClient, a: { id: string; payment_link_id: string | null; checkout_session_id?: string | null }) {
+  if (a.payment_link_id?.startsWith('plink_')) await stripeClient().paymentLinks.update(a.payment_link_id, { active: false })
+  if (a.checkout_session_id?.startsWith('cs_')) {
+    try { const s = await stripeClient().checkout.sessions.retrieve(a.checkout_session_id); if (s.status === 'open') await stripeClient().checkout.sessions.expire(a.checkout_session_id) }
+    catch (e) { console.error('[income link expire]', a.id, (e as Error).message) }
   }
-  await stripeClient().paymentLinks.update(a.payment_link_id, { active: false })
   await db.from('payment_attempts').update({ link_deactivated_at: new Date().toISOString() }).eq('id', a.id)
 }
 
 export async function voidLink(db: SupabaseClient, attemptId: string, reason: string, actor: string) {
   const { data: a } = await db.from('payment_attempts').update({ status: 'LINK_VOID', voided_at: new Date().toISOString(), void_reason: cap(reason, 200) })
-    .eq('id', attemptId).eq('status', 'LINK_ACTIVE').select('id, invoice_id, payment_link_id').maybeSingle()
+    .eq('id', attemptId).eq('status', 'LINK_ACTIVE').select('id, invoice_id, payment_link_id, checkout_session_id').maybeSingle()
   if (!a) return false
   await deactivate(db, a)
   await event(db, a.invoice_id, 'VOIDED', 'STAFF', { attempt_id: a.id, payment_link: a.payment_link_id, reason, by: actor })
@@ -112,7 +145,7 @@ export async function voidLink(db: SupabaseClient, attemptId: string, reason: st
 // links the DB already voided (trigger) but Stripe still has active → deactivate. Idempotent, cheap; runs on every read and in the hourly cron.
 export async function sweepVoidLinks(db: SupabaseClient) {
   if (!stripeMode()) return 0
-  const { data } = await db.from('payment_attempts').select('id, payment_link_id').eq('status', 'LINK_VOID').is('link_deactivated_at', null).limit(20)
+  const { data } = await db.from('payment_attempts').select('id, payment_link_id, checkout_session_id').eq('status', 'LINK_VOID').is('link_deactivated_at', null).limit(20)
   let n = 0
   for (const a of data || []) { try { await deactivate(db, a); n++ } catch (e) { console.error('[income link sweep]', a.id, (e as Error).message) } }
   return n
