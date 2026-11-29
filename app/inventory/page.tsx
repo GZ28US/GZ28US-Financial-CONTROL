@@ -681,6 +681,8 @@ export default function InventoryPage() {
                             </div>
                             <div className="flex gap-3 shrink-0">
                               <Link href={`/inventory/sell/${item.id}`} className="bg-amber-600 hover:bg-amber-500 text-black px-4 py-2 rounded-2xl font-bold text-sm">💲 SELL</Link>
+                              {/* MARKETPLACE (28/11/2026): anunciar o item — fotos + 3 toques no celular; a IA escreve o resto */}
+                              <Link href={`/inventory/sell-intake?id=${item.id}`} className={`${(item as { for_sale?: boolean }).for_sale ? 'bg-teal-700 hover:bg-teal-600' : 'bg-gray-700 hover:bg-gray-600'} px-4 py-2 rounded-2xl font-bold text-sm`}>{(item as { for_sale?: boolean }).for_sale ? '🏷 FOR SALE' : '🏷 LIST'}</Link>
                               <Link href={`/supplies/${item.id}?src=inventory`} className="bg-gray-600 hover:bg-gray-500 px-4 py-2 rounded-2xl font-bold text-sm">VIEW</Link>
                               <Link href={`/supplies/edit/${item.id}?src=inventory`} className="bg-blue-700 hover:bg-blue-600 px-4 py-2 rounded-2xl font-bold text-sm">EDIT</Link>
                               <button onClick={() => setConfirmItemId(item.id)} className="bg-red-700 hover:bg-red-600 px-4 py-2 rounded-2xl font-bold text-sm">REMOVE</button>
