@@ -13,7 +13,7 @@
 // DÚVIDA = NÃO CHUTA: qualquer conta que não fecha vira DOUBT em home_robot_events, com os números, e NADA é gravado. A GZ28 Home 2 lê as
 // dúvidas e pergunta ao Márcio. Cada escrita vai inteira para data_fixes (check_key 'home-robot'). Nenhuma mensagem é enviada a ninguém.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { listMailAuths, freshAccessToken, mailProvider, fetchRecentMessages, type MailMsg } from './streamMail.server'
+import { listMailAuths, freshAccessToken, mailProvider, type MailMsg } from './streamMail.server'
 import { fetchBankLines, writeMatch, adoptScheduled, MIXED_GROUP } from './bankReconcile.server'
 import { hiddenPayers } from './payerRule'
 
@@ -68,8 +68,10 @@ async function lumaMonth(db: SupabaseClient, y: number, m: number) {
   const { data, error } = await db.from('fixed_cost_expenses').select('*').eq('supplier_id', LUMA_SUPPLIER)
     .gte('expense_date', `${y}-${pad(m)}-01`).lte('expense_date', `${y}-${pad(m)}-${pad(lastDay(y, m))}`)
   if (error) throw new Error(error.message)
-  const rec = (data || []).filter(r => /aluguel|vaga|pet rent/i.test(String(r.description || '')) && !/^GZ28 HOME/i.test(String(r.description || '')))
-  return { rent: rec.filter(r => /aluguel/i.test(String(r.description))), others: rec.filter(r => !/aluguel/i.test(String(r.description))), all: rec }
+  // what the line IS comes right after «Luma 01-306 —» (the parking line's description also says «= aluguel … + vaga …» further on)
+  const what = (d: string) => (String(d || '').match(/^\s*Luma[^0-9]*01-306\s*[—–-]\s*(aluguel|vaga|pet rent)/i)?.[1] || '').toLowerCase()
+  const rec = (data || []).filter(r => what(r.description))
+  return { rent: rec.filter(r => what(r.description) === 'aluguel'), others: rec.filter(r => what(r.description) !== 'aluguel'), all: rec }
 }
 
 async function lumaStatement(db: SupabaseClient, m: MailMsg): Promise<HomeEvent> {
@@ -78,6 +80,7 @@ async function lumaStatement(db: SupabaseClient, m: MailMsg): Promise<HomeEvent>
   const autopay = m.text.match(/set to process on\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/i)
   const mi = sm ? MONTHS.indexOf(sm[1].toLowerCase()) : -1
   if (!sm || mi < 0 || total == null) return { kind: 'LUMA_STATEMENT', status: 'DOUBT', summary: `statement da Luma sem mês ou total legível — «${m.subject}»`, detail: { subject: m.subject } }
+  if (total < 0.005) return { kind: 'LUMA_STATEMENT', status: 'SKIP', summary: `statement ${MESES[mi]}/${sm[2]} com total US$ 0,00 (o mês já foi pago)` }
   const y = Number(sm[2]), mo = mi + 1
   const label = `Luma 01-306 · statement ${MESES[mi]}/${y} US$ ${total.toFixed(2)} (robô HOME)`
   const { rent, others } = await lumaMonth(db, y, mo)
@@ -110,6 +113,8 @@ async function zegoReceipt(db: SupabaseClient, m: MailMsg): Promise<HomeEvent> {
   if (all.length && all.every(r => r.order_number === order)) return { kind: 'ZEGO_RECEIPT', status: 'SAME', summary: `Zego tx ${tx} já baixada em ${MESES[mo - 1]}/${y}`, ref_table: 'fixed_cost_expenses', ref_ids: all.map(r => r.id) }
   const open = all.filter(r => !r.payment_date)
   const sum = r2(open.reduce((s, r) => s + Number(r.amount || 0), 0))
+  const paidSum = r2(all.filter(r => r.payment_date).reduce((s, r) => s + Number(r.amount || 0), 0))
+  if (all.length && !open.length && Math.abs(paidSum - total) < 0.005) return { kind: 'ZEGO_RECEIPT', status: 'SAME', summary: `Zego tx ${tx} ${usd(total)}: ${MESES[mo - 1]}/${y} já estava pago (baixa anterior)`, ref_table: 'fixed_cost_expenses', ref_ids: all.map(r => r.id) }
   if (!open.length || open.length !== all.length || Math.abs(sum - total) > 0.005)
     return { kind: 'ZEGO_RECEIPT', status: 'DOUBT', summary: `Zego tx ${tx} ${usd(total)} em ${dm(day)}: as linhas de ${MESES[mo - 1]}/${y} somam ${usd(sum)} (${open.length} em aberto de ${all.length}) — nada gravado`, ref_table: 'fixed_cost_expenses', ref_ids: all.map(r => r.id), detail: { tx, total, sum, day } }
   const label = `Luma 01-306 · PAGO ${dm(day)} por Zego AutoPay tx ${tx} (robô HOME)`
@@ -143,7 +148,8 @@ async function dukeStatement(db: SupabaseClient, m: MailMsg): Promise<HomeEvent>
   else if (open.length > 1) return { kind: 'DUKE_STATEMENT', status: 'DOUBT', summary: `Duke ${MESES[mo - 1]}/${y}: ${open.length} linhas em aberto no mês — qual é a da fatura ${usd(amount)}? nada gravado`, ref_table: 'fixed_cost_expenses', ref_ids: open.map(r => r.id) }
   else if (open.length === 1) {
     const r = open[0]
-    const ch = await patch(db, 'fixed_cost_expenses', r, { amount, expense_date: due, description: desc }, label, q => q.is('payment_date', null))
+    // value and due date already right → leave the row (and its human description) alone
+    const ch = Math.abs(Number(r.amount) - amount) < 0.005 && String(r.expense_date) === due ? [] : await patch(db, 'fixed_cost_expenses', r, { amount, expense_date: due, description: desc }, label, q => q.is('payment_date', null))
     ev = ch.length ? { kind: 'DUKE_STATEMENT', status: 'DONE', summary: `Duke ${MESES[mo - 1]}/${y}: ${Number(r.amount).toFixed(2)} → ${amount.toFixed(2)}, vence ${dm(due)}`, ref_table: 'fixed_cost_expenses', ref_ids: [r.id] }
       : { kind: 'DUKE_STATEMENT', status: 'SAME', summary: `Duke ${MESES[mo - 1]}/${y} ${usd(amount)} já estava certa`, ref_table: 'fixed_cost_expenses', ref_ids: [r.id] }
   } else {
@@ -207,14 +213,28 @@ async function bankLinks(db: SupabaseClient): Promise<HomeEvent[]> {
   return out
 }
 
+// Graph, filtered by SENDER on the server: the generic reader (top 50 of the whole box) misses these letters on a busy day — measured 28/11:
+// 200 h of the Hotmail box held the Luma and Duke statements, and the top 50 had neither.
+export const HOME_SENDERS = ['do-not-reply@venterraliving.com', 'noreply@gozego.com', 'dukeenergypaperlessbilling@paperless.dukeenergy.com']
+async function fetchHomeMail(token: string, sinceIso: string): Promise<MailMsg[]> {
+  const who = HOME_SENDERS.map(a => `from/emailAddress/address eq '${a}'`).join(' or ')
+  const q = new URLSearchParams({ $top: '50', $select: 'id,parentFolderId,subject,from,receivedDateTime,body', $filter: `receivedDateTime ge ${sinceIso} and (${who})` })
+  const res = await fetch(`https://graph.microsoft.com/v1.0/me/messages?${q}`, { headers: { Authorization: `Bearer ${token}` } })
+  const data: any = await res.json().catch(() => null)
+  if (!res.ok || !Array.isArray(data?.value)) throw new Error(`graph ${res.status}: ${String(data?.error?.message || '').slice(0, 120)}`)
+  return data.value.map((m: any) => ({ id: String(m.id || ''), folderId: String(m.parentFolderId || ''), subject: String(m.subject || ''),
+    from: String(m.from?.emailAddress?.name || ''), fromAddr: String(m.from?.emailAddress?.address || '').toLowerCase(), received: String(m.receivedDateTime || ''),
+    text: String(m.body?.content || '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ') }))
+}
+
 // ── THE RUN ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-export async function runHomeRobot(db: SupabaseClient, horas = 24) {
+export async function runHomeRobot(db: SupabaseClient, horas = 72) {
   const res: { done: string[]; same: number; doubts: string[]; errors: string[] } = { done: [], same: 0, doubts: [], errors: [] }
   const since = new Date(Date.now() - horas * 3600e3).toISOString().replace(/\.\d{3}Z$/, 'Z')
   for (const auth of await listMailAuths(db)) {
     if (mailProvider(auth) !== 'graph') continue   // Luma, Zego and Duke land in the Hotmail box (slot 1)
     let msgs: MailMsg[] = []
-    try { const tok = await freshAccessToken(db, auth); if (!tok) continue; msgs = await fetchRecentMessages(tok, since) } catch (e) { res.errors.push(`caixa ${auth.id}: ${(e as Error).message}`); continue }
+    try { const tok = await freshAccessToken(db, auth); if (!tok) continue; msgs = await fetchHomeMail(tok, since) } catch (e) { res.errors.push(`caixa ${auth.id}: ${(e as Error).message}`); continue }
     for (const m of msgs) {
       const from = (m.fromAddr || '').toLowerCase()
       const kind = /venterraliving\.com$/.test(from) && /statement for Luma Headwaters/i.test(m.subject) ? 'LUMA_STATEMENT'
