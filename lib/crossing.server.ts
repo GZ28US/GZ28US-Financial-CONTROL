@@ -62,6 +62,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { foraDoDinheiro, soOQueConta } from '@/lib/estorno'
 import { gravarRecibo, nomeDoArquivo, urlsDoRecibo, urlsDoTipo } from '@/lib/receiptKinds'
+import { isBR, orBR, BR_DEFAULT } from '@/lib/books'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -157,7 +158,7 @@ const perto = (a: number | null, b: number | null, tol = TOL) => a != null && b 
 
 // A mesma régua de lib/financials.ts (whoPaid): PAID FROM manda, SOURCE legado cai atrás, REGIONS = GZ28US.
 // Copiada aqui de propósito: financials.ts importa o cliente de navegador.
-const empresa = (v: unknown) => { const s = String(v ?? '').trim().toUpperCase(); if (!s) return null; if (s === 'REGIONS') return 'GZ28US'; return s === 'GZ28US' || s === 'GZ28BR' ? s : null }
+const empresa = (v: unknown) => { const s = String(v ?? '').trim().toUpperCase(); if (!s) return null; if (s === 'REGIONS') return 'GZ28US'; return s === 'GZ28US' || isBR(s) ? s : null }
 export const quemPagou = (r: Row) => empresa(r.paid_from) || empresa(r.source)
 // O marcador «(atribuída · Bank Link)» é trilha do app US — nunca atravessa.
 const limpa = (t: unknown) => String(t ?? '').replace(/\s*\((atribuída|a atribuir) · Bank Link\)/g, '').trim()
@@ -266,7 +267,7 @@ export async function lerFoto(b: Bancos): Promise<Foto> {
     }
   }
   const x = (k: string) => extra[k] || ''
-  const GZBR = 'paid_from.ilike.gz28br,source.ilike.gz28br,paid_to.ilike.gz28br'
+  const GZBR = orBR('paid_from', 'source', 'paid_to')
   const [
     uInv, uRides, uExp, uItens, uRendas, uServ, uAssets, uAssetsExp, uStaffExp, uSeasons, uStaff, uInputs, uInventory, uFixed, uFixSup, uBanco,
     bCli, bInv, bRides, bExp, bPartes, bPag, bServ, bStaffExp, bSeasons, bStaff, bFixos, bFixSup,
@@ -745,7 +746,7 @@ function planejarUS(foto: Foto, cot: Cotacoes, excluidos: Excluido[], correcoes:
     const quem = quemPagou(e)
     const base = { direcao: 1 as Direcao, banco: 'BR' as Banco, tabela: 'invoice_expenses', id: e.id, documento: docBR(B), rotulo: limpa(e.item).slice(0, 80), usd: usdBR(e, B.usd_rate), brl: r2(brlBR(e)) }
     if (quem !== 'GZ28US') {
-      if (quem === 'GZ28BR' && empresa(e.paid_to) === 'GZ28US') excluidos.push({ ...base, motivo: 'fora deste passo: linha do BR PAID FROM GZ28BR → PAID TO GZ28US (crédito/transferência) — decisão à parte' })
+      if (isBR(quem) && empresa(e.paid_to) === 'GZ28US') excluidos.push({ ...base, motivo: 'fora deste passo: linha do BR PAID FROM GZ28BR → PAID TO GZ28US (crédito/transferência) — decisão à parte' })
       continue
     }
     if (FL_TAX.test(String(e.item || ''))) { excluidos.push({ ...base, motivo: 'linha de Florida tax nunca atravessa (lei 22/ago/2026)' }); continue }
@@ -1553,8 +1554,8 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
 
   // Linha GZ28BR: quem pagou é o BR e a conta NÃO é do BR (PAID TO GZ28BR dos dois lados é interna do BR).
   const cruzaBR = (l: Row, tabela: string, doc: string, rot: string, usd: number) => {
-    if (quemPagou(l) !== 'GZ28BR') return false
-    if (empresa(l.paid_to) === 'GZ28BR') { exclui(tabela, l, doc, rot, usd, null, 'PAID FROM e PAID TO GZ28BR — conta interna do BR, não cruza'); return false }
+    if (!isBR(quemPagou(l))) return false
+    if (isBR(empresa(l.paid_to))) { exclui(tabela, l, doc, rot, usd, null, 'PAID FROM e PAID TO GZ28BR — conta interna do BR, não cruza'); return false }
     return true
   }
 
@@ -1575,7 +1576,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
     grupo(`US:invoice:${U.id}`, 'invoice', U.id).fontes.push({ tabela: 'invoice_expenses', linha: e, usd, brl: brlE, q, unitUsd: num(e.price), taxUsd: num(e.tax), extraUsd: num(e.extra), dia, item: rot, supplier: e.supplier || null, order: String(e.order_number || '').trim() || null, part: e.part_number || null })
   }
   for (const p of foto.us.rendas) {
-    if (empresa(p.paid_to) !== 'GZ28BR') continue
+    if (!isBR(empresa(p.paid_to))) continue
     const U = uInv.get(p.invoice_id)
     if (!U) continue
     const rot = String(p.description || 'renda')
@@ -1647,7 +1648,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
     grupo(`US:supplies:${dia.slice(0, 7)}`, 'supplies', dia.slice(0, 7)).fontes.push({ tabela, linha: l, usd, brl, q, unitUsd: num(l.unit_price), taxUsd: 0, extraUsd: 0, dia, item: rot, supplier: l.supplier || null, order: String(l.order_number || '').trim() || null, part: null })
   }
   for (const { tabela, linha } of foto.us.semOpcao) {
-    if (quemPagou(linha) !== 'GZ28BR' && empresa(linha.paid_to) !== 'GZ28BR') continue
+    if (!isBR(quemPagou(linha)) && !isBR(empresa(linha.paid_to))) continue
     const usd = linha.amount != null ? num(linha.amount) : r2(num(linha.unit_price) * (num(linha.quantity) || 1))
     exclui(tabela, linha, tabela.toUpperCase(), String(linha.description || ''), usd, null, 'tabela sem opção GZ28BR (pacote PAID FROM/TO: sempre GZ28US) — pergunta')
   }
@@ -1883,7 +1884,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
         // 1.564,34 → 1.392,67; correias Gates) e a rodada seguinte travava em «valor divergente» (achado da AutoBook BR, 18/10).
         invoice_id: ALVO, item: f.item, supplier: f.supplier, price, amount_usd: f.brl != null ? r2(f.usd / f.q) : r2(f.unitUsd), quantity: f.q, tax, extra: ext,
         ...(f.tabela === 'invoice_expenses' && ymd(f.linha.br_due_date) ? { payment_date: null, due_date: ymd(f.linha.br_due_date) } : { payment_date: f.dia }), expense_date: f.dia,
-        source: 'GZ28BR', paid_from: 'GZ28BR', paid_to: 'GZ28BR', item_discount: 0, position: ++pos, order_number: f.order, part_number: f.part,
+        source: BR_DEFAULT, paid_from: BR_DEFAULT, paid_to: BR_DEFAULT, item_discount: 0, position: ++pos, order_number: f.order, part_number: f.part,
         us_expense_id: f.tabela === 'invoice_expenses' ? f.linha.id : null, mirror_src: src,
       } })
       const parte = { invoice_id: ALVO, description: f.item, unit_price: r2(lineBrl / f.q), unit_price_usd: r2(lineUsd / f.q), quantity: f.q, payment_date: f.dia, position: ++posP, mirror_src: src }
@@ -1949,7 +1950,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
           if (faltam.length) m.op({ tipo: 'anexar_comprovante', banco: 'BR', tabela: 'invoice_payments', id: ja.id, de: ja.receipt_url ?? null, urls: faltam, direcao: 4, rotulo: `comprovante de entrada no BR de ${String(s.description || 'renda').slice(0, 40)} (${faltam.map(nomeDoArquivo).join(', ')})` })
         }
       } else {
-        const campos = { invoice_id: ALVO, amount: brl, amount_usd: usd, payment_date: dia, paid_at: s.paid_at, source: null, paid_from: 'GZ28US', paid_to: 'GZ28BR', description: `Income ${U?.invoice_code || ''} — ${String(s.description || 'renda').trim()} (PAID TO GZ28BR)`, us_income_id: s.id, mirror_src: src, receipt_url: gravarRecibo(entradaBR) }
+        const campos = { invoice_id: ALVO, amount: brl, amount_usd: usd, payment_date: dia, paid_at: s.paid_at, source: null, paid_from: 'GZ28US', paid_to: BR_DEFAULT, description: `Income ${U?.invoice_code || ''} — ${String(s.description || 'renda').trim()} (PAID TO GZ28BR)`, us_income_id: s.id, mirror_src: src, receipt_url: gravarRecibo(entradaBR) }
         novosPag.push(campos)
         m.op({ tipo: 'criar_linha', banco: 'BR', tabela: 'invoice_payments', mirror_src: src, direcao: 4, papel: 'renda', usd, brl, rotulo: `renda ${String(s.description || '').slice(0, 50)} · ${regra}`, campos, confere: conf4 })
       }
@@ -1966,7 +1967,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
       banco: 'BR', tabela: 'invoice_payments', key, moeda: 'R$', tol: 0.05, elo: 'us_income_id',
       rendasAlvo: alvo ? Pg.filter(p => p.invoice_id === alvo!.id) : [], grand, recebido: pago, novas: novosPag.length,
       ligadoAoBanco: () => false,
-      camposNovo: valor => ({ invoice_id: ALVO, amount: valor, paid_at: null, payment_date: latestAll || hojeEm('America/Sao_Paulo'), source: null, description: 'Pending balance', paid_from: 'GZ28US', paid_to: 'GZ28BR', mirror_src: `pendente:${key}` }),
+      camposNovo: valor => ({ invoice_id: ALVO, amount: valor, paid_at: null, payment_date: latestAll || hojeEm('America/Sao_Paulo'), source: null, description: 'Pending balance', paid_from: 'GZ28US', paid_to: BR_DEFAULT, mirror_src: `pendente:${key}` }),
     })
 
     // Anexar comprovante não é dinheiro: sozinho, não adota nem cria invoice.
@@ -2090,8 +2091,8 @@ export async function planCrossings(b: Bancos, opcoes: OpcoesPlano = {}): Promis
 export function datasDaFoto(foto: Foto): string[] {
   const d: (string | null)[] = []
   for (const p of foto.br.pagamentos) if (empresa(p.paid_to) === 'GZ28US') d.push(ymd(p.payment_date) || diaEm(p.paid_at, 'America/Sao_Paulo'))
-  for (const p of foto.us.rendas) if (empresa(p.paid_to) === 'GZ28BR') d.push(ymd(p.payment_date) || diaEm(p.paid_at, 'America/New_York'))
-  for (const t of [foto.us.despesas, foto.us.assets, foto.us.assetsExp, foto.us.staffExp, foto.us.fixos, foto.us.supplies.map(x => x.linha)]) for (const l of t) if (quemPagou(l) === 'GZ28BR') d.push(ymd(l.payment_date))
+  for (const p of foto.us.rendas) if (isBR(empresa(p.paid_to))) d.push(ymd(p.payment_date) || diaEm(p.paid_at, 'America/New_York'))
+  for (const t of [foto.us.despesas, foto.us.assets, foto.us.assetsExp, foto.us.staffExp, foto.us.fixos, foto.us.supplies.map(x => x.linha)]) for (const l of t) if (isBR(quemPagou(l))) d.push(ymd(l.payment_date))
   return d.filter((x): x is string => !!x)
 }
 

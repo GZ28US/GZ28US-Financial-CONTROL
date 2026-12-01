@@ -40,6 +40,7 @@ function limpar(t: any): { row: Record<string, unknown>; erro?: string } {
   const covers = Array.isArray(t.covers) ? t.covers.filter((c: any) => c && c.app && c.table && c.id).map((c: any) => ({ app: String(c.app).toUpperCase(), table: String(c.table), id: String(c.id) })) : undefined
   const row: Record<string, unknown> = {
     direction, via: t.via ? String(t.via).toUpperCase().slice(0, 40) : null,
+    br_book: String(t.br_book || '').trim().toUpperCase() === 'GZ28BR' ? 'GZ28BR' : 'GZ28LEGACY',   // com qual livro do Brasil foi a transferência (30/11/2026; LEGACY é o padrão)
     sent_on, sent_amount, sent_currency, sent_receipts: urls(t.sent_receipts),
     arrived_on, arrived_amount, arrived_currency, arrived_receipts: urls(t.arrived_receipts),
     description: t.description ? String(t.description).slice(0, 1000) : null, status,

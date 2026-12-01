@@ -48,6 +48,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { fetchAll, fetchBankLines, pointerKeys, num, nameHit, shortNameHit, words, signedDays, stmtMerchant, loadDbAliases, BUCKET_ORIGIN, ENGINE_BUCKET, MARKER_BUCKET } from './bankReconcile.server'
 import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
+import { isBR } from '@/lib/books'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -71,7 +72,7 @@ export const WINDOW_DAYS = 10            // data da linha humana × data postada
 export const AUTH_LAG_MAX_DAYS = 10      // autorização só vale se vier 0 a 10 dias antes da postada
 export const REFUND_WINDOW_DAYS = 30     // cobrança → entrada igual do mesmo comerciante (mesmo dia ou depois)
 const SUBSET_MIN = 2, SUBSET_MAX = 6, SUBSET_GROUP_MAX = 8, PART_MAX = 6
-const BR_PAID = new Set(['GZ28BR', 'BETO'])   // a régua do candidatePool (brPaid, :176); sócio e cliente saíram do vocabulário em 11/set
+const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', 'BETO'])   // a régua do candidatePool (brPaid, :176); sócio e cliente saíram do vocabulário em 11/set
 
 type Via = 'PEDIDO' | 'PEDIDO_PARTE' | 'DIA' | 'DIA_PARTE'
 const VIA_RANK: Record<Via, number> = { PEDIDO: 0, PEDIDO_PARTE: 1, DIA: 2, DIA_PARTE: 3 }
@@ -129,7 +130,7 @@ export function computeBucketOrders(d: BucketOrdersData): BucketOrdersResult {
   const supCache = new Map<string, string>()
   const supKey = (s: any) => { const raw = String(s || ''); let k = supCache.get(raw); if (k == null) { const m = matchSupplier(raw, dir); k = m ? normSup(m.name) : normSup(raw); supCache.set(raw, k) } return k }
   const fromMail = new Set<string>((d.mailBooked || []).map((m: any) => String(m.booked_table) + ':' + String(m.booked_id)))
-  const brPaid = (r: any) => BR_PAID.has(String(r.paid_from || '')) || String(r.paid_to || '') === 'GZ28BR'
+  const brPaid = (r: any) => BR_PAID.has(String(r.paid_from || '')) || isBR(String(r.paid_to || ''))
   const ieAmt = (r: any) => num(r.price) * (num(r.quantity) || 1) + num(r.tax) + num(r.extra)   // expLine (lib/financials.ts:16)
   const qtyAmt = (r: any) => num(r.unit_price) * (num(r.quantity) || 1)                          // qtyLine (lib/financials.ts:28)
 

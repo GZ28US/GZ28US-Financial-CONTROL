@@ -10,6 +10,7 @@ import { moneyCents, type Lang } from '@/lib/quoteStrings'
 import { staffRevisionPdf, attemptReceiptPdf, pdfResponseHeaders } from '@/lib/docFiles.server'
 import { tabsExtras, tabAction } from '@/lib/docTabs.server'
 import { buildChangeOrder, coBand, approvedRevision } from '@/lib/changeOrder.server'
+import { isBR, brBook } from '@/lib/books'
 
 // STAFF ACTIONS ON ONE DOCUMENT (06/11/2026; blueprint §2.3). /ca/api/doc/<invoiceId>/<action>
 //   GET  state · link · preview
@@ -172,7 +173,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ id: string; act
           label_key: ['DEPOSIT', 'ARRIVAL', 'CONCLUSION', 'CUSTOM'].includes(r.label_key) ? r.label_key : 'CUSTOM', label: r.label ? String(r.label).slice(0, 80) : null,
           pct: r.amount != null && r.amount !== '' ? null : Number(r.pct), amount: r.amount != null && r.amount !== '' ? Number(r.amount) : null,
           due_rule: r.due_rule, due_date: r.due_rule === 'DATE' ? r.due_date || null : null, net_days: r.due_rule === 'NET_DAYS' ? Number(r.net_days) : null,
-          paid_to: r.paid_to === 'GZ28BR' ? 'GZ28BR' : 'GZ28US',
+          paid_to: brBook(r.paid_to) || 'GZ28US',
         }))
         for (const r of clean) {
           if (r.due_rule === 'DATE' && !r.due_date) return bad(`installment ${r.seq}: due_date missing`)
@@ -292,8 +293,8 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ id: string; act
       if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || paidOn > today || paidOn < addDays(today, -90)) return bad('paid_on must be within the last 90 days')
       const capUsd = Number(await readSetting<number>('deposit.manual_cap')) || 10000
       if ((src === 'CASH' || src === 'OTHER') && amount > capUsd && !body.receipt_url) return bad(`CASH / OTHER above US$ ${capUsd} needs a receipt`)
-      const paidTo = body.paid_to === 'GZ28BR' ? 'GZ28BR' : 'GZ28US'
-      if (paidTo === 'GZ28BR' && !(Number(body.amount_brl) > 0)) return bad('GZ28BR needs the R$ amount')
+      const paidTo = brBook(body.paid_to) || 'GZ28US'
+      if (isBR(paidTo) && !(Number(body.amount_brl) > 0)) return bad(paidTo + ' needs the R$ amount')
       let seq: number | null = body.seq != null ? Number(body.seq) : null
       if (inv.is_quote) {
         if (!s.approvalOnLive) {
@@ -318,7 +319,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ id: string; act
         p_provider: src, p_livemode: false, p_actor: actor, p_amount_cents: Math.round(amount * 100) })
       if (e1) return rpcErr(e1.message)
       const money = { amount_cents: Math.round(amount * 100), currency: 'usd', source: src === 'PIX_BR' ? 'PIX' : src, paid_on: paidOn, paid_to: paidTo,
-        amount_brl: paidTo === 'GZ28BR' ? Number(body.amount_brl) : undefined, receipt_url: body.receipt_url ? JSON.stringify([String(body.receipt_url)]) : undefined,
+        amount_brl: isBR(paidTo) ? Number(body.amount_brl) : undefined, receipt_url: body.receipt_url ? JSON.stringify([String(body.receipt_url)]) : undefined,
         payment_reference: body.reference ? `${src.toLowerCase()}:${String(body.reference).slice(0, 60)}` : undefined, income_id: body.income_id || undefined,
         description: body.description ? String(body.description).slice(0, 120) : undefined, livemode: false }
       const { data, error } = await db.rpc('book_payment', { p_attempt: (att as any).id, p_money: money, p_actor: actor })

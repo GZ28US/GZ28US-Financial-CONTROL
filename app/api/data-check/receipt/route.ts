@@ -50,9 +50,9 @@ const addDays = (iso: string, d: number) => new Date(Date.parse(iso.slice(0, 10)
 function payerVerdict(r: { payer: string; method: string; currency: string }): { paid_from: string | null; hint: string | null } {
   const payer = r.payer.toUpperCase(), method = r.method.toUpperCase(), cur = r.currency.toUpperCase()
   const brDoc = cur === 'BRL' || /PIX|TED|BOLETO|\bDOC\b/.test(method)
-  if (/MARCIO|MÁRCIO|\bDEMA\b/.test(payer)) return { paid_from: null, hint: brDoc ? 'GZ28BR' : 'GZ28US' }
-  if (brDoc && (!payer || /GZ28 ?BR|GZ28BR|SPEEDSHOP BRASIL|GALP[AÃ]O Z28/.test(payer))) return { paid_from: 'GZ28BR', hint: null }
-  if (brDoc) return { paid_from: null, hint: 'GZ28BR' }   // documento brasileiro pago por outra empresa/pessoa: palpite, não prova
+  if (/MARCIO|MÁRCIO|\bDEMA\b/.test(payer)) return { paid_from: null, hint: brDoc ? 'GZ28LEGACY' : 'GZ28US' }
+  if (brDoc && (!payer || /GZ28 ?BR|GZ28BR|SPEEDSHOP BRASIL|GALP[AÃ]O Z28/.test(payer))) return { paid_from: 'GZ28LEGACY', hint: null }
+  if (brDoc) return { paid_from: null, hint: 'GZ28LEGACY' }   // documento brasileiro pago por outra empresa/pessoa: palpite, não prova
   if (/GZ28/.test(payer)) return { paid_from: null, hint: 'GZ28US' }   // dólar: quem prova é o banco
   return { paid_from: null, hint: null }
 }

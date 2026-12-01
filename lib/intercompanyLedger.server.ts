@@ -31,6 +31,7 @@ import { crossingDbs, CrossingReadError, type CrossingDbs } from '@/lib/crossing
 import { carregarCotacoes, type Cotacoes } from '@/lib/crossing.server'
 import { US_CLIENT_GZ28BR, BR_CLIENT_GZ28US, BR_APP_BASE } from '@/lib/crossingBalance'
 import { foraDoDinheiro, valorDespesa, valorItem } from '@/lib/estorno'
+import { isBR, brBook, orBR, BR_DEFAULT, GZ28BR, GZ28LEGACY, type BrBook } from '@/lib/books'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>
@@ -40,6 +41,7 @@ export type RateSource = 'recorded' | 'fx_daily' | 'transfer' | 'none'
 export type LedgerEntry = {
   key: string; app: 'US' | 'BR'; table: string; id: string
   kind: Kind; side: Side
+  book: BrBook   // de qual livro do Brasil é a linha (30/11/2026): os dois somam do MESMO lado, cada linha rotulada
   date: string | null; month: string | null
   usd: number; brl: number | null; rate: number | null; rateSource: RateSource
   code: string | null; label: string; href: string | null; external: boolean
@@ -49,7 +51,7 @@ export type LedgerEntry = {
 }
 export type LeftOut = { key: string; app: 'US' | 'BR'; table: string; id: string; code: string | null; label: string; usd: number | null; brl: number | null; reason: string; href: string | null; external: boolean }
 export type Transfer = {
-  id: string; code: string; direction: 'BR_TO_US' | 'US_TO_BR'; via: string | null
+  id: string; code: string; br_book: BrBook; direction: 'BR_TO_US' | 'US_TO_BR'; via: string | null
   sent_on: string | null; sent_amount: number | null; sent_currency: 'BRL' | 'USD' | null; sent_receipts: string[]
   arrived_on: string | null; arrived_amount: number | null; arrived_currency: 'BRL' | 'USD' | null; arrived_receipts: string[]
   bank_transaction_id: string | null; covers: { app: string; table: string; id: string }[]; legacy: Row
@@ -60,7 +62,7 @@ export type MonthLine = { month: string; brOwes: number; usOwes: number; net: nu
 export type Ledger = {
   generatedAt: string
   brOwesUs: number
-  totals: { brOwes: number; usOwes: number; byKind: Record<string, { brOwes: number; usOwes: number; n: number }>; byApp: Record<string, { brOwes: number; usOwes: number; n: number }> }
+  totals: { brOwes: number; usOwes: number; byKind: Record<string, { brOwes: number; usOwes: number; n: number }>; byApp: Record<string, { brOwes: number; usOwes: number; n: number }>; byBook: Record<string, { brOwes: number; usOwes: number; n: number }> }
   eras: { E1: { brOwes: number; usOwes: number; net: number; n: number }; E2: { brOwes: number; usOwes: number; net: number; n: number } }
   months: MonthLine[]
   entries: LedgerEntry[]
@@ -84,7 +86,9 @@ function dayIn(ts: unknown, timeZone: string): string | null {
 }
 function addDias(d: string, n: number): string { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
 // Quem pagou: PAID BY (paid_from) primeiro, depois o SOURCE legado; REGIONS é GZ28US. Só os dois nomes contam.
-const PAYERS = ['GZ28US', 'GZ28BR']
+const PAYERS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR']
+// O livro de uma linha do banco do BR: a marca in_br / in_legacy da própria linha (sem marca = LEGACY, o padrão do banco)
+const rowBook = (r: Row): BrBook => (r.in_br && !r.in_legacy ? GZ28BR : GZ28LEGACY)
 const norm = (v: unknown): string | null => { const s = String(v || '').trim().toUpperCase(); if (!s) return null; if (s === 'REGIONS') return 'GZ28US'; return PAYERS.includes(s) ? s : null }
 const payerOf = (r: Row): string | null => norm(r.paid_from) || norm(r.source)
 const receiverOf = (r: Row): string | null => norm(r.paid_to)
@@ -115,7 +119,7 @@ async function readByIds(db: SupabaseClient, label: string, table: string, colum
   return out
 }
 // Linhas que podem cruzar: PAID BY / SOURCE / PAID TO citando a outra empresa (a leitura é larga; a régua decide depois).
-const citaBR = 'paid_from.ilike.gz28br,source.ilike.gz28br,paid_to.ilike.gz28br'
+const citaBR = orBR('paid_from', 'source', 'paid_to')
 const citaUS = 'paid_from.ilike.gz28us,source.ilike.gz28us,paid_from.ilike.regions,source.ilike.regions,paid_to.ilike.gz28us'
 
 // ── O CÂMBIO: o bid real do dia (ou o último pregão até 10 dias antes) ─────────
@@ -143,7 +147,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
     readAll(us, 'US', 'inventory', 'id, description, supplier, source_type, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, amount_brl, receipt_url, cancel_status, order_number', q => q.or(citaBR)),
     readAll(us, 'US', 'fixed_cost_expenses', 'id, supplier_id, description, amount, amount_brl, expense_date, payment_date, paid_from, paid_to, source, receipt_url', q => q.or(citaBR)),
     readAll(us, 'US', 'fixed_cost_suppliers', 'id, company, description, cost_type'),
-    readAll(us, 'US', 'invoice_incomes', 'id, invoice_id, amount, amount_brl, payment_date, paid_at, paid_to, description, receipt_url, receipt_kinds, mirror_expense_id, mirror_src, installment_id', q => q.ilike('paid_to', 'gz28br')),
+    readAll(us, 'US', 'invoice_incomes', 'id, invoice_id, amount, amount_brl, payment_date, paid_at, paid_to, description, receipt_url, receipt_kinds, mirror_expense_id, mirror_src, installment_id', q => q.or(orBR('paid_to'))),
     readAll(us, 'US', 'intercompany_transfers', '*'),
   ])
   const usInvById = new Map(usInvoices.map(i => [i.id, i]))
@@ -155,14 +159,14 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
   // ── BR ──
   const [brInvoices, brExp, brStaff, brFixed, brFixedSup, brPayments, brInputs, brInventory] = await Promise.all([
     readAll(br, 'BR', 'invoices', 'id, invoice_code, ride_id, client_id, is_quote, usd_rate, service'),
-    readAll(br, 'BR', 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, amount_usd, expense_date, payment_date, paid_from, paid_to, source, receipt_url, cancel_status, order_number, nature', q => q.or(citaUS)),
-    readAll(br, 'BR', 'expenses', 'id, season_id, staff_id, type, description, supplier, amount, amount_usd, expense_date, payment_date, paid_from, paid_to, source, origin, receipt_url', q => q.or(citaUS)),
-    readAll(br, 'BR', 'fixed_cost_expenses', 'id, supplier_id, description, amount, amount_usd, expense_date, payment_date, paid_from, paid_to, source, receipt_url', q => q.or(citaUS)),
+    readAll(br, 'BR', 'invoice_expenses', 'in_legacy, in_br, id, invoice_id, item, supplier, price, quantity, tax, extra, amount_usd, expense_date, payment_date, paid_from, paid_to, source, receipt_url, cancel_status, order_number, nature', q => q.or(citaUS)),
+    readAll(br, 'BR', 'expenses', 'in_legacy, in_br, id, season_id, staff_id, type, description, supplier, amount, amount_usd, expense_date, payment_date, paid_from, paid_to, source, origin, receipt_url', q => q.or(citaUS)),
+    readAll(br, 'BR', 'fixed_cost_expenses', 'in_legacy, in_br, id, supplier_id, description, amount, amount_usd, expense_date, payment_date, paid_from, paid_to, source, receipt_url', q => q.or(citaUS)),
     readAll(br, 'BR', 'fixed_cost_suppliers', 'id, company, description, cost_type'),
-    readAll(br, 'BR', 'invoice_payments', 'id, invoice_id, amount, amount_usd, payment_date, paid_at, paid_to, paid_from, description, receipt_url, mirror_src', q => q.ilike('paid_to', 'gz28us')),
+    readAll(br, 'BR', 'invoice_payments', 'in_legacy, in_br, id, invoice_id, amount, amount_usd, payment_date, paid_at, paid_to, paid_from, description, receipt_url, mirror_src', q => q.ilike('paid_to', 'gz28us')),
     // SUPPLIES e ESTOQUE do BR pagos pelo US (AutoBook BR, 23/10: frete dos motores Maurão, tie downs Ace) — amount_usd por unidade (MIGRATION_inputs_inventory_amount_usd.sql no BR)
-    readAll(br, 'BR', 'inputs', 'id, description, supplier, unit_price, quantity, amount_usd, purchase_date, payment_date, paid_from, paid_to, source, receipt_url, cancel_status, order_number', q => q.or(citaUS)),
-    readAll(br, 'BR', 'inventory', 'id, description, supplier, source_type, unit_price, quantity, amount_usd, purchase_date, payment_date, paid_from, paid_to, source, receipt_url, cancel_status, order_number', q => q.or(citaUS)),
+    readAll(br, 'BR', 'inputs', 'in_legacy, in_br, id, description, supplier, unit_price, quantity, amount_usd, purchase_date, payment_date, paid_from, paid_to, source, receipt_url, cancel_status, order_number', q => q.or(citaUS)),
+    readAll(br, 'BR', 'inventory', 'in_legacy, in_br, id, description, supplier, source_type, unit_price, quantity, amount_usd, purchase_date, payment_date, paid_from, paid_to, source, receipt_url, cancel_status, order_number', q => q.or(citaUS)),
   ])
   const brInvById = new Map(brInvoices.map(i => [i.id, i]))
   const brRideIds = [...new Set(brInvoices.map(i => i.ride_id).filter(Boolean))] as string[]
@@ -216,7 +220,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
       const payer = payerOf(r), receiver = receiverOf(r)
       const usd = r2(src.valor(r))
       const out = (reason: string) => leftOut.push({ key, app: 'US', table: src.table, id: r.id, code, label, usd, brl: r.amount_brl != null ? num(r.amount_brl) : null, reason, href, external: false })
-      if (payer !== 'GZ28BR') continue                                   // cita o BR só no PAID TO: não é o BR pagando
+      if (!isBR(payer)) continue                                   // cita o BR só no PAID TO: não é o BR pagando
       if (src.table === 'invoice_expenses') {
         if (!inv) { out('invoice não encontrada'); continue }
         if (inv.is_quote) { out('quote — não é dinheiro'); continue }
@@ -224,14 +228,14 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
         if (inv.origin === 'BUCKET') { out('A ATRIBUIR (BUCKET) — ainda sem dono'); continue }
       }
       if (fora.has(r)) { out('estornada (lib/estorno.ts) — fora do dinheiro'); continue }
-      if (receiver === 'GZ28BR') { out('PAID BY GZ28BR com PAID TO GZ28BR dentro do app US — conta interna do BR, não cruza'); continue }
+      if (isBR(receiver)) { out('PAID BY GZ28BR com PAID TO GZ28BR dentro do app US — conta interna do BR, não cruza'); continue }
       const dia = src.dia(r)
       if (!dia) { out('sem data de pagamento — o dinheiro do BR ainda não saiu (ou a data não foi gravada)'); looseEnds.push({ kind: 'SEM_DATA', key, label: `${code ? code + ' · ' : ''}${label}`, usd, href, external: false }); continue }
       if (Math.abs(usd) < 0.005) { out('valor zero'); continue }
       const brl: number | null = r.amount_brl != null && num(r.amount_brl) !== 0 ? r2(num(r.amount_brl)) : null
       const rateSource: RateSource = brl != null ? 'recorded' : 'fx_daily'
       if (brl == null) diasFx.add(dia)
-      entries.push({ key, app: 'US', table: src.table, id: r.id, kind: 'EXPENSE', side: 'US_OWES', date: dia, month: dia.slice(0, 7), usd, brl, rate: brl != null ? r4(brl / usd) : null, rateSource, code, label, href, external: false, payer, receiver, receipts: receiptsOf(r.receipt_url), flags: [] })
+      entries.push({ key, app: 'US', table: src.table, id: r.id, kind: 'EXPENSE', side: 'US_OWES', book: brBook(payer) || BR_DEFAULT, date: dia, month: dia.slice(0, 7), usd, brl, rate: brl != null ? r4(brl / usd) : null, rateSource, code, label, href, external: false, payer, receiver, receipts: receiptsOf(r.receipt_url), flags: [] })
     }
   }
 
@@ -253,7 +257,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
     if (!dia) { out('sem dia da baixa'); continue }
     const brl: number | null = p.amount_brl != null && num(p.amount_brl) !== 0 ? r2(num(p.amount_brl)) : null
     if (brl == null) diasFx.add(dia)
-    entries.push({ key, app: 'US', table: 'invoice_incomes', id: p.id, kind: 'INCOME', side: 'BR_OWES', date: dia, month: dia.slice(0, 7), usd, brl, rate: brl != null ? r4(brl / usd) : null, rateSource: brl != null ? 'recorded' : 'fx_daily', code, label, href, external: false, payer: null, receiver: 'GZ28BR', receipts: receiptsOf(p.receipt_url), flags: [] })
+    entries.push({ key, app: 'US', table: 'invoice_incomes', id: p.id, kind: 'INCOME', side: 'BR_OWES', book: brBook(p.paid_to) || BR_DEFAULT, date: dia, month: dia.slice(0, 7), usd, brl, rate: brl != null ? r4(brl / usd) : null, rateSource: brl != null ? 'recorded' : 'fx_daily', code, label, href, external: false, payer: null, receiver: brBook(p.paid_to) || BR_DEFAULT, receipts: receiptsOf(p.receipt_url), flags: [] })
   }
 
   // ── 3. despesas do BR pagas pelo US (débito do BR) ──
@@ -284,7 +288,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
       const out = (reason: string) => leftOut.push({ key, app: 'BR', table: src.table, id: r.id, code, label, usd: src.usdRec(r), brl, reason, href, external: true })
       if (payer !== 'GZ28US') {
         // «Crédito com GZ28US — FL tax» (BR.526/530/535): PAID BY GZ28BR → PAID TO GZ28US = crédito do BR contra o US, a decidir.
-        if (receiver === 'GZ28US' && payer === 'GZ28BR') { out('crédito do BR contra o US (linha PAID BY GZ28BR → PAID TO GZ28US) — decisão pendente, não é despesa'); looseEnds.push({ kind: 'CREDITO_A_DECIDIR', key, label: `${code ? code + ' · ' : ''}${label}`, usd: src.usdRec(r), href, external: true }) }
+        if (receiver === 'GZ28US' && isBR(payer)) { out('crédito do BR contra o US (linha PAID BY GZ28BR → PAID TO GZ28US) — decisão pendente, não é despesa'); looseEnds.push({ kind: 'CREDITO_A_DECIDIR', key, label: `${code ? code + ' · ' : ''}${label}`, usd: src.usdRec(r), href, external: true }) }
         continue
       }
       if (src.table === 'invoice_expenses') {
@@ -301,7 +305,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
       if (rec == null) diasFx.add(dia)
       const flags: string[] = []
       if (!r.payment_date && src.table === 'invoice_expenses') flags.push('BR_NAO_BAIXOU')   // o BR ainda não deu baixa na linha (o US já pagou): informativo
-      entries.push({ key, app: 'BR', table: src.table, id: r.id, kind: 'EXPENSE', side: 'BR_OWES', date: dia, month: dia.slice(0, 7), usd: rec ?? 0, brl, rate: rec != null && rec > 0 ? r4(brl / rec) : null, rateSource: rec != null ? 'recorded' : 'fx_daily', code, label, href, external: true, payer, receiver, receipts: receiptsOf(r.receipt_url), flags })
+      entries.push({ key, app: 'BR', table: src.table, id: r.id, kind: 'EXPENSE', side: 'BR_OWES', book: rowBook(r), date: dia, month: dia.slice(0, 7), usd: rec ?? 0, brl, rate: rec != null && rec > 0 ? r4(brl / rec) : null, rateSource: rec != null ? 'recorded' : 'fx_daily', code, label, href, external: true, payer, receiver, receipts: receiptsOf(r.receipt_url), flags })
     }
   }
 
@@ -320,7 +324,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
     if (!dia) { out('sem dia da baixa'); continue }
     const rec = num(p.amount_usd) > 0 ? r2(num(p.amount_usd)) : null
     if (rec == null) diasFx.add(dia)
-    entries.push({ key, app: 'BR', table: 'invoice_payments', id: p.id, kind: 'INCOME', side: 'US_OWES', date: dia, month: dia.slice(0, 7), usd: rec ?? 0, brl, rate: rec ? r4(brl / rec) : null, rateSource: rec != null ? 'recorded' : 'fx_daily', code, label, href, external: true, payer: null, receiver: 'GZ28US', receipts: receiptsOf(p.receipt_url), flags: [] })
+    entries.push({ key, app: 'BR', table: 'invoice_payments', id: p.id, kind: 'INCOME', side: 'US_OWES', book: rowBook(p), date: dia, month: dia.slice(0, 7), usd: rec ?? 0, brl, rate: rec ? r4(brl / rec) : null, rateSource: rec != null ? 'recorded' : 'fx_daily', code, label, href, external: true, payer: null, receiver: 'GZ28US', receipts: receiptsOf(p.receipt_url), flags: [] })
   }
 
   // ── 5. transferências ──
@@ -330,7 +334,8 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
     const sentBrl = t.sent_currency === 'BRL' ? num(t.sent_amount) : null, arrBrl = t.arrived_currency === 'BRL' ? num(t.arrived_amount) : null
     const usd = r2(arrUsd ?? sentUsd ?? 0), brl = sentBrl ?? arrBrl
     const rate = usd > 0 && brl != null && brl > 0 ? r4(brl / usd) : null
-    const tr: Transfer = { id: t.id, code: t.code, direction: t.direction, via: t.via, sent_on: ymd(t.sent_on), sent_amount: t.sent_amount == null ? null : num(t.sent_amount), sent_currency: t.sent_currency, sent_receipts: receiptsOf(t.sent_receipts), arrived_on: ymd(t.arrived_on), arrived_amount: t.arrived_amount == null ? null : num(t.arrived_amount), arrived_currency: t.arrived_currency, arrived_receipts: receiptsOf(t.arrived_receipts), bank_transaction_id: t.bank_transaction_id, covers: Array.isArray(t.covers) ? t.covers : [], legacy: t.legacy || {}, description: t.description, status: t.status, fx_diff_usd: num(t.fx_diff_usd), needs_review: !!t.needs_review, usd, brl: brl == null ? null : r2(brl), rate }
+    const trBook: BrBook = brBook(t.br_book) || BR_DEFAULT   // a transferência diz com qual livro do Brasil foi (coluna br_book; sem ela = LEGACY)
+    const tr: Transfer = { id: t.id, code: t.code, br_book: trBook, direction: t.direction, via: t.via, sent_on: ymd(t.sent_on), sent_amount: t.sent_amount == null ? null : num(t.sent_amount), sent_currency: t.sent_currency, sent_receipts: receiptsOf(t.sent_receipts), arrived_on: ymd(t.arrived_on), arrived_amount: t.arrived_amount == null ? null : num(t.arrived_amount), arrived_currency: t.arrived_currency, arrived_receipts: receiptsOf(t.arrived_receipts), bank_transaction_id: t.bank_transaction_id, covers: Array.isArray(t.covers) ? t.covers : [], legacy: t.legacy || {}, description: t.description, status: t.status, fx_diff_usd: num(t.fx_diff_usd), needs_review: !!t.needs_review, usd, brl: brl == null ? null : r2(brl), rate }
     transfers.push(tr)
     const dia = tr.arrived_on || tr.sent_on
     const key = `US:intercompany_transfers:${t.id}`
@@ -347,9 +352,9 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
     const flags: string[] = []
     if (tr.needs_review) flags.push('REVISAR')
     if (tr.fx_diff_usd) flags.push('DIF_CAMBIO')
-    entries.push({ key, app: 'US', table: 'intercompany_transfers', id: t.id, kind: 'TRANSFER', side: tr.direction === 'BR_TO_US' ? 'US_OWES' : 'BR_OWES', date: dia, month: dia.slice(0, 7), usd, brl: tr.brl, rate, rateSource: usd > 0 ? 'transfer' : 'fx_daily', code: tr.code, label, href: '/gz-flow', external: false, payer: tr.direction === 'BR_TO_US' ? 'GZ28BR' : 'GZ28US', receiver: tr.direction === 'BR_TO_US' ? 'GZ28US' : 'GZ28BR', receipts: [...tr.sent_receipts, ...tr.arrived_receipts], flags })
+    entries.push({ key, app: 'US', table: 'intercompany_transfers', id: t.id, kind: 'TRANSFER', side: tr.direction === 'BR_TO_US' ? 'US_OWES' : 'BR_OWES', book: trBook, date: dia, month: dia.slice(0, 7), usd, brl: tr.brl, rate, rateSource: usd > 0 ? 'transfer' : 'fx_daily', code: tr.code, label, href: '/gz-flow', external: false, payer: tr.direction === 'BR_TO_US' ? trBook : 'GZ28US', receiver: tr.direction === 'BR_TO_US' ? 'GZ28US' : trBook, receipts: [...tr.sent_receipts, ...tr.arrived_receipts], flags })
     // A diferença de câmbio declarada ao fechar: lançamento próprio, no mesmo dia, do lado que ela favorece
-    if (tr.fx_diff_usd) entries.push({ key: key + ':fx', app: 'US', table: 'intercompany_transfers', id: t.id, kind: 'TRANSFER', side: tr.fx_diff_usd > 0 ? 'US_OWES' : 'BR_OWES', date: dia, month: dia.slice(0, 7), usd: r2(Math.abs(tr.fx_diff_usd)), brl: null, rate: null, rateSource: 'none', code: tr.code, label: `diferença de câmbio declarada · ${tr.code}`, href: '/gz-flow', external: false, payer: null, receiver: null, receipts: [], flags: ['DIF_CAMBIO'] })
+    if (tr.fx_diff_usd) entries.push({ key: key + ':fx', app: 'US', table: 'intercompany_transfers', id: t.id, kind: 'TRANSFER', side: tr.fx_diff_usd > 0 ? 'US_OWES' : 'BR_OWES', book: trBook, date: dia, month: dia.slice(0, 7), usd: r2(Math.abs(tr.fx_diff_usd)), brl: null, rate: null, rateSource: 'none', code: tr.code, label: `diferença de câmbio declarada · ${tr.code}`, href: '/gz-flow', external: false, payer: null, receiver: null, receipts: [], flags: ['DIF_CAMBIO'] })
   }
 
   // ── o câmbio que falta ──
@@ -385,18 +390,19 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
   // ── a conta ──
   entries.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.key.localeCompare(b.key))
   let brOwes = 0, usOwes = 0
-  const byKind: Ledger['totals']['byKind'] = {}, byApp: Ledger['totals']['byApp'] = {}
+  const byKind: Ledger['totals']['byKind'] = {}, byApp: Ledger['totals']['byApp'] = {}, byBook: Ledger['totals']['byBook'] = {}
   const eras = { E1: { brOwes: 0, usOwes: 0, net: 0, n: 0 }, E2: { brOwes: 0, usOwes: 0, net: 0, n: 0 } }
   const monthsMap = new Map<string, MonthLine>()
   for (const e of entries) {
     const k = byKind[e.kind] || (byKind[e.kind] = { brOwes: 0, usOwes: 0, n: 0 })
     const a = byApp[e.app] || (byApp[e.app] = { brOwes: 0, usOwes: 0, n: 0 })
+    const bk = byBook[e.book] || (byBook[e.book] = { brOwes: 0, usOwes: 0, n: 0 })
     const era = (e.date || '9999') < '2026-01-01' ? eras.E1 : eras.E2
     const m = e.month || '—'
     const ml = monthsMap.get(m) || { month: m, brOwes: 0, usOwes: 0, net: 0, running: 0, n: 0 }
-    if (e.side === 'BR_OWES') { brOwes += e.usd; k.brOwes += e.usd; a.brOwes += e.usd; era.brOwes += e.usd; ml.brOwes += e.usd }
-    else { usOwes += e.usd; k.usOwes += e.usd; a.usOwes += e.usd; era.usOwes += e.usd; ml.usOwes += e.usd }
-    k.n++; a.n++; era.n++; ml.n++
+    if (e.side === 'BR_OWES') { brOwes += e.usd; k.brOwes += e.usd; a.brOwes += e.usd; bk.brOwes += e.usd; era.brOwes += e.usd; ml.brOwes += e.usd }
+    else { usOwes += e.usd; k.usOwes += e.usd; a.usOwes += e.usd; bk.usOwes += e.usd; era.usOwes += e.usd; ml.usOwes += e.usd }
+    k.n++; a.n++; bk.n++; era.n++; ml.n++
     monthsMap.set(m, ml)
   }
   eras.E1.net = r2(eras.E1.brOwes - eras.E1.usOwes); eras.E2.net = r2(eras.E2.brOwes - eras.E2.usOwes)
@@ -405,9 +411,10 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
   for (const ml of months) { ml.brOwes = r2(ml.brOwes); ml.usOwes = r2(ml.usOwes); ml.net = r2(ml.brOwes - ml.usOwes); running = r2(running + ml.net); ml.running = running }
   for (const k of Object.values(byKind)) { k.brOwes = r2(k.brOwes); k.usOwes = r2(k.usOwes) }
   for (const a of Object.values(byApp)) { a.brOwes = r2(a.brOwes); a.usOwes = r2(a.usOwes) }
+  for (const b of Object.values(byBook)) { b.brOwes = r2(b.brOwes); b.usOwes = r2(b.usOwes) }
   return {
     generatedAt, brOwesUs: r2(brOwes - usOwes),
-    totals: { brOwes: r2(brOwes), usOwes: r2(usOwes), byKind, byApp },
+    totals: { brOwes: r2(brOwes), usOwes: r2(usOwes), byKind, byApp, byBook },
     eras: { E1: { ...eras.E1, brOwes: r2(eras.E1.brOwes), usOwes: r2(eras.E1.usOwes) }, E2: { ...eras.E2, brOwes: r2(eras.E2.brOwes), usOwes: r2(eras.E2.usOwes) } },
     months, entries, transfers: transfers.sort((a, b) => (b.arrived_on || b.sent_on || '').localeCompare(a.arrived_on || a.sent_on || '')), leftOut, looseEnds,
     fx: { missingDays: [...missingDays].sort(), failure: cot.falha },

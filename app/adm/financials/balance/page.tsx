@@ -20,7 +20,7 @@ import { downloadStatementPdf } from '@/lib/statementPdf'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
 
-// CONTA CORRENTE GZ28BR = SHOPPING INVOICES (FIN 0.16.0, 14/set/2026): o número vem da rota /api/crossing/balance
+// CONTA CORRENTE BRASIL (GZ28LEGACY + GZ28BR) = SHOPPING INVOICES (FIN 0.16.0, 14/set/2026): o número vem da rota /api/crossing/balance
 // (lib/crossingBalance — o mesmo do GZ-FLOW e do card do Data Checker). Sem o sinal, a linha fica «?» e FORA dos totais.
 type CxSignal = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ok'; data: CrossingBalance }
 
@@ -107,7 +107,7 @@ export default function BalancePage() {
     fleetOwn = Math.max(0, fleetOwn - depOwn)
     fleetTool = Math.max(0, fleetTool - depTool)
 
-    // Conta corrente GZ28BR = SHOPPING INVOICES (FIN 0.16.0 — Márcio, 13/set: «TODA E QUALQUER movimentação financeira
+    // Conta corrente BRASIL (GZ28LEGACY + GZ28BR) = SHOPPING INVOICES (FIN 0.16.0 — Márcio, 13/set: «TODA E QUALQUER movimentação financeira
     // entre o US e o BR tem que estar nas shopping invoices» · «EU PRECISO SABER QUANTO O BR DEVE PRO US»). O saldo é o
     // da rota /api/crossing/balance: aberto nas 006.N do app US − aberto nas 085.N do app BR, em US$ — o MESMO número
     // do GZ-FLOW e do card do Data Checker. Até 14/set era lib/financials brAccount (paid_from/paid_to soltos nas sete
@@ -156,7 +156,7 @@ export default function BalancePage() {
       kpis: [
         [m.lt ? 'Total do ativo' : 'Total do ativo (ex-caixa)', usd(m.totalAtivo)],
         ['Passivo conhecido', usd(m.totalPassivo)],
-        ['Conta corrente GZ28BR', m.brNet === null ? '? (sem sinal)' : usd(m.brNet)],
+        ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR)', m.brNet === null ? '? (sem sinal)' : usd(m.brNet)],
         ['Frota própria', usd(m.fleetOwn + m.fleetTool)],
       ],
       tables: [
@@ -164,7 +164,7 @@ export default function BalancePage() {
           title: 'ATIVO', head: ['', 'HOJE'], rows: [
             { cells: ['Caixa e equivalentes', m.lt ? usd(m.lt.cashTotal) : `? (${na} — G5)`] },
             { cells: ['Contas a receber', usd(m.ar)] },
-            ...(m.brNet === null ? [{ cells: ['Conta corrente GZ28BR (shopping invoices)', '? (sem sinal — fora do total)'] }] : m.brNet > 0 ? [{ cells: ['Conta corrente GZ28BR (shopping invoices)', usd(m.brNet)] }] : []),
+            ...(m.brNet === null ? [{ cells: ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (shopping invoices)', '? (sem sinal — fora do total)'] }] : m.brNet > 0 ? [{ cells: ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (shopping invoices)', usd(m.brNet)] }] : []),
             { cells: [m.wipCars > 0 ? `Obras em andamento (WIP) — oficina ${usd(m.wip - m.wipCars)} + carros export ${usd(m.wipCars)}` : 'Obras em andamento (WIP)', usd(m.wip)] },
             { cells: ['Estoque de peças', usd(m.stockPurch)] },
             { cells: ['Estoque doado', usd(m.stockDon)] },
@@ -179,7 +179,7 @@ export default function BalancePage() {
             { cells: ['Fornecedores a pagar', usd(m.unpaid.total)] },
             { cells: ['Adiantamentos de clientes', usd(m.advances)] },
             { cells: ['FL sales tax a recolher', usd(m.flPayable)] },
-            ...(m.brNet !== null && m.brNet < 0 ? [{ cells: ['Devido à GZ28BR (shopping invoices)', usd(-m.brNet)] }] : []),
+            ...(m.brNet !== null && m.brNet < 0 ? [{ cells: ['Devido ao BRASIL (GZ28LEGACY + GZ28BR) (shopping invoices)', usd(-m.brNet)] }] : []),
             { cells: ['Empréstimos e financiamentos', m.lt ? usd(m.lt.loanBalance) : `? (${na} — G3)`] },
             { cells: ['TOTAL DO PASSIVO (conhecido)', usd(m.totalPassivo)], bold: true },
           ],
@@ -196,7 +196,7 @@ export default function BalancePage() {
         'Balanço parcial: caixa (G5), capital (G2) e empréstimos (G3) ainda não têm registro no Control App — sem eles a equação não fecha.',
         'CAR DESTINY separa dono de papelada: carro de cliente (USA/EXPORT/CLIENT) nunca é ativo da LLC, mesmo titulado no nosso nome; OWN/TOOL são nossos e capitalizam.',
         'Fornecedores a pagar inclui linhas sem payment_date que podem estar só sem preencher (G6).',
-        'Conta corrente GZ28BR — ' + cxNote + '.',
+        'Conta corrente BRASIL (GZ28LEGACY + GZ28BR) — ' + cxNote + '.',
       ],
     })
   }
@@ -261,7 +261,7 @@ export default function BalancePage() {
             ['Contas a receber', m.ar],
             ['WIP — oficina', m.wip - m.wipCars],
             ['WIP — carros de export', m.wipCars],
-            ['Conta corrente GZ28BR', Math.max(m.brNet ?? 0, 0)],
+            ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR)', Math.max(m.brNet ?? 0, 0)],
             ['Frota de marketing & desenvolvimento (OWN)', m.fleetOwn],
             ['Estoque (comprado + doado)', m.stockPurch + m.stockDon],
             ['Equipamento', m.equip],
@@ -275,7 +275,7 @@ export default function BalancePage() {
             ['Fornecedores a pagar', m.unpaid.total],
             ['Adiantamentos de clientes', m.advances],
             ['FL sales tax a recolher', m.flPayable],
-            ['Devido à GZ28BR', Math.max(-(m.brNet ?? 0), 0)],
+            ['Devido ao BRASIL (GZ28LEGACY + GZ28BR)', Math.max(-(m.brNet ?? 0), 0)],
           ]} />
         </div>
       </div>
@@ -287,10 +287,10 @@ export default function BalancePage() {
             ? <Row label="Caixa e equivalentes" value={m.lt.cashTotal} chip={<Chip kind="ok" label="LEDGERS" />}
                 note={m.lt.cashAccounts.length ? m.lt.cashAccounts.map(a => `${a.account}: ${usd(a.balance)} em ${a.date}`).join(' · ') : 'nenhum saldo lançado ainda — LEDGERS → SALDOS DE CAIXA'} />
             : <Row label="Caixa e equivalentes" value={null} chip={<Chip kind="gap" label="G5" />} note="rode MIGRATION_financial_ledgers.sql e lance os saldos em LEDGERS" />}
-          <Row label="Contas a receber" value={m.ar} chip={<Chip kind="ok" label="AO VIVO" />} note="faturado − recebido, por invoice — fora as 006.N da GZ28BR, que moram na conta corrente" />
+          <Row label="Contas a receber" value={m.ar} chip={<Chip kind="ok" label="AO VIVO" />} note="faturado − recebido, por invoice — fora as 006.N da GZ28LEGACY, que moram na conta corrente" />
           {m.brNet === null
-            ? <Row label="Conta corrente GZ28BR" value={null} chip={<Chip kind="gap" label={cx.state === 'loading' ? 'LENDO' : 'SEM SINAL'} />} note={cxNote} />
-            : m.brNet > 0 && <Row label="Conta corrente GZ28BR" value={m.brNet} chip={<Chip kind="ok" label="SHOPPING INVOICES" />} note={cxNote} />}
+            ? <Row label="Conta corrente BRASIL (GZ28LEGACY + GZ28BR)" value={null} chip={<Chip kind="gap" label={cx.state === 'loading' ? 'LENDO' : 'SEM SINAL'} />} note={cxNote} />
+            : m.brNet > 0 && <Row label="Conta corrente BRASIL (GZ28LEGACY + GZ28BR)" value={m.brNet} chip={<Chip kind="ok" label="SHOPPING INVOICES" />} note={cxNote} />}
           <Row label="Obras em andamento (WIP)" value={m.wip} chip={<Chip kind="dec" label="D2/D3" />} note="custo de jobs abertos de clientes — carro EXPORTED já saiu daqui" />
           <Row label="Estoque de peças" value={m.stockPurch} chip={<Chip kind="ok" label="AO VIVO" />} />
           <Row label="Estoque doado" value={m.stockDon} chip={<Chip kind="dec" label="D6" />} note="valor creditado ao job doador" />
@@ -307,7 +307,7 @@ export default function BalancePage() {
               note={`projetos ${usd(m.unpaid.inv)} · fixos ${usd(m.unpaid.fixed)} · folha ${usd(m.unpaid.staff)} · compras ${usd(m.unpaid.purchases)} — sem payment_date pode ser devido OU só sem preencher`} />
             <Row label="Adiantamentos de clientes" value={m.advances} chip={<Chip kind="dec" label="D9" />} note="recebido > faturado — inclui os jobs legados sem linhas" />
             <Row label="FL sales tax a recolher" value={m.flPayable} chip={<Chip kind="ok" label="AO VIVO" />} note="faturado com fl_tax_expense_date vazio" />
-            {m.brNet !== null && m.brNet < 0 && <Row label="Devido à GZ28BR" value={-m.brNet} chip={<Chip kind="ok" label="SHOPPING INVOICES" />} note={cxNote} />}
+            {m.brNet !== null && m.brNet < 0 && <Row label="Devido ao BRASIL (GZ28LEGACY + GZ28BR)" value={-m.brNet} chip={<Chip kind="ok" label="SHOPPING INVOICES" />} note={cxNote} />}
             {m.lt
               ? <Row label="Empréstimos e financiamentos" value={m.lt.loanBalance} chip={<Chip kind="ok" label="LEDGERS" />} note="saldo devedor: recebido − amortizado, por contrato" />
               : <Row label="Empréstimos e financiamentos" value={null} chip={<Chip kind="gap" label="G3" />} note="rode a migration e lance os contratos em LEDGERS" />}

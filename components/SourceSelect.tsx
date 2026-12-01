@@ -2,7 +2,7 @@
 
 // The SOURCE of an expense = who paid for it. US app: GZ28US (default) or GZ28BR.
 // A legacy/unknown stored value is kept selectable so older records aren't lost.
-export const EXPENSE_SOURCES = ['GZ28US', 'GZ28BR']
+export const EXPENSE_SOURCES = ['GZ28US', 'GZ28LEGACY', 'GZ28BR']
 export const DEFAULT_SOURCE = 'GZ28US'
 
 // Map a scanned payer name (e.g. a PIX "pagador") to one of EXPENSE_SOURCES;

@@ -25,6 +25,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { fetchAll, fetchBankLines, pointerKeys, mixedMembers, MIXED_GROUP, num, expensesRows, BUCKET_ORIGIN, BUCKET_CODE } from './bankReconcile.server'
 import { foraDoDinheiro } from './estorno'
+import { isBR } from '@/lib/books'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -47,13 +48,13 @@ export const CLOSE_RULES = {
 // Métodos que por definição não passam na Regions (crédito de loja, meio brasileiro). CASH NÃO entra: é o padrão do
 // formulário (components/PaymentFields.tsx defaultPayment / paymentFromRow) e há wire de carro gravado como CASH.
 const NON_BANK_METHODS = new Set(['TEMU CREDIT', 'PIX'])
-const BR_PAID = new Set(['GZ28BR', 'BETO'])   // a régua brPaid do candidatePool: nunca passa na Regions — sócio e cliente saíram do vocabulário em 11/set
+const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', 'BETO'])   // a régua brPaid do candidatePool: nunca passa na Regions — sócio e cliente saíram do vocabulário em 11/set
 const OWNED = new Set(['MATCHED', 'TRANSFER', 'IGNORED'])
 
 // QUEM PAGOU — CÓPIA LITERAL de whoPaid (lib/financials.ts, FIN 0.15.0). Copiada, não importada, porque lib/financials.ts é
 // 'use client'. Mexeu lá, mexe aqui: o teste do placar compara as duas em todas as linhas de produção.
 // São dois pagadores desde 11/set (CLIENT, RAFA, BETO e HERALDO saíram do app US; nenhuma linha os usava).
-const PAYERS = ['GZ28US', 'GZ28BR', 'BETO']   // BETO = aporte do sócio (10/11/2026): tem pagador, nunca passou na Regions
+const PAYERS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', 'BETO']   // BETO = aporte do sócio (10/11/2026): tem pagador, nunca passou na Regions
 export function whoPaidCopy(r: { paid_from?: string | null; source?: string | null }): string | null {
   const norm = (v: unknown) => { const s = String(v || '').trim().toUpperCase(); if (!s) return null; if (s === 'REGIONS') return 'GZ28US'; return PAYERS.includes(s) ? s : null }
   return norm(r.paid_from) || norm(r.source)
@@ -391,7 +392,7 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
       continue
     }
     if (p.amount <= 0.005) { if (p.amount < -0.005) skip('refund_paid', -p.amount); continue }
-    if (BR_PAID.has(String(p.r.paid_from || '')) || p.r.paid_to === 'GZ28BR') { skip('br_bill_paid', p.amount); continue }
+    if (BR_PAID.has(String(p.r.paid_from || '')) || isBR(p.r.paid_to)) { skip('br_bill_paid', p.amount); continue }
     if (p.date < R.REGIONS_OPENED) { skip('pre_open_paid', p.amount); continue }
     if (!judgeUntil || p.date > judgeUntil) { if (!lineFor(p.table, p.r)) skip('fresh_paid', p.amount); continue }
     if (NON_BANK_METHODS.has(String(p.r.payment_method || '').toUpperCase())) { skip('non_bank_method_paid', p.amount); continue }
@@ -427,7 +428,7 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
     // Renda não tem PAID FROM (quem paga é o cliente): o que tira a linha da Regions é o dinheiro ter caído na
     // GZ28BR. O paid_from da renda saiu do select e sai do banco na onda 9 — nunca teve GZ28BR em nenhuma das 220
     // (medido em 12/set: 22 GZ28US, 1 nome de cliente, 197 vazios), então o placar não muda um centavo.
-    if (p.paid_to === 'GZ28BR') continue
+    if (isBR(p.paid_to)) continue
     const date = day(p.paid_at), amount = num(p.amount)
     if (!okDay(date)) continue
     if (amount <= 0.005) { if (amount < -0.005) skip('refund_received', -amount); continue }

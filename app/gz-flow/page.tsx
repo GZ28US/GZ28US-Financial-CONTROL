@@ -56,7 +56,7 @@ export default function GzFlowPage() {
   return (
     <main className="min-h-screen bg-black text-white p-8">
       <Header />
-      <h1 className="text-4xl font-bold mb-1">GZ28US vs GZ28BR Flow</h1>
+      <h1 className="text-4xl font-bold mb-1">GZ28US vs GZ28LEGACY + GZ28BR Flow</h1>
       <p className="text-gray-400 mb-6 max-w-4xl">One running account, computed from the facts: every expense PAID BY the other company, every income RECEIVED BY the other company (each in its own app), and every transfer of money between the two. Nothing is copied between the apps.</p>
       {s.state === 'loading' ? <p className="text-gray-400 text-xl">Loading…</p>
         : s.state === 'error' ? (
@@ -75,9 +75,10 @@ function Body({ data, reload }: { data: Ledger; reload: () => void }) {
   return (
     <div className="max-w-7xl">
       <div className="bg-gray-900 border-2 border-blue-700 rounded-2xl p-5 mb-4">
-        <p className="text-sm font-bold text-blue-300">HOW MUCH GZ28BR OWES GZ28US · TODAY</p>
+        <p className="text-sm font-bold text-blue-300">HOW MUCH BRAZIL (GZ28LEGACY + GZ28BR) OWES GZ28US · TODAY</p>
         <p className={`text-5xl font-bold tabular-nums mt-1 ${moneyColor(owes)}`}>{usd(owes)}</p>
-        <p className="text-sm text-gray-400 mt-2">{owes < -0.004 ? <>Negative: today <span className="font-bold text-red-300">GZ28US owes GZ28BR {usd(-owes)}</span>.</> : owes > 0.004 ? <>GZ28BR owes GZ28US {usd(owes)}.</> : <>Even.</>}</p>
+        <p className="text-sm text-gray-400 mt-2">{owes < -0.004 ? <>Negative: today <span className="font-bold text-red-300">GZ28US owes Brazil {usd(-owes)}</span>.</> : owes > 0.004 ? <>Brazil owes GZ28US {usd(owes)}.</> : <>Even.</>}</p>
+        <p className="text-sm text-gray-300 mt-1">One Brazil side, two books: {['GZ28LEGACY', 'GZ28BR'].map(b => { const t = (data.totals.byBook || {})[b] || { brOwes: 0, usOwes: 0, n: 0 }; return `${b} ${usd(t.brOwes - t.usOwes)} (${t.n})` }).join(' · ')}</p>
         <div className="overflow-x-auto mt-4">
           <table className="w-full text-sm tabular-nums">
             <thead className="text-gray-400 text-xs"><tr><th className="text-left py-1 pr-3">WHAT</th><th className="text-right py-1 px-3 text-amber-300">BR OWES (+)</th><th className="text-right py-1 px-3 text-sky-300">US OWES (−)</th><th className="text-right py-1 pl-3">LINES</th></tr></thead>
@@ -97,7 +98,7 @@ function Body({ data, reload }: { data: Ledger; reload: () => void }) {
             </div>
           ))}
         </div>
-        <p className="text-xs text-gray-500 mt-2">Read {whenNY(data.generatedAt)} · the same number as the Balance sheet («Conta corrente GZ28BR») and the Data Checker card. US$ is the truth in the US app and R$ in the BR app; the other currency is the recorded value or the real daily rate (fx_usd_brl_daily, no spread, no IOF) — never invented.{data.fx.failure ? ` · FX WARNING: ${data.fx.failure}` : ''}{data.fx.missingDays.length ? ` · ${data.fx.missingDays.length} day(s) without a rate` : ''}</p>
+        <p className="text-xs text-gray-500 mt-2">Read {whenNY(data.generatedAt)} · the same number as the Balance sheet («Conta corrente BRASIL») and the Data Checker card. US$ is the truth in the US app and R$ in the BR app; the other currency is the recorded value or the real daily rate (fx_usd_brl_daily, no spread, no IOF) — never invented.{data.fx.failure ? ` · FX WARNING: ${data.fx.failure}` : ''}{data.fx.missingDays.length ? ` · ${data.fx.missingDays.length} day(s) without a rate` : ''}</p>
       </div>
 
       {data.looseEnds.length > 0 && <LooseEnds items={data.looseEnds} />}
@@ -147,7 +148,7 @@ function Months({ months }: { months: Ledger['months'] }) {
   )
 }
 
-const EMPTY_TR = { direction: 'BR_TO_US', via: 'ALLAN', sent_on: '', sent_amount: '', sent_currency: 'BRL', sent_receipts: '', arrived_on: '', arrived_amount: '', arrived_currency: 'USD', arrived_receipts: '', description: '', status: '' }
+const EMPTY_TR = { br_book: 'GZ28LEGACY', direction: 'BR_TO_US', via: 'ALLAN', sent_on: '', sent_amount: '', sent_currency: 'BRL', sent_receipts: '', arrived_on: '', arrived_amount: '', arrived_currency: 'USD', arrived_receipts: '', description: '', status: '' }
 function Transfers({ transfers, reload }: { transfers: Transfer[]; reload: () => void }) {
   const [open, setOpen] = useState(true)
   const [form, setForm] = useState<Record<string, string>>(EMPTY_TR)
@@ -155,7 +156,7 @@ function Transfers({ transfers, reload }: { transfers: Transfer[]; reload: () =>
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }))
-  const startEdit = (t: Transfer) => { setEditing(t.id); setForm({ direction: t.direction, via: t.via || '', sent_on: t.sent_on || '', sent_amount: t.sent_amount == null ? '' : String(t.sent_amount), sent_currency: t.sent_currency || 'BRL', sent_receipts: t.sent_receipts.join('\n'), arrived_on: t.arrived_on || '', arrived_amount: t.arrived_amount == null ? '' : String(t.arrived_amount), arrived_currency: t.arrived_currency || 'USD', arrived_receipts: t.arrived_receipts.join('\n'), description: t.description || '', status: t.status }); setOpen(true) }
+  const startEdit = (t: Transfer) => { setEditing(t.id); setForm({ br_book: t.br_book || 'GZ28LEGACY', direction: t.direction, via: t.via || '', sent_on: t.sent_on || '', sent_amount: t.sent_amount == null ? '' : String(t.sent_amount), sent_currency: t.sent_currency || 'BRL', sent_receipts: t.sent_receipts.join('\n'), arrived_on: t.arrived_on || '', arrived_amount: t.arrived_amount == null ? '' : String(t.arrived_amount), arrived_currency: t.arrived_currency || 'USD', arrived_receipts: t.arrived_receipts.join('\n'), description: t.description || '', status: t.status }); setOpen(true) }
   async function save() {
     setBusy(true); setMsg(null)
     try {
@@ -179,7 +180,7 @@ function Transfers({ transfers, reload }: { transfers: Transfer[]; reload: () =>
               <tbody>{transfers.map(t => (
                 <tr key={t.id} className="border-t border-gray-800 hover:bg-gray-900/60 align-top">
                   <td className="px-3 py-1.5 font-bold text-gray-200 whitespace-nowrap">{t.code}{t.needs_review ? <span className="block text-[10px] text-amber-400">REVIEW</span> : null}</td>
-                  <td className="px-3 py-1.5 whitespace-nowrap">{t.direction === 'BR_TO_US' ? 'BR → US' : 'US → BR'} · {t.via || '—'}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{t.direction === 'BR_TO_US' ? `${t.br_book || 'GZ28LEGACY'} → US` : `US → ${t.br_book || 'GZ28LEGACY'}`} · {t.via || '—'}</td>
                   <td className="px-3 py-1.5 whitespace-nowrap">{t.sent_amount != null ? `${t.sent_currency === 'BRL' ? brl(t.sent_amount) : usd(t.sent_amount)} · ${mdy(t.sent_on)}` : <span className="text-gray-500">—</span>}{t.sent_receipts.length ? <a href={t.sent_receipts[0]} target="_blank" rel="noopener noreferrer" className="ml-1 text-xs text-blue-400">📎{t.sent_receipts.length > 1 ? t.sent_receipts.length : ''}</a> : null}</td>
                   <td className="px-3 py-1.5 whitespace-nowrap">{t.arrived_amount != null ? `${t.arrived_currency === 'BRL' ? brl(t.arrived_amount) : usd(t.arrived_amount)} · ${mdy(t.arrived_on)}` : <span className="text-gray-500">—</span>}{t.arrived_receipts.length ? <a href={t.arrived_receipts[0]} target="_blank" rel="noopener noreferrer" className="ml-1 text-xs text-blue-400">📎{t.arrived_receipts.length > 1 ? t.arrived_receipts.length : ''}</a> : null}{t.bank_transaction_id ? <span className="ml-1 text-[10px] text-emerald-400" title="matched to a Regions line">REGIONS ✓</span> : null}</td>
                   <td className="px-3 py-1.5 text-right">{t.rate ?? '—'}</td>
@@ -194,6 +195,7 @@ function Transfers({ transfers, reload }: { transfers: Transfer[]; reload: () =>
             <p className="text-sm font-bold text-gray-300 mb-2">{editing ? 'EDIT TRANSFER' : 'NEW TRANSFER'}</p>
             <div className="grid md:grid-cols-4 gap-2">
               <select value={form.direction} onChange={e => set('direction', e.target.value)} className={inp}><option value="BR_TO_US">BR → US</option><option value="US_TO_BR">US → BR</option></select>
+              <select value={form.br_book} onChange={e => set('br_book', e.target.value)} className={inp} title="Which Brazil book this transfer is with"><option value="GZ28LEGACY">GZ28LEGACY</option><option value="GZ28BR">GZ28BR</option></select>
               <input value={form.via} onChange={e => set('via', e.target.value)} placeholder="via (ALLAN, CHEQUE, CASH, WIRE, ZELLE, PIX)" className={inp} />
               <select value={form.status} onChange={e => set('status', e.target.value)} className={inp}><option value="">status (auto)</option><option value="SENT">SENT</option><option value="ARRIVED">ARRIVED</option><option value="RECONCILED">RECONCILED</option></select>
               <input value={form.description} onChange={e => set('description', e.target.value)} placeholder="description" className={inp} />
@@ -235,7 +237,7 @@ function Entries({ entries }: { entries: LedgerEntry[] }) {
               <tbody>{list.map(e => (
                 <tr key={e.key} className="border-t border-gray-900 hover:bg-gray-900/60">
                   <td className="px-2 py-1 whitespace-nowrap">{mdy(e.date)}</td>
-                  <td className="px-2 py-1 whitespace-nowrap"><span className={`text-[10px] font-bold mr-1 ${e.app === 'US' ? 'text-blue-300' : 'text-green-300'}`}>{e.app}</span>{e.href ? <a href={e.external ? e.href : `${BASE_PATH}${e.href}`} target={e.external ? '_blank' : undefined} rel="noopener noreferrer" className="text-gray-200 hover:text-blue-400 hover:underline">{e.code || e.table}{e.external ? ' ↗' : ''}</a> : (e.code || e.table)}</td>
+                  <td className="px-2 py-1 whitespace-nowrap"><span className={`text-[10px] font-bold mr-1 ${e.app === 'US' ? 'text-blue-300' : 'text-green-300'}`}>{e.app}</span><span className={`text-[10px] font-bold mr-1 px-1 rounded ${e.book === 'GZ28BR' ? 'bg-green-900 text-green-200' : 'bg-amber-900 text-amber-200'}`}>{e.book}</span>{e.href ? <a href={e.external ? e.href : `${BASE_PATH}${e.href}`} target={e.external ? '_blank' : undefined} rel="noopener noreferrer" className="text-gray-200 hover:text-blue-400 hover:underline">{e.code || e.table}{e.external ? ' ↗' : ''}</a> : (e.code || e.table)}</td>
                   <td className="px-2 py-1 max-w-md truncate" title={e.label}>{e.label}{e.receipts.length ? <a href={e.receipts[0]} target="_blank" rel="noopener noreferrer" className="ml-1 text-blue-400">📎</a> : <span className="ml-1 text-amber-500" title="no receipt attached">∅</span>}</td>
                   <td className="px-2 py-1 whitespace-nowrap text-gray-400">{e.kind === 'INCOME' ? `received by ${e.receiver || '?'}` : e.kind === 'TRANSFER' ? `${e.payer} → ${e.receiver}` : `paid by ${e.payer || '?'}`}</td>
                   <td className={`px-2 py-1 whitespace-nowrap font-bold ${SIDE[e.side].cls}`}>{SIDE[e.side].label}</td>

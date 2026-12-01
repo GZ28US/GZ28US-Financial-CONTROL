@@ -29,6 +29,7 @@ import { reservarReport } from '@/lib/reportMark'
 import { urlsDoRecibo, tiposDoRecibo, gravarRecibo, nomeDoArquivo, RECEIPT_KINDS, type ReceiptKind } from '@/lib/receiptKinds'
 import { US_CLIENT_GZ28BR } from '@/lib/crossingBalance'
 import { isPackageInvoice } from '@/lib/packageRule'
+import { isBR } from '@/lib/books'
 
 // mirror_src (14/set/2026): o item é espelho da travessia US ⇄ BR — o US$ dele é o gravado na origem,
 // e a margem viva do editor NUNCA o reprecifica (lib/crossing.server.ts).
@@ -230,10 +231,10 @@ function isSignedNumeric(v: string) { return v === '' || v === '-' || /^-?\d*\.?
 // quando o comprovante em dólar nomeia o recebedor, o nome desempata (um wire
 // em USD pra conta do Brasil existe, é raro, e o nome impresso denuncia).
 function houseFromPayee(payee: any, docIsBRL: boolean): string {
-  if (docIsBRL) return 'GZ28BR'
+  if (docIsBRL) return 'GZ28LEGACY'
   const n = String(payee || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()
   // As barras invertidas tinham sumido ("GZ28s*BR"): «GZ28 BR» com espaço não casava. 01/10/2026.
-  if (/GZ28\s*BR|GALPAO\s*Z28|GALPAOZ28|COMERCIO\s*E\s*SERVICOS|LTDA/.test(n)) return 'GZ28BR'
+  if (/GZ28\s*BR|GALPAO\s*Z28|GALPAOZ28|COMERCIO\s*E\s*SERVICOS|LTDA/.test(n)) return 'GZ28LEGACY'
   return 'GZ28US'
 }
 
@@ -443,7 +444,7 @@ export default function EditInvoicePage() {
   // comprovante (lib/remittance.server.ts, 17/out/2026) só leva o arquivo tipado REGIONS_ENTRY — sem tipo, nunca atravessa.
   const [isShoppingInvoice, setIsShoppingInvoice] = useState(false)
   // O comprovante desta renda precisa de TIPO: renda que caiu no BR (BR_ENTRY) ou qualquer renda da 006.N (REGIONS_ENTRY).
-  const receiptTypeRequired = (paidTo: string) => paidTo === 'GZ28BR' || isShoppingInvoice
+  const receiptTypeRequired = (paidTo: string) => isBR(paidTo) || isShoppingInvoice
   // is_quote is the stored quote/invoice flag. A quote flips to an invoice on
   // SAVE once a valid HIRING DATE is present (handled in saveInvoice).
   const [isQuote, setIsQuote] = useState(false)
@@ -1227,7 +1228,7 @@ export default function EditInvoicePage() {
           // 26/ago/2026: "deve mostrar o valor em BRL também"). O scan
           // convertia pra dólar e jogava fora os reais do documento — daí o
           // AMOUNT (R$) nascer 0,00 num Pix que dizia R$ na cara.
-          amount_brl: (paidTo === 'GZ28BR' && docIsBRL && printed > 0) ? printed.toFixed(2) : '',
+          amount_brl: (isBR(paidTo) && docIsBRL && printed > 0) ? printed.toFixed(2) : '',
           source: matchIncomeMethod(p.source, paidTo),
           paid_to: paidTo,
           date: String(p.date || ''),
@@ -1556,7 +1557,7 @@ export default function EditInvoicePage() {
         // Se a despesa de origem diz que a GZ28BR pagou, o GZ28US não é escrito por cima
         // dessa resposta: o PAID FROM fica vazio — pagador fora da régua é conversa com o
         // Márcio, não um default calado.
-        ...(() => { const h = hiddenPayers(stockPayerTable(sourceType), null, false); if ((exp.paid_from || '').toUpperCase() === 'GZ28BR') delete h.paid_from; return h })(),
+        ...(() => { const h = hiddenPayers(stockPayerTable(sourceType), null, false); if (isBR((exp.paid_from || '').toUpperCase())) delete h.paid_from; return h })(),
       }])
       if (error) { alert(error.message); return }
     } else {
@@ -2174,7 +2175,7 @@ export default function EditInvoicePage() {
     const receiptChanged = (editingPayment.receipt_url || '') !== (payment.receipt_url || '')
       || JSON.stringify(kinds) !== JSON.stringify(kindsFor(urlsDoRecibo(payment.receipt_url), payment.receipt_kinds))
     if (payment.id) {
-      const { error } = await supabase.from('invoice_incomes').update({ amount: parseFloat(editingPayment.amount), payment_date: isValidDate(editingPayment.payment_date) ? editingPayment.payment_date : null, source: editingPayment.source || null, paid_to: editingPayment.paid_to || 'GZ28US', amount_brl: editingPayment.paid_to === 'GZ28BR' ? (parseFloat(editingPayment.amount_brl || '') || null) : null, description: editingPayment.description || null, date_label: editingPayment.date_label || null, ...(receiptChanged ? { receipt_url: editingPayment.receipt_url || null, receipt_kinds: kindsToDb(kinds) } : {}) }).eq('id', payment.id)
+      const { error } = await supabase.from('invoice_incomes').update({ amount: parseFloat(editingPayment.amount), payment_date: isValidDate(editingPayment.payment_date) ? editingPayment.payment_date : null, source: editingPayment.source || null, paid_to: editingPayment.paid_to || 'GZ28US', amount_brl: isBR(editingPayment.paid_to) ? (parseFloat(editingPayment.amount_brl || '') || null) : null, description: editingPayment.description || null, date_label: editingPayment.date_label || null, ...(receiptChanged ? { receipt_url: editingPayment.receipt_url || null, receipt_kinds: kindsToDb(kinds) } : {}) }).eq('id', payment.id)
       if (error) { alert(error.message); return }
     }
     const updated = [...payments]; updated[editingPaymentIndex!] = { ...editingPayment, receipt_kinds: kinds, id: payment.id }; setPayments(sortByDateAsc(updated, incomeOrderDate))
@@ -2305,8 +2306,8 @@ export default function EditInvoicePage() {
   // FROM GZ28BR / renda PAID TO GZ28BR na tela. O resto é o cron que varre.
   const cruzaComBR = () =>
     !!brInvoiceId || clientNumber === 6 ||
-    expenses.some(e => (e.paid_from || e.source || '').toUpperCase() === 'GZ28BR') ||
-    payments.some(p => (p.paid_to || '').toUpperCase() === 'GZ28BR')
+    expenses.some(e => isBR((e.paid_from || e.source || '').toUpperCase())) ||
+    payments.some(p => isBR((p.paid_to || '').toUpperCase()))
 
   // PAID / UNPAID gravado direto no banco, sem SAVE: o motor roda SOLTO para esta invoice (renda PAID TO
   // GZ28BR que virou paga atravessa; o Pending balance da shopping invoice se refaz). Nunca segura a tela;
@@ -2869,7 +2870,7 @@ export default function EditInvoicePage() {
         // ruído (uma linha chegou a ficar com "MARTEZ TOMMIE" ali). O que importa
         // é PAID TO: em qual das duas casas o dinheiro caiu.
         paid_to: p.paid_to || 'GZ28US',
-        amount_brl: p.paid_to === 'GZ28BR' ? (parseFloat(p.amount_brl || '') || null) : null,
+        amount_brl: isBR(p.paid_to) ? (parseFloat(p.amount_brl || '') || null) : null,
         receipt_url: p.receipt_url || null,
         receipt_kinds: kindsToDb(kindsFor(urlsDoRecibo(p.receipt_url), p.receipt_kinds)),
         description: p.description || null,
@@ -3356,7 +3357,7 @@ export default function EditInvoicePage() {
                       </select>
                     </div>
                   </div>
-                  {p.paid_to === 'GZ28BR' && (
+                  {isBR(p.paid_to) && (
                     <div className="flex gap-3 items-end">
                       <div className="flex-1">
                         <label className="block mb-1 text-sm text-gray-400">AMOUNT (R$)</label>
@@ -3369,7 +3370,7 @@ export default function EditInvoicePage() {
                   )}
                   {p.receipt_url && (
                     <div>
-                      <label className={`block mb-1 text-sm ${receiptTypeRequired(p.paid_to) && !p.receipt_kind ? 'text-amber-300 font-bold' : 'text-gray-400'}`}>RECEIPT TYPE{receiptTypeRequired(p.paid_to) ? ` — required ${isShoppingInvoice ? 'on a 006.N' : 'for GZ28BR'}` : ''}</label>
+                      <label className={`block mb-1 text-sm ${receiptTypeRequired(p.paid_to) && !p.receipt_kind ? 'text-amber-300 font-bold' : 'text-gray-400'}`}>RECEIPT TYPE{receiptTypeRequired(p.paid_to) ? ` — required ${isShoppingInvoice ? 'on a 006.N' : 'for ' + p.paid_to}` : ''}</label>
                       <select value={p.receipt_kind || ''} onChange={(e) => { const a = [...scannedPayments]; a[i] = { ...a[i], receipt_kind: e.target.value as ReceiptKind | '' }; setScannedPayments(a) }} className={`${selectClass} w-full ${receiptTypeRequired(p.paid_to) && !p.receipt_kind ? 'border-amber-500' : ''}`}>
                         <option value="">{receiptTypeRequired(p.paid_to) ? 'TYPE?' : '— no type —'}</option>
                         {RECEIPT_KINDS.map(k => <option key={k} value={k}>{RECEIPT_KIND_LABEL[k]}</option>)}
@@ -4481,7 +4482,7 @@ export default function EditInvoicePage() {
                 </select>
               </div>
             </div>
-            {newPayment.paid_to === 'GZ28BR' && (
+            {isBR(newPayment.paid_to) && (
               <div className="flex gap-3 items-end">
                 <div className="flex-1"><label className="block mb-1 text-sm text-gray-400">AMOUNT (R$)</label>
                   <div className="relative"><span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">R$</span>
@@ -4547,7 +4548,7 @@ export default function EditInvoicePage() {
                               </select>
                             </div>
                           </div>
-                          {editingPayment.paid_to === 'GZ28BR' && (
+                          {isBR(editingPayment.paid_to) && (
                             <div className="flex gap-3 items-end">
                               <div className="flex-1"><label className="block mb-1 text-sm text-gray-400">AMOUNT (R$)</label>
                                 <div className="relative"><span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">R$</span>
@@ -4595,7 +4596,7 @@ export default function EditInvoicePage() {
                                 })}
                               </div>
                             )}
-                            {editingPayment.paid_to === 'GZ28BR' && <p className="mt-1 text-xs text-amber-300">RECEIVED BY GZ28BR: tag the PIX/TED that landed in Brazil as BR entry — the app copies it to the BR mirror and swaps it for the Regions entry when the remittance arrives.</p>}
+                            {isBR(editingPayment.paid_to) && <p className="mt-1 text-xs text-amber-300">RECEIVED BY {editingPayment.paid_to}: tag the PIX/TED that landed in Brazil as BR entry — the app copies it to the BR mirror and swaps it for the Regions entry when the remittance arrives.</p>}
                             {isShoppingInvoice && <p className="mt-1 text-xs text-amber-300">006.N: tag the wire/Zelle that landed at Regions as Regions entry — on a remittance piece only that file crosses to the covered incomes; untyped files never cross.</p>}
                           </div>
                           <div className="flex gap-3">
@@ -4607,7 +4608,7 @@ export default function EditInvoicePage() {
                         <div className={`flex items-center justify-between gap-4 px-4 py-3 ${index < payments.length - 1 ? 'border-b border-gray-700' : ''}`}>
                           <div className="flex-1 min-w-0">
                             <p className={`text-base font-bold ${statusColor}`}>{formatUSD(parseFloat(payment.amount))} — {status}</p>
-                            <p className="text-sm text-gray-400">{[payment.source, payment.paid_to === 'GZ28BR' ? '→ PAID TO GZ28BR' : ''].filter(Boolean).join(' · ')}{payment.paid_to === 'GZ28BR' && payment.amount_brl ? ` · R$ ${(parseFloat(payment.amount_brl) || 0).toFixed(2)}` : ''}{payment.date_label ? ` — ${payment.date_label}` : payment.payment_date ? ` — ${formatDate(payment.payment_date)}` : ''}</p>
+                            <p className="text-sm text-gray-400">{[payment.source, isBR(payment.paid_to) ? `→ PAID TO ${payment.paid_to}` : ''].filter(Boolean).join(' · ')}{isBR(payment.paid_to) && payment.amount_brl ? ` · R$ ${(parseFloat(payment.amount_brl) || 0).toFixed(2)}` : ''}{payment.date_label ? ` — ${payment.date_label}` : payment.payment_date ? ` — ${formatDate(payment.payment_date)}` : ''}</p>
                             {isPaid && <p className="text-sm text-green-400">Paid: {formatTsDate(payment.paid_at)}</p>}
                             {payment.description && <p className="text-sm text-gray-500 truncate" title={payment.description}>{payment.description}</p>}
                             {payment.id && !isQuote && !isClient && <IncomeStripe invoiceId={invoiceId} incomeId={payment.id} isPaid={isPaid} />}

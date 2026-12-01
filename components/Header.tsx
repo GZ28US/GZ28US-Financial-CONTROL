@@ -17,7 +17,7 @@ const MENU: MenuItem[] = [
       ['/', 'CURRENT Flow'],
       ['/payments', 'PAST Flow'],
       ['/future', 'FUTURE Flow'],
-      ['/gz-flow', 'GZ28US vs GZ28BR Flow'],
+      ['/gz-flow', 'GZ28US vs GZ28LEGACY + GZ28BR Flow'],
       ['/duties', 'Staff DUTIES'],
     ],
   },

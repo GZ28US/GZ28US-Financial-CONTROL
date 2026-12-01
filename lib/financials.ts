@@ -13,6 +13,7 @@ import { foraDoDinheiro } from '@/lib/estorno'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { BASE_PATH } from '@/lib/utils'
 import { US_CLIENT_GZ28BR } from '@/lib/crossingBalance'
+import { isBR } from '@/lib/books'
 
 const num = (v: unknown) => parseFloat(String(v)) || 0
 const okDate = (d: string | null | undefined) => !!d && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -213,7 +214,7 @@ export async function loadFinancials(): Promise<FinData> {
 // não existir jeito de contar duas vezes nem de esquecer o par. Fora da conta corrente GZ28BR.
 export const PARTNER_PAYER = 'BETO'
 export const PARTNER_MEMBER = 'Humberto Gonçalves'
-export const PAYERS = ['GZ28US', 'GZ28BR', 'BETO'] as const
+export const PAYERS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', 'BETO'] as const
 export function whoPaid(r: { paid_from?: string | null; source?: string | null }): string | null {
   const norm = (v: unknown) => { const s = String(v || '').trim().toUpperCase(); if (!s) return null; if (s === 'REGIONS') return 'GZ28US'; return (PAYERS as readonly string[]).includes(s) ? s : null }
   return norm(r.paid_from) || norm(r.source)
@@ -229,16 +230,15 @@ export function whoPaid(r: { paid_from?: string | null; source?: string | null }
 // Márcio decidiu que, quando houver, mora em outra área do app. Empréstimo de sócio de verdade continua no
 // LEDGERS (financing: os dois desembolsos do Heraldo estão lá), que este cálculo nunca tocou. ──
 export function brAccount(d: FinData) {
-  const GZ = 'GZ28BR'
-  const gotIncome = d.payments.filter(p => p.paid_to === GZ && p.paid_at).reduce((s, p) => s + num(p.amount), 0)
+  const gotIncome = d.payments.filter(p => isBR(p.paid_to) && p.paid_at).reduce((s, p) => s + num(p.amount), 0)
   let got = gotIncome, paid = 0, usPaidBr = 0, blind = 0, blindN = 0
   const scan = (rows: any[], amt: (r: any) => number) => {
     for (const r of rows) {
       if (!r.payment_date) continue
       const by = whoPaid(r) || '', bill = String(r.paid_to || ''); const a = amt(r)
       if (by === PARTNER_PAYER) continue   // aporte do sócio: outro fluxo, nunca conta corrente BR×US (e não é cego: tem pagador)
-      if (bill === GZ && by !== GZ) { got += a; usPaidBr += a }
-      else if (by === GZ && bill !== GZ) paid += a
+      if (isBR(bill) && !isBR(by)) { got += a; usPaidBr += a }
+      else if (isBR(by) && !isBR(bill)) paid += a
       if (!by) { blind += a; blindN++ }
     }
   }
@@ -373,6 +373,7 @@ export function buildCashEvents(d: FinData): CashEvent[] {
   // Restou UM financiador: os espelhos de sócio (FUND_BETO, FUND_HERALDO) e o apelido
   // RAFA saíram em 11/set com o resto do vocabulário — zero eventos nos dois, sempre.
   const FUNDERS: Record<string, { line: string; who: string }> = {
+    GZ28LEGACY: { line: 'FUND_BR', who: 'GZ28LEGACY (conta corrente)' },
     GZ28BR: { line: 'FUND_BR', who: 'GZ28BR (conta corrente)' },
     BETO: { line: 'CAPITAL', who: 'APORTE DO SÓCIO · PAID BY BETO' },   // 10/11/2026: saída operacional + aporte espelhado = zero no caixa
   }
@@ -407,10 +408,10 @@ export function buildCashEvents(d: FinData): CashEvent[] {
     const cashDate = String(p.paid_at).slice(0, 10)
     const cd = okDate(cashDate) ? cashDate : p.payment_date
     push(cd, 'OPER',
-      p.paid_to === 'GZ28BR' ? 'RECEIPTS_BR' : carInv.has(p.invoice_id) ? 'RECEIPTS_CARS' : 'RECEIPTS',
+      isBR(p.paid_to) ? 'RECEIPTS_BR' : carInv.has(p.invoice_id) ? 'RECEIPTS_CARS' : 'RECEIPTS',
       num(p.amount), m.code, m.car || p.description || p.source || '', m.href)
     // Recebeu na GZ28BR = o dinheiro ficou LÁ: espelho negativo na conta corrente.
-    if (p.paid_to === 'GZ28BR') push(cd, 'FIN', 'FUND_BR', -num(p.amount), 'FUNDED',
+    if (isBR(p.paid_to)) push(cd, 'FIN', 'FUND_BR', -num(p.amount), 'FUNDED',
       'GZ28BR (conta corrente) · recebeu por nós — ' + (m.car || p.description || ''), '/adm/check')
   }
   // A CONTA CORRENTE BR↔US (23/10/2026): o que só existe no app BR ou em transferência. FUND_BR + = a GZ28BR bancou/pagou a conta

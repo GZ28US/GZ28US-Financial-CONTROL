@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase'
 import { BASE_PATH, formatPhone, formatUSD } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { fileForScan, scanCurrencyFx } from '@/lib/scanFile'
+import { isBR } from '@/lib/books'
 
 // ASSET / MARKETING detail — every payment of one asset or one marketing deal.
 //
@@ -47,7 +48,7 @@ function fmtDate(d: string | null | undefined) { return isValidDate(d) ? new Dat
 function todayYmd() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 // R$ só vale com PAID FROM GZ28BR; com outro pagador a coluna fica vazia.
 function brlFor(paidFrom: string, raw: string): number | null {
-  if (paidFrom !== 'GZ28BR') return null
+  if (!isBR(paidFrom)) return null
   const n = parseFloat(String(raw).replace(',', '.'))
   return Number.isFinite(n) && n !== 0 ? n : null
 }
@@ -207,7 +208,7 @@ export default function AssetSupplierViewPage() {
   // O R$ real do BR — só no marketing e só com PAID FROM GZ28BR.
   const brlField = (value: string, onChange: (v: string) => void) => (
     <div className="w-48">
-      <label className="block mb-1 text-xs text-gray-400">PAID BY GZ28BR (R$)</label>
+      <label className="block mb-1 text-xs text-gray-400">PAID BY GZ28LEGACY / GZ28BR (R$)</label>
       <div className="relative">
         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">R$</span>
         <input type="text" inputMode="decimal" value={value} onChange={(e) => { if (/^-?\d*[.,]?\d*$/.test(e.target.value)) onChange(e.target.value) }} className={`${modalInput} pl-10`} placeholder="0.00" />
@@ -256,7 +257,7 @@ export default function AssetSupplierViewPage() {
             <DatePicker label="EXPENSE DATE (due date)" value={addDate} onChange={setAddDate} compact />
             {/* UNIVERSAL PAYMENT BLOCK — PAID defaults ON; payment date = expense date */}
             <PaymentFields value={addPayment} onChange={setAddPayment} table={payerTable} />
-            {payerTable === 'fixed_cost_marketing' && addPayment.paidFrom === 'GZ28BR' && brlField(addBrl, setAddBrl)}
+            {payerTable === 'fixed_cost_marketing' && isBR(addPayment.paidFrom) && brlField(addBrl, setAddBrl)}
             <p className="text-xs text-gray-500">Toggle NOT PAID and the bill stays OPEN — it shows up on HOME and in the Future Flow until you record the payment.</p>
             <button onClick={saveAdd} disabled={savingAdd} className="w-full bg-green-700 hover:bg-green-600 disabled:opacity-60 px-6 py-3 rounded-2xl font-bold text-lg">{savingAdd ? 'Saving…' : 'SAVE EXPENSE'}</button>
           </div>
@@ -282,7 +283,7 @@ export default function AssetSupplierViewPage() {
             </div>
             {/* UNIVERSAL PAYMENT BLOCK — recording a payment is PAID by definition */}
             <PaymentFields value={payPayment} onChange={setPayPayment} table={payerTable} hidePaidToggle />
-            {payerTable === 'fixed_cost_marketing' && payPayment.paidFrom === 'GZ28BR' && brlField(payBrl, setPayBrl)}
+            {payerTable === 'fixed_cost_marketing' && isBR(payPayment.paidFrom) && brlField(payBrl, setPayBrl)}
             <DatePicker label="PAYMENT DATE" value={payDate} onChange={setPayDate} compact />
             {payReceipt && <a href={payReceipt} target="_blank" rel="noopener noreferrer" className="inline-block text-blue-400 hover:text-blue-300 text-sm">📎 Receipt attached</a>}
             <button onClick={savePayment} disabled={savingPay} className="w-full bg-green-700 hover:bg-green-600 disabled:opacity-60 px-6 py-3 rounded-2xl font-bold text-lg">{savingPay ? 'Saving…' : 'SAVE PAYMENT'}</button>
@@ -339,7 +340,7 @@ export default function AssetSupplierViewPage() {
                   <div className="flex items-center gap-3 mb-1 flex-wrap">
                     <span className="text-2xl font-bold">{formatUSD(Number(p.amount) || 0)}</span>
                     {Number(p.amount_brl) ? <span className="text-sm text-gray-400">R$ {Number(p.amount_brl).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span> : null}
-                    {String(p.paid_from || '').toUpperCase() === 'GZ28BR' && <span className="px-3 py-1 rounded-full text-xs font-bold bg-sky-900 text-sky-200">PAID BY GZ28BR</span>}
+                    {isBR(String(p.paid_from || '').toUpperCase()) && <span className="px-3 py-1 rounded-full text-xs font-bold bg-sky-900 text-sky-200">PAID BY {String(p.paid_from || '').toUpperCase()}</span>}
                     {paid ? <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-800 text-green-300">PAID</span>
                       : overdue ? <span className="px-3 py-1 rounded-full text-xs font-bold bg-red-900 text-red-300">OVERDUE ({late} {late === 1 ? 'day' : 'days'})</span>
                       : <span className="px-3 py-1 rounded-full text-xs font-bold bg-orange-900 text-orange-300">PENDING{soon != null ? ` (in ${soon} ${soon === 1 ? 'day' : 'days'})` : ''}</span>}

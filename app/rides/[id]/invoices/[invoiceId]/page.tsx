@@ -16,6 +16,7 @@ import { servicesHours, fmtServiceHours } from '@/lib/serviceHours'
 import { loadFixedMember, staffCostOf, type FixedMember } from '@/lib/laborCost'
 import { OrderChip, DeliverChip, CancelChip, hasDeliverChip, type DeliverChipRow } from '@/components/DeliverChip'
 import { foraDoDinheiro, cancelOf } from '@/lib/estorno'
+import { isBR } from '@/lib/books'
 
 type Invoice = {
   id: string
@@ -1136,7 +1137,7 @@ export default function ViewInvoicePage() {
                     <div key={payment.id} className={`flex items-center justify-between gap-4 px-4 py-3 ${index < payments.length - 1 ? 'border-b border-gray-700' : ''}`}>
                       <div>
                         <p className={`text-base font-bold ${isPaid ? '' : 'text-yellow-400'}`}>{formatUSD(payment.amount)}{!isPaid ? ' — PENDING' : ''}</p>
-                        <p className="text-sm text-gray-400">{[payment.source, payment.paid_to === 'GZ28BR' ? '→ PAID TO GZ28BR' : ''].filter(Boolean).join(' · ')}{payment.paid_to === 'GZ28BR' && payment.amount_brl ? ` · R$ ${(Number(payment.amount_brl) || 0).toFixed(2)}` : ''}{payment.payment_date ? ` — ${formatDate(payment.payment_date)}` : ''}</p>
+                        <p className="text-sm text-gray-400">{[payment.source, isBR(payment.paid_to) ? `→ PAID TO ${payment.paid_to}` : ''].filter(Boolean).join(' · ')}{isBR(payment.paid_to) && payment.amount_brl ? ` · R$ ${(Number(payment.amount_brl) || 0).toFixed(2)}` : ''}{payment.payment_date ? ` — ${formatDate(payment.payment_date)}` : ''}</p>
                         {payment.description && <p className="text-sm text-gray-500">{payment.description}</p>}
                       </div>
                     </div>

@@ -14,6 +14,7 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { fileForScan, scanCurrencyFx } from '@/lib/scanFile'
 import { hasLateFee, lateFeeFor } from '@/lib/lateFee'
 import { flowHorizonEnd } from '@/lib/flowHorizon'
+import { isBR } from '@/lib/books'
 
 const LANG: 'en' | 'pt' = 'en'
 
@@ -213,7 +214,7 @@ export default function FixedCostSupplierViewPage() {
     // pagamento que já existia, ficam como estão — e o SOURCE legado acompanha o PAID FROM.
     const payerRaw = payerToRow(payPayment, 'fixed_cost_expenses', isValidDate(payDate))
     // SOURCE legado GZ28BR sem PAID FROM já é pagador gravado (revisão 14/set): o escondido não o vira GZ28US.
-    const bySourceBR = String(paying.source || '').trim().toUpperCase() === 'GZ28BR' && !paying.paid_from
+    const bySourceBR = isBR(String(paying.source || '').trim().toUpperCase()) && !paying.paid_from
     const payer: typeof payerRaw = bySourceBR ? { ...(payerRaw.paid_to !== undefined ? { paid_to: payerRaw.paid_to } : {}) } : payerRaw
     const legacySource = payer.paid_from !== undefined ? { source: payer.paid_from || DEFAULT_SOURCE } : {}
     const { error } = await supabase.from('fixed_cost_expenses').update({

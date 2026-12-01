@@ -19,6 +19,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { gravarRecibo, nomeDoArquivo, tiposDoRecibo, urlsDoRecibo, type ReceiptKind } from '@/lib/receiptKinds'
+import { isBR } from '@/lib/books'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -98,7 +99,7 @@ export async function trocarComprovantes(b: { us: SupabaseClient; br: SupabaseCl
       const urls = urlsDoRecibo(c.receipt_url)
       const k = tiposDoRecibo(c.receipt_kinds)
       const t: TrocaRenda = { remessa: rem.code, income_id: String(c.id), entra: [], sai: [], gravado: false, motivo: null }
-      if (String(c.paid_to || '').toUpperCase() !== 'GZ28BR') {
+      if (!isBR(String(c.paid_to || '').toUpperCase())) {
         out.avisos.push(`${rem.code}: a renda coberta ${String(c.id).slice(0, 8)} não é PAID TO GZ28BR (${c.paid_to || 'vazio'}) — não mexo`)
         tudoCerto = false
         continue

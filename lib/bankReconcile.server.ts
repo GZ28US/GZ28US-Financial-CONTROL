@@ -32,6 +32,7 @@ import { HOUSE_PAYER } from './payerRule'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from 'crypto'
 import { supplierDirectoryFrom, matchSupplier, type SupplierEntry } from './supplierMatch'
+import { isBR } from '@/lib/books'
 
 export const num = (v: unknown) => parseFloat(String(v)) || 0
 const okDate = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -315,7 +316,7 @@ export async function candidatePool(db: any): Promise<Pool> {
 // um pagador de fora: a GZ28BR. Sócio (BETO/HERALDO/RAFA) e CLIENT saíram do
 // vocabulário do app US sem deixar linha, então saíram deste corte junto.
 // + BETO (10/11/2026): PAID BY BETO é aporte do sócio, pago do bolso dele — também nunca casa com o extrato.
-const brPaid = (r: any) => ['GZ28BR', 'BETO'].includes(String(r.paid_from || '')) || r.paid_to === 'GZ28BR'
+const brPaid = (r: any) => ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(r.paid_from || '')) || isBR(r.paid_to)
   const future = (d: string | null) => !!d && d.slice(0, 10) > today
   // Valor negativo no app = estorno/crédito: vai pro pool OPOSTO com o valor absoluto.
   const push = (arr: Cand[], c: Cand) => {
@@ -364,7 +365,7 @@ const brPaid = (r: any) => ['GZ28BR', 'BETO'].includes(String(r.paid_from || '')
   // Renda sai da fila só pelo PAID TO (caiu na GZ28BR): renda não tem PAID FROM, e a coluna sai do banco na onda 9.
   // Era brPaid(p), que olha paid_from também — mas o select acima nunca trouxe paid_from de renda, então a leitura
   // já era só do paid_to; agora o código diz o que faz.
-  for (const p of payments) { if (!realInvoice(p.invoice_id) || p.paid_to === 'GZ28BR' || p.mirror_expense_id) continue
+  for (const p of payments) { if (!realInvoice(p.invoice_id) || isBR(p.paid_to) || p.mirror_expense_id) continue
     push(inn, { table: 'invoice_incomes', id: p.id, label: `INCOME · ${invLabel(p.invoice_id)}${invClient(p.invoice_id) ? ' · ' + invClient(p.invoice_id) : ''}${p.description ? ' · ' + p.description : ''}${p.source ? ' · ' + p.source : ''}`, date: p.paid_at ? String(p.paid_at).slice(0, 10) : (p.payment_date || null), amount: num(p.amount), undated: !p.paid_at, href: invHref(p.invoice_id), detail: `RECEBIMENTO da invoice ${invLabel(p.invoice_id)} · cliente ${invClient(p.invoice_id) || '—'} · ${p.paid_at ? 'baixado ' + String(p.paid_at).slice(0, 10) : 'previsto ' + (p.payment_date || '—') + ' · SEM baixa'}${p.source ? ' · via ' + p.source : ''}` }) }
   // PART CUSTO / KIT CUSTO SAÍRAM DO POOL (BL 1.5.0, 10/set/2026). invoice_items.base_cost é campo de EXIBIÇÃO (lib/financials:
   // «fonte de custo é SEMPRE invoice_expenses»): o banco paga a despesa, nunca a peça vendida. Como candidato, o custo da peça
@@ -1296,7 +1297,7 @@ export async function brPaidAmong(db: any, records: Member[]): Promise<string> {
   for (const [t, ids] of byTable) {
     const { data, error } = await db.from(t).select(PAYER_TO_TABLES.has(t) ? 'id, paid_to' : 'id, paid_from, paid_to').in('id', ids)
     if (error) throw new Error(t + ': ' + error.message)
-    const hit = (data || []).find((r: any) => String(r.paid_to || '') === 'GZ28BR' || (!PAYER_TO_TABLES.has(t) && ['GZ28BR', 'BETO'].includes(String(r.paid_from || ''))))
+    const hit = (data || []).find((r: any) => isBR(String(r.paid_to || '')) || (!PAYER_TO_TABLES.has(t) && ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(r.paid_from || ''))))
     if (hit) return t + ':' + hit.id
   }
   return ''
@@ -1502,7 +1503,7 @@ export async function assessmentParentFor(db: any, l: any): Promise<AssessmentHo
   const p = parents[0]
   const t = tabelaAtual(String(p.matched_table || ''))
   if (p.match_status !== 'MATCHED' || !p.matched_id || !['invoice_expenses', 'staff_expenses', 'fixed_cost_expenses'].includes(t)) return null
-  const brPaidRow = (r: any) => ['GZ28BR', 'BETO'].includes(String(r.paid_from || '')) || String(r.paid_to || '') === 'GZ28BR'
+  const brPaidRow = (r: any) => ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(r.paid_from || '')) || isBR(String(r.paid_to || ''))
   if (t === 'invoice_expenses') {
     const { data: row } = await db.from('invoice_expenses').select('id, invoice_id, item, supplier, paid_from, paid_to').eq('id', p.matched_id).maybeSingle()
     if (!row || brPaidRow(row)) return null

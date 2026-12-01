@@ -4,7 +4,7 @@ export const BASE_PATH = '/ca'
 
 // PAID VIA options for income everywhere in the app. GZ28BR = paid through the
 // Brazil entity (an extra R$ amount is recorded alongside the USD).
-export const PAID_VIA_OPTIONS = ['CASH', 'ACH', 'ZELLE', 'CHECK', 'GZ28BR']
+export const PAID_VIA_OPTIONS = ['CASH', 'ACH', 'ZELLE', 'CHECK', 'GZ28LEGACY', 'GZ28BR']
 
 export function formatUSD(amount: number): string {
   // A value that rounds to zero at 2 decimals must never render as "-$0.00" — that minus
@@ -318,7 +318,7 @@ export function isValidCPF(raw: string): boolean {
 // and documents keep the legal name.
 export function flowClientLabel(name: string | null | undefined): string {
   const n = String(name || "").trim()
-  if (/gz28.*speed\s*shop.*\bbr\b/i.test(n)) return "GZ28BR"
+  if (/gz28.*speed\s*shop.*\bbr\b/i.test(n)) return "GZ28LEGACY"   // a «GZ28 V8 SpeedShop BR Ltda» das 006.N é o livro LEGACY (30/11/2026)
   if (/gz28.*speed\s*shop.*\bus\b/i.test(n)) return "GZ28US"
   return n
 }

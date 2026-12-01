@@ -24,7 +24,7 @@ type RowDef =
 const ROWS: RowDef[] = [
   { kind: 'head', label: 'OPERAÇÕES' },
   { kind: 'line', key: 'RECEIPTS', label: 'Recebimentos de clientes' },
-  { kind: 'line', key: 'RECEIPTS_BR', label: 'Recebimentos via GZ28BR' },
+  { kind: 'line', key: 'RECEIPTS_BR', label: 'Recebimentos via BRASIL (GZ28LEGACY + GZ28BR)' },
   { kind: 'line', key: 'JOB_COST', label: 'Fornecedores de projetos' },
   // COMPRAS A ATRIBUIR (AUTO-BOOK fase B): o banco pagou, o dono ainda não foi
   // dito — saída operacional dentro da contribuição dos projetos; a régua do
@@ -58,7 +58,7 @@ const ROWS: RowDef[] = [
   { kind: 'line', key: 'INTEREST', label: 'Juros pagos' },
   // FIN 0.9.8 (João, 25/ago): quem bancou por nós — a despesa fica nas operações,
   // o financiamento espelhado zera o efeito no caixa (e casa com o Balanço).
-  { kind: 'line', key: 'FUND_BR', label: 'Conta corrente GZ28BR (bancou / recebeu por nós)' },
+  { kind: 'line', key: 'FUND_BR', label: 'Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (bancou / recebeu por nós)' },
   { kind: 'sub', keys: ['CAPITAL', 'DRAW', 'LOAN_IN', 'LOAN_PAY', 'INTEREST', 'FUND_BR'], label: 'Caixa de financiamento' },
 ]
 // FUND_BETO e FUND_HERALDO saíram em 11/set: eram o espelho de financiamento da conta que o sócio bancava do
@@ -188,7 +188,7 @@ export default function DfcPage() {
       kpis: [['Entradas', usd0(kpis.inn)], ['Saídas', usd0(-kpis.out)], ['Variação líquida', usd0(kpis.net)], ['Acumulado no fim', usd0(kpis.endCum)]],
       tables: [{ head: ['', ...colLabels, 'TOTAL'], rows }],
       notes: [
-        'Recebimentos de 2025 entraram na conta da GZ28BR — receita da GZ28US que virou saldo intercompany (GZ-FLOW).',
+        'Recebimentos de 2025 entraram na conta da GZ28LEGACY — receita da GZ28US que virou saldo intercompany (GZ-FLOW).',
         'Aportes de capital e empréstimos entram pelo livro LEDGERS; sem eles lançados a variação líquida não bate com o extrato bancário.',
         'Linhas sem data de pagamento não são caixa e constam no Balanço como contas a pagar.',
       ],
@@ -330,8 +330,8 @@ export default function DfcPage() {
       )}
 
       <div className="mt-8 max-w-3xl text-sm text-gray-500 space-y-2">
-        <p>· Recebimentos de 2025 entraram na conta da GZ28BR (linha própria) — são receita nossa que virou saldo intercompany, acompanhado no GZ-FLOW.</p>
-        <p>· Contas nossas pagas pela GZ28BR contam como saída aqui e viram dívida deles no GZ-FLOW.</p>
+        <p>· Recebimentos de 2025 entraram na conta da GZ28LEGACY (linha própria) — são receita nossa que virou saldo intercompany, acompanhado no GZ-FLOW.</p>
+        <p>· Contas nossas pagas pelo Brasil (GZ28LEGACY ou GZ28BR) contam como saída aqui e viram dívida deles no GZ-FLOW.</p>
         <p>· Aportes de capital e empréstimos entram pelo livro LEDGERS (ADM → FINANCIAL) — enquanto não estiverem lançados, a variação líquida não bate com o extrato do banco.</p>
       </div>
     </main>

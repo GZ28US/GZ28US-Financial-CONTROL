@@ -43,6 +43,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { fetchAll, fetchBankLines, pointerKeys, mixedMembers, MIXED_GROUP, num, isFee, twinKey, signedDays } from './bankReconcile.server'
 import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
+import { isBR } from '@/lib/books'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -57,7 +58,7 @@ export const WIRE_GENERIC = new Set(['AUTO', 'AUTOS', 'SALES', 'MOTOR', 'MOTORS'
 const OUT_F_RE = /WIRE TRANSFER DOMESTIC OUT F/i
 const CHARGE_RE = /ANALYSIS CHARGE\s*(\d{2})-(\d{2})/i
 const OTHER_CHANNEL_RE = /\b(zelle|paypal|venmo|cash ?app|cash|cart[aã]o|card|cheque|check)\b/i   // registro que diz outro meio de pagamento
-const BR_PAID = new Set(['GZ28BR', 'BETO'])   // a régua do candidatePool (brPaid): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
+const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', 'BETO'])   // a régua do candidatePool (brPaid): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -209,7 +210,7 @@ export function computeWireAudit(data: WireAuditData): WireAudit {
   const aliasRx = aliases.map((a: any) => { try { return { re: new RegExp(a.pattern, 'i'), words: String(a.words || '').split(','), not: a.not_pattern ? new RegExp(a.not_pattern, 'i') : null } } catch { return null } }).filter(Boolean) as any[]
 
   // ── registros livres: invoice real (não quote, não balde), não pago por fora, não casado por linha viva, não futuro ──
-  const brPaid = (e: any) => BR_PAID.has(String(e.paid_from || '')) || e.paid_to === 'GZ28BR'
+  const brPaid = (e: any) => BR_PAID.has(String(e.paid_from || '')) || isBR(e.paid_to)
   type Row = { e: any; id: string; amount: number; date: string | null; label: string; tl: string; ref: AuditRef }
   const rows: Row[] = []
   for (const e of ie) {

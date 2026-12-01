@@ -2,6 +2,7 @@
 
 import DatePicker from '@/components/DatePicker'
 import { PAYER_RULE, HOUSE_PAYER, hiddenPayers, type PayerMode, type PayerTable } from '@/lib/payerRule'
+import { isBR } from '@/lib/books'
 
 // ── UNIVERSAL PAYMENT BLOCK (Márcio, 01/ago/2026) ────────────────────────────
 // Every expense/income enrollment area of the system shows THE SAME payment
@@ -27,7 +28,7 @@ export const PAYMENT_METHODS = ['CASH', 'ZELLE', 'GZ28US Regions DebitCard', 'WI
 // aparecem nos recebimentos do app do BR.
 export const PAYMENT_METHODS_BR = ['PIX', 'TED', 'CASH', 'CHEQUE', 'CARD'] as const
 export const methodsFor = (paidTo: string | null | undefined): readonly string[] =>
-  paidTo === 'GZ28BR' ? PAYMENT_METHODS_BR : PAYMENT_METHODS
+  isBR(paidTo) ? PAYMENT_METHODS_BR : PAYMENT_METHODS
 
 // DOIS PAGADORES NO APP US, e só (Márcio, 11/set/2026: «no app do US não é pra ter a
 // opção do CLIENT, tire»). Saíram CLIENT — o cliente pagando o fornecedor direto é
@@ -38,8 +39,8 @@ export const methodsFor = (paidTo: string | null | undefined): readonly string[]
 // (logo abaixo, no <select>) — a tela nunca esconde o que está gravado.
 // + BETO (Márcio, 10/11/2026: «sempre que tiver PAID BY BETO é aporte dele»): a «outra área» chegou — é o fluxo dos SÓCIOS.
 // PAID BY BETO = aporte de capital do sócio, derivado da linha (lib/financials partnerContributions); nunca conta corrente BR×US.
-export const PAID_FROM_OPTIONS = ['GZ28US', 'GZ28BR', 'BETO'] as const
-export const PAID_TO_OPTIONS = ['GZ28US', 'GZ28BR'] as const
+export const PAID_FROM_OPTIONS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', 'BETO'] as const
+export const PAID_TO_OPTIONS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR'] as const
 
 // ── QUEM PAGA E QUEM RECEBE, TABELA POR TABELA (Márcio, 11/set/2026) ─────────
 // A régua mora em lib/payerRule.ts (módulo puro, lido também pelos robôs do servidor).

@@ -16,6 +16,7 @@ import { STAGE_LABEL, SUB_LABEL } from '@/lib/quoteStage'
 import { fmtStamp, fmtDay } from '@/lib/orlando'
 import { StatusSheet } from '@/components/doc/DocTabs'
 import { ChangeOrderSheet } from '@/components/doc/ChangeOrderSheet'
+import { isBR } from '@/lib/books'
 
 type S = Record<string, any>
 const usd = (n: number) => 'US$ ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -213,7 +214,7 @@ function PlanSheet({ s, close, act }: { s: S; close: () => void; act: any }) {
       <select value={r.label_key} onChange={e => set(i, 'label_key', e.target.value)} className={inp + ' col-span-2'}>{['DEPOSIT', 'ARRIVAL', 'CONCLUSION', 'CUSTOM'].map(x => <option key={x}>{x}</option>)}</select>
       <input value={r.pct ?? ''} onChange={e => set(i, 'pct', e.target.value)} placeholder="%" className={inp} />
       <select value={r.due_rule} onChange={e => set(i, 'due_rule', e.target.value)} className={inp + ' col-span-2'}>{['ON_APPROVAL', 'ON_ARRIVAL', 'ON_CONCLUSION', 'DATE', 'NET_DAYS'].map(x => <option key={x}>{x}</option>)}</select>
-      <select value={r.paid_to} onChange={e => set(i, 'paid_to', e.target.value)} className={inp}><option>GZ28US</option><option>GZ28BR</option></select>
+      <select value={r.paid_to} onChange={e => set(i, 'paid_to', e.target.value)} className={inp}><option>GZ28US</option><option>GZ28LEGACY</option><option>GZ28BR</option></select>
       {r.due_rule === 'DATE' && <input type="date" value={r.due_date || ''} onChange={e => set(i, 'due_date', e.target.value)} className={inp + ' col-span-3'} />}
       {r.due_rule === 'NET_DAYS' && <input value={r.net_days ?? ''} onChange={e => set(i, 'net_days', e.target.value)} placeholder="net days" className={inp + ' col-span-3'} />}
     </div>)}
@@ -255,10 +256,10 @@ function DepositSheet({ s, close, act }: { s: S; close: () => void; act: any }) 
       {openIncomes.map(i => <option key={i.id} value={i.id}>{i.description || 'income'} · {usd(i.amount)}</option>)}<option value="">+ new paid row</option></select>}
     <div className="grid grid-cols-2 gap-2">
       <select value={source} onChange={e => setSource(e.target.value)} className={inp}>{['ZELLE', 'WIRE', 'CASH', 'CHECK', 'PIX', 'OTHER'].map(x => <option key={x}>{x}</option>)}</select>
-      <select value={paidTo} onChange={e => setPaidTo(e.target.value)} className={inp}><option>GZ28US</option><option>GZ28BR</option></select>
+      <select value={paidTo} onChange={e => setPaidTo(e.target.value)} className={inp}><option>GZ28US</option><option>GZ28LEGACY</option><option>GZ28BR</option></select>
       <input value={amount} onChange={e => setAmount(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="amount US$" className={inp} />
       <input type="date" value={paidOn} onChange={e => setPaidOn(e.target.value)} className={inp} />
-      {paidTo === 'GZ28BR' && <input value={brl} onChange={e => setBrl(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="R$" className={inp} />}
+      {isBR(paidTo) && <input value={brl} onChange={e => setBrl(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="R$" className={inp} />}
       <input value={ref} onChange={e => setRef(e.target.value)} placeholder="confirmation #" className={inp} />
     </div>
     <button onClick={async () => {
