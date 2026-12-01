@@ -4,6 +4,8 @@
 //   charge / payment (ch_ / py_)  → the income (payment_attempts.charge_id → income_id) + our fee expense (order_number = txn id)
 //   refund (re_)                  → the negative income (invoice_incomes.refund_id = re_)
 //   adjustment (dispute, dp_)     → the negative income (refund_id = dp_ / dp_:reinstated) + the dispute-fee expense (order_number = txn id)
+//   charge of a STOCK SALE (01/12/2026)   → inventory_sales rows carrying payment_reference 'stripe:<ch_ | pi_>': the INCOME row(s) minus the
+//                                           EXPENSE row(s) with the same reference (the Stripe fee); resolved only when that equals the txn net
 //   anything else, or a charge that is not ours (shop sales on the shared account) → unresolved_amount (its net)
 // members_net = Σ incomes − Σ expenses of the members; a payout with unresolved_amount 0 and members_net = amount is what the Bank Link
 // PAYOUT engine may match to a Regions credit. payment_attempts.payout_id is written for the charges found (the M1 link, kept).
@@ -14,7 +16,7 @@ import { stripeClient } from './stripe.server'
 const r2 = (n: number) => Math.round(n * 100) / 100
 const ymd = (sec: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(sec * 1000))
 
-export type PayoutMember = { table: 'invoice_incomes' | 'invoice_expenses'; id: string }
+export type PayoutMember = { table: 'invoice_incomes' | 'invoice_expenses' | 'inventory_sales'; id: string }
 
 export async function syncPayout(db: SupabaseClient, p: Stripe.Payout): Promise<{ id: string; members: number; unresolved: number; net: number }> {
   const stripe = stripeClient()
@@ -43,6 +45,15 @@ export async function syncPayout(db: SupabaseClient, p: Stripe.Payout): Promise<
           const { data: fee } = await db.from('invoice_expenses').select('id, price').eq('order_number', bt.id).eq('payment_method', 'STRIPE').maybeSingle()
           if (fee) { members.push({ table: 'invoice_expenses', id: fee.id }); net -= Number(fee.price) } else { ours = false; members.pop(); net -= Number(inc!.amount) }   // fee row missing → not resolvable yet
         }
+      }
+      if (!ours) {
+        // VENDA AVULSA DO ESTOQUE: a cobrança não nasceu no portal (sem payment_attempts); as linhas de inventory_sales dizem de quem ela é
+        const pi = typeof src?.payment_intent === 'string' ? src.payment_intent : src?.payment_intent?.id || ''
+        const refs = [sid, pi].filter(Boolean).map(x => 'stripe:' + x)
+        const { data: rows } = refs.length ? await db.from('inventory_sales').select('id, kind, amount').in('payment_reference', refs) : { data: [] as any[] }
+        const inc = (rows || []).filter(r => r.kind === 'INCOME'), cost = (rows || []).filter(r => r.kind !== 'INCOME')
+        const got = inc.reduce((t, r) => t + Number(r.amount), 0) - cost.reduce((t, r) => t + Number(r.amount), 0)
+        if (inc.length && Math.abs(got - bt.net / 100) < 0.011) { for (const r of [...inc, ...cost]) members.push({ table: 'inventory_sales', id: r.id }); net += got; ours = true }
       }
     } else if (bt.type === 'refund' || bt.type === 'payment_refund') {
       const { data: inc } = await db.from('invoice_incomes').select('id, amount').eq('refund_id', sid).maybeSingle()

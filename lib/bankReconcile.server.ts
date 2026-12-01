@@ -68,7 +68,11 @@ export const MIXED_TABLES = new Set(['invoice_expenses', 'inputs', 'inventory', 
 // Tamiami de 04/set, −$128.000 = US.049.1 $119.084,75 + US.050.1 $8.915,25. Só invoice_incomes: aporte (capital_events) e
 // empréstimo (financing_events) são um evento cada. Na BL 1.6.0 despesa não entrava em linha de entrada; desde a BL 1.6.1 (misto com
 // sinal, mixedNet) as duas listas valem nas duas direções — a direção da linha só decide se o membro soma ou desconta.
-export const MIXED_IN_TABLES = new Set(['invoice_incomes'])
+// + inventory_sales (01/12/2026, pedido da sessão US — Márcio: «case os 5 depósitos antigos da Stripe»): a venda AVULSA do estoque mora numa
+// tabela só, com as duas pernas — kind INCOME (a venda: ENTRA) e kind EXPENSE (tarifa, frete: SAI). Vale a régua da renda com sinal: a
+// perna EXPENSE é lida como valor NEGATIVO (memberAmounts), então soma do lado que sai e desconta numa entrada, igual estorno de renda.
+export const INVENTORY_SALES = 'inventory_sales'
+export const MIXED_IN_TABLES = new Set(['invoice_incomes', INVENTORY_SALES])
 // Tabela que pode ser membro de misto, em qualquer direção — a régua do mixedClash e, desde a BL 1.6.1 (misto com sinal), do
 // match_mixed e do RESTAURAR DIÁRIO: a direção da linha não escolhe mais a tabela, só o SINAL de cada membro (mixedNet).
 export const mixable = (t: string) => MIXED_TABLES.has(t) || MIXED_IN_TABLES.has(t)
@@ -117,10 +121,10 @@ export async function memberAmounts(db: any, members: Member[]): Promise<Map<str
   const byTable = new Map<string, string[]>()
   for (const m of members) { const t = tabelaAtual(m.table); byTable.set(t, [...(byTable.get(t) || []), m.id]) }
   for (const [t, ids] of byTable) {
-    const sel = t === 'invoice_expenses' ? 'id, price, quantity, tax, extra' : ['inputs', 'inventory', 'assets'].includes(t) ? 'id, unit_price, quantity' : 'id, amount'
+    const sel = t === 'invoice_expenses' ? 'id, price, quantity, tax, extra' : ['inputs', 'inventory', 'assets'].includes(t) ? 'id, unit_price, quantity' : t === INVENTORY_SALES ? 'id, amount, kind' : 'id, amount'
     const { data, error } = await (db.from(t) as any).select(sel).in('id', ids)
     if (error) throw new Error(t + ': ' + error.message)
-    for (const r of data || []) out.set(t + ':' + r.id, t === 'invoice_expenses' ? num(r.price) * (num(r.quantity) || 1) + num(r.tax) + num(r.extra) : ['inputs', 'inventory', 'assets'].includes(t) ? num(r.unit_price) * (num(r.quantity) || 1) : num(r.amount))
+    for (const r of data || []) out.set(t + ':' + r.id, t === 'invoice_expenses' ? num(r.price) * (num(r.quantity) || 1) + num(r.tax) + num(r.extra) : ['inputs', 'inventory', 'assets'].includes(t) ? num(r.unit_price) * (num(r.quantity) || 1) : t === INVENTORY_SALES && String(r.kind) !== 'INCOME' ? -num(r.amount) : num(r.amount))
   }
   return out
 }
@@ -266,7 +270,9 @@ export async function probeExpenseLink(db: any): Promise<boolean> {
 }
 
 export async function candidatePool(db: any): Promise<Pool> {
-  const [invExp, fixed, suppliers, expenses, goods, goodExp, inputs, inventory, payments, invoices, rides, clients, capital, finEv, financing, matched] = await Promise.all([
+  const [invExp, fixed, suppliers, expenses, goods, goodExp, inputs, inventory, payments, invoices, rides, clients, capital, finEv, financing, matched, invSales] = await Promise.all([
+    // sempre o último do Promise.all (lido pelo nome na desestruturação): a venda avulsa do estoque, as duas pernas
+
     fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, payment_date, expense_date, purchase_group, paid_from'),
     fetchAll(db, 'fixed_cost_expenses', 'id, supplier_id, description, amount, payment_date, expense_date, paid_from, bank_transaction_id'),
     fetchAll(db, 'fixed_cost_suppliers', 'id, company, description, cost_type'),
@@ -285,6 +291,7 @@ export async function candidatePool(db: any): Promise<Pool> {
     // Linha REMOVED pelo Plaid (pending que virou posted com outro id) solta o
     // alvo: a linha nova casa com a MESMA linha do app em vez de criar gêmea.
     fetchBankLines(db, 'id, matched_table, matched_id', (q: any) => q.not('matched_id', 'is', null).neq('match_status', 'REMOVED')),
+    fetchAll(db, INVENTORY_SALES, 'id, inventory_id, kind, amount, entry_date, description').catch(() => []),
   ])
   const today = todayNY()
   // Linha MISTA (BL 1.6.0): cada membro sai do pool como se a linha o apontasse — e o pedido que tiver um membro vira grupo quebrado logo abaixo.
@@ -358,6 +365,14 @@ const brPaid = (r: any) => ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(r.pa
     const c = { table: 'financing_events', id: e.id, label: `EMPRÉSTIMO · ${lender.get(e.financing_id) || ''} · ${e.kind}${e.description ? ' · ' + e.description : ''}`, date: e.event_date, amount: num(e.amount), undated: false, href: '/adm/financials', detail: `EVENTO de empréstimo (${e.kind}) · ${lender.get(e.financing_id) || 'credor'} · em ${e.event_date}` }
     push(e.kind === 'DISBURSEMENT' ? inn : out, c)
   }
+  // VENDA AVULSA DO ESTOQUE (01/12/2026): a venda entra e os custos dela (tarifa da Stripe, frete) saem — cada perna é um candidato.
+  {
+    const stockName = new Map<string, string>(inventory.map((r: any) => [String(r.id), String(r.description || '')]))
+    for (const z of invSales as any[]) {
+      const isIn = String(z.kind) === 'INCOME', what = stockName.get(String(z.inventory_id)) || ''
+      push(isIn ? inn : out, { table: INVENTORY_SALES, id: z.id, label: `STOCK SALE · ${isIn ? 'INCOME' : 'COST'}${what ? ' · ' + what.slice(0, 60) : ''}${z.description ? ' · ' + String(z.description).slice(0, 90) : ''}`, date: z.entry_date || null, amount: Math.abs(num(z.amount)), undated: !z.entry_date, href: `/inventory/sell/${z.inventory_id}`, detail: `${isIn ? 'VENDA do estoque' : 'CUSTO da venda do estoque'}${what ? ' · ' + what : ''} · em ${z.entry_date || 'sem data'}` })
+    }
+  }
   for (const c of capital) push(c.kind === 'CONTRIBUTION' ? inn : out, { table: 'capital_events', id: c.id, label: `CAPITAL · ${c.kind === 'CONTRIBUTION' ? 'APORTE' : 'RETIRADA'} · ${c.member || ''}${c.description ? ' · ' + c.description : ''}`, date: c.event_date, amount: num(c.amount), undated: false, href: '/adm/financials', detail: `${c.kind === 'CONTRIBUTION' ? 'APORTE de capital' : 'RETIRADA de capital'} · ${c.member || 'sócio'} · em ${c.event_date}` })
   // ESPELHO NÃO É CANDIDATO: renda gerada por despesa que o CLIENTE pagou direto
   // nunca teve depósito correspondente. Deixá-la na fila fazia ela casar com um
@@ -422,7 +437,7 @@ async function payoutCands(db: any, out: Cand[], inn: Cand[]): Promise<PayoutCan
     const ms: Member[] = Array.isArray(p.members) ? p.members : []
     if (!ms.length || Math.abs(num(p.unresolved_amount)) >= 0.005 || Math.abs(num(p.members_net) - num(p.amount)) >= 0.005 || !ms.every(free)) continue
     const d0 = new Date(String(p.arrival_date) + 'T12:00:00Z'); d0.setUTCDate(d0.getUTCDate() - 1)
-    res.push({ payout_id: String(p.id), net: num(p.amount), date: d0.toISOString().slice(0, 10), members: ms, n: ms.filter(m => m.table === 'invoice_incomes').length, label: `STRIPE PAYOUT ${p.id} · chega ${p.arrival_date}` })
+    res.push({ payout_id: String(p.id), net: num(p.amount), date: d0.toISOString().slice(0, 10), members: ms, n: ms.filter(m => m.table === 'invoice_incomes' || m.table === INVENTORY_SALES).length, label: `STRIPE PAYOUT ${p.id} · chega ${p.arrival_date}` })
   }
   if (!atts.length) return res
   byPo.forEach((as, po) => {
@@ -510,9 +525,9 @@ const T_PURCHASE = ['invoice_expenses', 'purchase_group', 'inventory', 'assets',
 const T_CONSUMABLE = ['inputs', 'purchase_group', 'staff_expenses', 'assets', 'assets_expenses', 'invoice_expenses', 'inventory']
 const T_SERVICE = ['fixed_cost_expenses', 'invoice_expenses', 'assets', 'assets_expenses', 'staff_expenses', 'inputs']
 const T_TEAM = ['staff_expenses', 'fixed_cost_expenses', 'inputs']
-const T_STORE = ['staff_expenses', 'fixed_cost_expenses', 'inputs', 'purchase_group', 'assets', 'assets_expenses', 'invoice_expenses', 'inventory']
+const T_STORE = ['staff_expenses', 'fixed_cost_expenses', 'inputs', 'purchase_group', 'assets', 'assets_expenses', 'invoice_expenses', 'inventory', 'inventory_sales']
 // Dinheiro-movimento nunca casa nem lança sozinho — o candidato só serve de sugestão, então toda tabela vale.
-const T_MONEY = ['staff_expenses', 'capital_events', 'financing_events', 'invoice_expenses', 'fixed_cost_expenses', 'assets', 'assets_expenses', 'inputs', 'inventory', 'purchase_group', 'invoice_incomes']
+const T_MONEY = ['staff_expenses', 'capital_events', 'financing_events', 'invoice_expenses', 'fixed_cost_expenses', 'assets', 'assets_expenses', 'inputs', 'inventory', 'purchase_group', 'invoice_incomes', 'inventory_sales']
 const AFFINITY: Record<string, string[]> = {
   FUEL: ['fixed_cost_expenses', 'staff_expenses'], TOLLS: ['fixed_cost_expenses', 'staff_expenses'],
   CONVENIENCE: [...T_CONSUMABLE, 'fixed_cost_expenses'],
@@ -522,7 +537,7 @@ const AFFINITY: Record<string, string[]> = {
   SAAS: T_SERVICE, TELECOM: T_SERVICE, UTILITY: T_SERVICE, RENT: T_SERVICE, INSURANCE: T_SERVICE, GOVERNMENT: T_SERVICE, ACCOUNTING: T_SERVICE, ADVERTISING: T_SERVICE,
   RESTAURANT: T_TEAM, LODGING: T_TEAM, TRAVEL: T_TEAM, ENTERTAINMENT: T_TEAM,
   TRANSFER: T_MONEY,
-  INCOME: ['invoice_incomes', 'capital_events', 'financing_events'],
+  INCOME: ['invoice_incomes', 'capital_events', 'financing_events', 'inventory_sales'],
   BANK_FEE: ['fixed_cost_expenses'],
 }
 // Posto vende gelo e cerveja: insumo ou pedido do MESMO período (≤3 dias) combina com combustível; longe, é outra compra.
@@ -1420,7 +1435,7 @@ export async function writeMatch(db: any, line: any, cand: Cand | { table: strin
       for (const m of cand.members || []) { const t = tabelaAtual(m.table); byTable.set(t, [...(byTable.get(t) || []), m.id]) }
       // Renda membro de misto (somando numa entrada ou, desde a BL 1.6.1, descontando numa saída) recebe paid_at — a baixa, com a mesma hora do casamento simples de renda —, nunca payment_date
       // (o previsto). O fill só escreve onde está nulo e registra no backfill: o DESFAZER devolve só o que este casamento preencheu.
-      for (const [t, ids] of byTable) { if (t === 'invoice_incomes') await fill(t, ids, 'paid_at', paidAtFor(line.date)); else await fill(t, ids, 'payment_date', line.date) }
+      for (const [t, ids] of byTable) { if (t === INVENTORY_SALES) continue /* a venda do estoque já nasce datada (entry_date) e não tem coluna de baixa */; if (t === 'invoice_incomes') await fill(t, ids, 'paid_at', paidAtFor(line.date)); else await fill(t, ids, 'payment_date', line.date) }
     }
     // LEI DO PLAID (BL 1.7.0): o pagador de cada registro coberto, onde está vazio — no mesmo backfill das datas.
     stamped = await stampPayers(db, covered, backfill)
@@ -1835,7 +1850,7 @@ export async function writeUnmatch(db: any, line: any, changed: string[], opts: 
       else if (t === 'purchase_group') { for (const g of ['assets', 'inputs', 'inventory', 'invoice_expenses']) await report(g, `${g}.payment_date`, b => b.eq('purchase_group', id).eq('payment_date', bankDay)) }
       else if (t === 'kit_group') await report('invoice_items', 'invoice_items.payment_date', b => b.eq('kit_group', id).eq('payment_date', bankDay))
       // Renda da entrada mista confere a BAIXA (paid_at, a hora do casamento); os outros membros, payment_date.
-      else if (t === MIXED_GROUP) { for (const m of mixedMembers(line)) { if (m.table === 'invoice_incomes') await report(m.table, 'invoice_incomes.paid_at', b => b.eq('id', m.id).eq('paid_at', paidAtFor(bankDay))); else await report(m.table, `${m.table}.payment_date`, b => b.eq('id', m.id).eq('payment_date', bankDay)) } }
+      else if (t === MIXED_GROUP) { for (const m of mixedMembers(line)) { if (m.table === INVENTORY_SALES) continue; if (m.table === 'invoice_incomes') await report(m.table, 'invoice_incomes.paid_at', b => b.eq('id', m.id).eq('paid_at', paidAtFor(bankDay))); else await report(m.table, `${m.table}.payment_date`, b => b.eq('id', m.id).eq('payment_date', bankDay)) } }
     }
   }
   // PAID FROM cravado por causa DESTE casamento (bulk CERTO do Data Checker,
