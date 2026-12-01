@@ -140,11 +140,9 @@ export default function BalancePage() {
 
   // O texto da conta corrente, igual na tela e no PDF: de onde vem o número, ou por que não há número.
   const cxNote = cx.state === 'ok'
-    ? `conta corrente CALCULADA (23/10/2026): PAID BY / RECEIVED BY da outra empresa nos dois apps + transferências · o mesmo número do GZ-FLOW · espelho antigo (006.N − 085.N) daria ${usd((cx.data as any).legacy?.brOwesUs ?? 0)} · as ${m?.crossingN ?? 0} 006.N (histórico) saíram de Contas a receber`
-      // As duas leituras (este dataset e a rota) têm de ver as MESMAS 006.N; se não baterem, a tela diz em vez de esconder.
-      + (m && Math.abs(m.crossingOpen - cx.data.usSide.totals.open) > 0.02 ? ` · ATENÇÃO: neste dataset as 006.N somam ${usd(m.crossingOpen)} em aberto — as duas leituras não bateram, recarregue` : '')
-    : cx.state === 'loading' ? 'lendo as shopping invoices dos dois apps…'
-    : `sinal das shopping invoices indisponível — fora dos totais, e as 006.N junto (${cx.error.slice(0, 120)})`
+    ? `conta corrente CALCULADA (23/10/2026): PAID BY / RECEIVED BY da outra empresa nos dois apps + transferências · o mesmo número do GZ-FLOW · as ${m?.crossingN ?? 0} shopping invoices 006.N antigas (espelho encerrado) ficam fora de Contas a receber`
+    : cx.state === 'loading' ? 'calculando o flow dos dois apps…'
+    : `flow calculado indisponível — fora dos totais (${cx.error.slice(0, 120)})`
 
   async function downloadPdf() {
     if (!m) return
@@ -164,7 +162,7 @@ export default function BalancePage() {
           title: 'ATIVO', head: ['', 'HOJE'], rows: [
             { cells: ['Caixa e equivalentes', m.lt ? usd(m.lt.cashTotal) : `? (${na} — G5)`] },
             { cells: ['Contas a receber', usd(m.ar)] },
-            ...(m.brNet === null ? [{ cells: ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (shopping invoices)', '? (sem sinal — fora do total)'] }] : m.brNet > 0 ? [{ cells: ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (shopping invoices)', usd(m.brNet)] }] : []),
+            ...(m.brNet === null ? [{ cells: ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (flow calculado)', '? (sem sinal — fora do total)'] }] : m.brNet > 0 ? [{ cells: ['Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (flow calculado)', usd(m.brNet)] }] : []),
             { cells: [m.wipCars > 0 ? `Obras em andamento (WIP) — oficina ${usd(m.wip - m.wipCars)} + carros export ${usd(m.wipCars)}` : 'Obras em andamento (WIP)', usd(m.wip)] },
             { cells: ['Estoque de peças', usd(m.stockPurch)] },
             { cells: ['Estoque doado', usd(m.stockDon)] },
@@ -179,7 +177,7 @@ export default function BalancePage() {
             { cells: ['Fornecedores a pagar', usd(m.unpaid.total)] },
             { cells: ['Adiantamentos de clientes', usd(m.advances)] },
             { cells: ['FL sales tax a recolher', usd(m.flPayable)] },
-            ...(m.brNet !== null && m.brNet < 0 ? [{ cells: ['Devido ao BRASIL (GZ28LEGACY + GZ28BR) (shopping invoices)', usd(-m.brNet)] }] : []),
+            ...(m.brNet !== null && m.brNet < 0 ? [{ cells: ['Devido ao BRASIL (GZ28LEGACY + GZ28BR) (flow calculado)', usd(-m.brNet)] }] : []),
             { cells: ['Empréstimos e financiamentos', m.lt ? usd(m.lt.loanBalance) : `? (${na} — G3)`] },
             { cells: ['TOTAL DO PASSIVO (conhecido)', usd(m.totalPassivo)], bold: true },
           ],
@@ -290,7 +288,7 @@ export default function BalancePage() {
           <Row label="Contas a receber" value={m.ar} chip={<Chip kind="ok" label="AO VIVO" />} note="faturado − recebido, por invoice — fora as 006.N da GZ28LEGACY, que moram na conta corrente" />
           {m.brNet === null
             ? <Row label="Conta corrente BRASIL (GZ28LEGACY + GZ28BR)" value={null} chip={<Chip kind="gap" label={cx.state === 'loading' ? 'LENDO' : 'SEM SINAL'} />} note={cxNote} />
-            : m.brNet > 0 && <Row label="Conta corrente BRASIL (GZ28LEGACY + GZ28BR)" value={m.brNet} chip={<Chip kind="ok" label="SHOPPING INVOICES" />} note={cxNote} />}
+            : m.brNet > 0 && <Row label="Conta corrente BRASIL (GZ28LEGACY + GZ28BR)" value={m.brNet} chip={<Chip kind="ok" label="FLOW CALCULADO" />} note={cxNote} />}
           <Row label="Obras em andamento (WIP)" value={m.wip} chip={<Chip kind="dec" label="D2/D3" />} note="custo de jobs abertos de clientes — carro EXPORTED já saiu daqui" />
           <Row label="Estoque de peças" value={m.stockPurch} chip={<Chip kind="ok" label="AO VIVO" />} />
           <Row label="Estoque doado" value={m.stockDon} chip={<Chip kind="dec" label="D6" />} note="valor creditado ao job doador" />
@@ -307,7 +305,7 @@ export default function BalancePage() {
               note={`projetos ${usd(m.unpaid.inv)} · fixos ${usd(m.unpaid.fixed)} · folha ${usd(m.unpaid.staff)} · compras ${usd(m.unpaid.purchases)} — sem payment_date pode ser devido OU só sem preencher`} />
             <Row label="Adiantamentos de clientes" value={m.advances} chip={<Chip kind="dec" label="D9" />} note="recebido > faturado — inclui os jobs legados sem linhas" />
             <Row label="FL sales tax a recolher" value={m.flPayable} chip={<Chip kind="ok" label="AO VIVO" />} note="faturado com fl_tax_expense_date vazio" />
-            {m.brNet !== null && m.brNet < 0 && <Row label="Devido ao BRASIL (GZ28LEGACY + GZ28BR)" value={-m.brNet} chip={<Chip kind="ok" label="SHOPPING INVOICES" />} note={cxNote} />}
+            {m.brNet !== null && m.brNet < 0 && <Row label="Devido ao BRASIL (GZ28LEGACY + GZ28BR)" value={-m.brNet} chip={<Chip kind="ok" label="FLOW CALCULADO" />} note={cxNote} />}
             {m.lt
               ? <Row label="Empréstimos e financiamentos" value={m.lt.loanBalance} chip={<Chip kind="ok" label="LEDGERS" />} note="saldo devedor: recebido − amortizado, por contrato" />
               : <Row label="Empréstimos e financiamentos" value={null} chip={<Chip kind="gap" label="G3" />} note="rode a migration e lance os contratos em LEDGERS" />}

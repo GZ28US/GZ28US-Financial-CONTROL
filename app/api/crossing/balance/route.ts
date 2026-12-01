@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
       ...legacy,
       brOwesUs: ledger.brOwesUs,
       generatedAt: ledger.generatedAt,
-      ledger: { brOwes: ledger.totals.brOwes, usOwes: ledger.totals.usOwes, byKind: ledger.totals.byKind, eras: ledger.eras, entries: ledger.entries.length, transfers: ledger.transfers.length, looseEnds: pontas, fx: ledger.fx },
+      ledger: { brOwes: ledger.totals.brOwes, usOwes: ledger.totals.usOwes, byKind: ledger.totals.byKind, byBook: ledger.totals.byBook, eras: ledger.eras, entries: ledger.entries.length, transfers: ledger.transfers.length, looseEnds: pontas, fx: ledger.fx },
       legacy: { brOwesUs: legacy.brOwesUs, usOpen: legacy.usSide.totals.open, brOpen: legacy.brSide.totals.open },
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {

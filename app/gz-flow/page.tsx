@@ -98,7 +98,7 @@ function Body({ data, reload }: { data: Ledger; reload: () => void }) {
             </div>
           ))}
         </div>
-        <p className="text-xs text-gray-500 mt-2">Read {whenNY(data.generatedAt)} · the same number as the Balance sheet («Conta corrente BRASIL») and the Data Checker card. US$ is the truth in the US app and R$ in the BR app; the other currency is the recorded value or the real daily rate (fx_usd_brl_daily, no spread, no IOF) — never invented.{data.fx.failure ? ` · FX WARNING: ${data.fx.failure}` : ''}{data.fx.missingDays.length ? ` · ${data.fx.missingDays.length} day(s) without a rate` : ''}</p>
+        <p className="text-xs text-gray-500 mt-2">Read {whenNY(data.generatedAt)} · the same number as the Balance sheet («Conta corrente BRASIL») and the Data Checker card: all three read this calculated flow. US$ is the truth in the US app and R$ in the BR app; the other currency is the recorded value or the real daily rate (fx_usd_brl_daily, no spread, no IOF) — never invented.{data.fx.failure ? ` · FX WARNING: ${data.fx.failure}` : ''}{data.fx.missingDays.length ? ` · ${data.fx.missingDays.length} day(s) without a rate` : ''}</p>
       </div>
 
       {data.looseEnds.length > 0 && <LooseEnds items={data.looseEnds} />}
