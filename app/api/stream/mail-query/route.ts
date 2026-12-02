@@ -337,7 +337,11 @@ export async function GET(req: NextRequest) {
     if (!alvo.ok) return NextResponse.json({ error: alvo.motivo, account: auth.account, validFolders: alvo.validas }, { status: 400 })
     const folder = alvo.folder
     const top = Math.min(100, parseInt(p.get('limit') || '25') || 25)
-    const r = await fetch(`${G}/me/mailFolders/${encodeURIComponent(folder)}/messages?$top=${top}&$select=id,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,parentFolderId&$orderby=receivedDateTime desc`, { headers: gh(token) })
+    // PAGINAÇÃO (01/12/2026, pedido da Email ROUND — Márcio: «do a deep search to see if you haven't left behind any important email»):
+    // sem continuação só se alcançavam os 100 mais novos da pasta (Itens Excluídos do slot 2 tem 968). `skip` (ou `pageToken`, mesmo
+    // nome do ramo Gmail) pula N mensagens; a resposta diz `more` e o `nextSkip` / `nextPageToken` para mandar de volta.
+    const skip = Math.max(0, parseInt(p.get('skip') || p.get('pageToken') || '0') || 0)
+    const r = await fetch(`${G}/me/mailFolders/${encodeURIComponent(folder)}/messages?$top=${top}${skip ? `&$skip=${skip}` : ''}&$select=id,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,parentFolderId&$orderby=receivedDateTime desc`, { headers: gh(token) })
     const data = await r.json().catch(() => null)
     // Recusa do Graph por causa do PEDIDO (pasta que a caixa não tem, id torto)
     // é 400/404 lá e passa a ser 400 aqui; throttle e token caído seguem 502
@@ -356,7 +360,9 @@ export async function GET(req: NextRequest) {
         ...(espera ? { retryAfter: espera } : {}),
       }, { status: doChamador ? 400 : 502 })
     }
-    return NextResponse.json({ account: auth.account, folder, ...(alvo.traduzida ? { folderTranslated: true } : {}), messages: data.value.map(slim) })
+    const more = !!data['@odata.nextLink'] && data.value.length > 0
+    const nextSkip = skip + data.value.length
+    return NextResponse.json({ account: auth.account, folder, ...(alvo.traduzida ? { folderTranslated: true } : {}), messages: data.value.map(slim), skip, more, ...(more ? { nextSkip, nextPageToken: String(nextSkip) } : {}) })
   }
 
   if (op === 'search') {
