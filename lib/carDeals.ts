@@ -205,11 +205,17 @@ export function dealPositions(deal: any, ctx: PositionCtx): Position[] {
   tgOpen += sum((ctx.exporterIncomes || []).filter(i => deal.ride_id && i.ride_id === deal.ride_id && !(own && invs.has(i.invoice_id))), i => Number(i.amount) || 0)
   // exportadora: o piso é POR TERMO — quando a Tripa ainda SEGURA dinheiro dele (repassou menos do que recebeu), esse
   // saldo já aparece em Tripa Trading → GZ28US e não pode abater as taxas (Compra 25: taxas 14.000 continuam 14.000).
-  const stOpen = own ? 0 : seller ? Math.max(0, stOwed - stPaid - gtOpen) : (stOwed - advanced) + Math.max(0, advanced - stPaid)
+  // VENDEDORA: o dinheiro dele chega à Tripa por DOIS caminhos — direto (movimento CLIENT→TRIPA) ou passando por nós (despesa à
+  // Tripa PAGA). Os dois registram o MESMO dinheiro quando o repasse também ganhou movimento CLIENT→TRIPA (Compra 21: 108.750 +
+  // 34.649,92 pagos pelo GZ28US = 143.399,92 em movimentos), então vale o MAIOR dos dois, nunca a soma. Sem isso, o repasse que
+  // não ganhou movimento (Compra 21, 1.600,08 da Stripe do Sidney quitado à Tripa por encontro de contas em 02/12/2026) deixava o
+  // cliente devendo à Tripa um dinheiro que já chegou lá (pedido da sessão US, 02/12/2026).
+  const stReached = seller ? Math.max(stPaid, gtOwed - gtOpen) : stPaid
+  const stOpen = own ? 0 : seller ? Math.max(0, stOwed - stReached - gtOpen) : (stOwed - advanced) + Math.max(0, advanced - stPaid)
   const stNext = dated.length ? dated[0].label : (dues[0]?.label && dues[0].label !== 'no date' ? dues[0].label : null)
   const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
   const byKey: Record<string, Omit<Position, 'key' | 'label'>> = {
-    'CLIENT>TRIPA_TRADING': { owed: cents(stOwed), paid: cents(stPaid), open: cents(stOpen), next: stNext },
+    'CLIENT>TRIPA_TRADING': { owed: cents(stOwed), paid: cents(stReached), open: cents(stOpen), next: stNext },
     'CLIENT>GZ28US': { owed: cents(sgOwed), paid: cents(sgOwed - sgOpen - tgFromClient), open: cents(sgOpen), next: sgNext ? `${sgNext <= hoje ? 'DUE ' : ''}${dealDate(sgNext)}` : null },
     'TRIPA_TRADING>GZ28US': { owed: cents(tgOpen), paid: 0, open: cents(tgOpen), next: null },
     'GZ28US>TRIPA_TRADING': { owed: cents(gtOwed), paid: cents(gtOwed - gtOpen), open: cents(gtOpen), next: null },
