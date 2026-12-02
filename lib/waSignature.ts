@@ -7,12 +7,15 @@
 // registered signature line. Centralized here so it's guaranteed on EVERY message
 // that goes through this route, no matter which page built it.
 export const SIGNATURE = 'Sent by GZ28US Control App®'
+// O app BR também manda pelo número do US (grupo Tcal US, via /api/whatsapp-us de lá — 02/12/2026). Essa mensagem vem assinada pelo
+// app que a montou, e fica assim: Márcio, 02/12/2026, sobre o report do Swinger 1 assinado «GZ28US»: «veja o texto que mandou, tá errado».
+export const BR_SIGNATURE = 'Enviado pelo GZ28BR Control App®'
 
 // Append the signature as the last line, after stripping the legacy footer some
 // report builders still add, and without double-adding it.
 export function withSignature(raw: string): string {
   const text = (raw || '').replace(/\n*Sent by GZ28(US)? Control App®?\s*$/i, '').trimEnd()
-  if (text.endsWith(SIGNATURE)) return text
+  if (text.endsWith(SIGNATURE) || text.endsWith(BR_SIGNATURE)) return text
   return text ? `${text}\n\n${SIGNATURE}` : SIGNATURE
 }
 
