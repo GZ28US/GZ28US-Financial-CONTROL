@@ -183,6 +183,25 @@ export async function syncBalances(db: SupabaseClient, item: { id: string; plaid
 }
 
 // Sincroniza TODAS as conexões ativas — usada pelo webhook e pelo cron (rede de segurança).
+// REFRESH SOB DEMANDA (02/12/2026, sessão US: «refresh plaid» — wire da Tamiami de US$ 34.932 ainda fora do feed). O Plaid só vai
+// ao banco no ritmo dele; /transactions/refresh pede a ida AGORA. Assíncrono: o Plaid responde na hora e as transações chegam
+// segundos depois (webhook SYNC_UPDATES_AVAILABLE). Um access_token por item — contas que dividem o token pedem uma vez só.
+// Erro do Plaid (produto não habilitado, login vencido) volta com o error_code na resposta, nunca derruba o sync.
+export async function refreshAllBankItems(): Promise<Array<{ account: string; ok: boolean; request_id?: string; error?: string }>> {
+  const db = bankDb()
+  const { data: items } = await db.from('bank_accounts').select('id, display_name, institution, plaid_access_token').eq('status', 'ACTIVE')
+  const seen = new Set<string>()
+  const out: Array<{ account: string; ok: boolean; request_id?: string; error?: string }> = []
+  for (const it of items || []) {
+    if (!it.plaid_access_token || seen.has(it.plaid_access_token)) continue
+    seen.add(it.plaid_access_token)
+    const account = it.display_name || it.institution
+    try { const r = await plaid('/transactions/refresh', { access_token: it.plaid_access_token }); out.push({ account, ok: true, request_id: r?.request_id }) }
+    catch (e) { out.push({ account, ok: false, error: String((e as Error).message || e).slice(0, 300) }) }
+  }
+  return out
+}
+
 export async function syncAllBankItems(): Promise<Array<Record<string, unknown>>> {
   const db = bankDb()
   const { data: items } = await db.from('bank_accounts').select('*').eq('status', 'ACTIVE')

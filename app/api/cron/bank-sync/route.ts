@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { syncAllBankItems, bankDb } from '@/lib/plaid.server'
+import { syncAllBankItems, refreshAllBankItems, bankDb } from '@/lib/plaid.server'
 import { autoBook } from '@/lib/bankReconcile.server'
 import { cronOk, readKeyOk } from '@/lib/apiAuth.server'
 
@@ -17,6 +17,14 @@ export async function GET(req: NextRequest) {
   // mandasse "Bearer undefined" se a variável sumisse do ambiente. cronOk/readKeyOk falham fechados.
   if (!cronOk(req) && !readKeyOk(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   const t0 = Date.now()
+  // ?refresh=1 (02/12/2026): pede ao Plaid que vá ao banco agora, espera ele trazer e só então roda o sync de sempre.
+  // Mesmo portão. O cron da Vercel não manda o parâmetro, então a rodada automática não muda.
+  const wantRefresh = req.nextUrl.searchParams.get('refresh') === '1'
+  const refresh = wantRefresh ? await refreshAllBankItems() : null
+  if (refresh?.some(r => r.ok)) {
+    const waitS = Math.min(60, Math.max(5, parseInt(req.nextUrl.searchParams.get('wait') || '20') || 20))
+    await new Promise(r => setTimeout(r, waitS * 1000))
+  }
   const results = await syncAllBankItems()
   // Orçamento do motor conta a partir do INÍCIO do request (o sync já gastou):
   // 300 s de lambda − 25 s de folga − o que o sync levou, nunca menos de 30 s.
@@ -44,7 +52,7 @@ export async function GET(req: NextRequest) {
 
   /* eslint-disable @typescript-eslint/no-explicit-any */
   return NextResponse.json({
-    ok: alertas.length === 0, alertas, at: new Date().toISOString(),
+    ok: alertas.length === 0, alertas, at: new Date().toISOString(), ...(refresh ? { refresh } : {}),
     results: (results as any[]).map((r) => ({ account: r.account, added: r.added, modified: r.modified, removed: r.removed, balances: r.balances, error: r.error || r.balance_error || null })),
     auto: { run: auto.run || null, status: auto.status, skipped: auto.skipped || null, counts: auto.counts, errors: auto.errors.length, remaining: auto.remaining, lines: auto.lines },
   })
