@@ -25,7 +25,7 @@ export const RECEIPT_GROUPS = ['120363422206851200@g.us', '120363400165413030@g.
 export const HUNT_FLOOR = '2026-10-01'      // o robô nasceu em 16/10; o backlog antes disso é da AutoBook, na mão
 export const ENGINE_RECEIPT = 'RECEIPT'
 const SCAN_LOOKBACK_DAYS = 10
-const VISION_MODEL = 'claude-opus-4-8'      // o mesmo motor do botão SCAN (app/api/scan-receipt)
+const VISION_MODEL = 'claude-opus-5-5'      // o mesmo motor do botão SCAN (app/api/scan-receipt)
 const BOT_SIGNATURE = /Sent by GZ28US Control App/i
 const TZ = 'America/New_York'
 

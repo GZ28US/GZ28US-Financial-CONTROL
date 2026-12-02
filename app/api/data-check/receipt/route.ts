@@ -73,9 +73,9 @@ async function readReceipt(url: string, today: string): Promise<{ supplier: stri
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({ model, max_tokens: 400, messages: [{ role: 'user', content: [isPDF ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } } : { type: 'image', source: { type: 'base64', media_type: media, data: buf.toString('base64') } }, { type: 'text', text: prompt }] }] }),
   })
-  let model = 'claude-haiku-4-5-20251001'
+  let model = 'claude-haiku-5-5'
   let res = await call(model)
-  if (!res.ok && isPDF) { model = 'claude-opus-4-8'; res = await call(model) }   // o scanner do Márcio lê PDF com o Opus; se o Haiku recusar, mesmo caminho
+  if (!res.ok && isPDF) { model = 'claude-opus-5-5'; res = await call(model) }   // o scanner do Márcio lê PDF com o Opus; se o Haiku recusar, mesmo caminho
   if (!res.ok) throw new Error('IA ' + res.status + ': ' + (await res.text()).slice(0, 120))
   const j: any = await res.json()
   const text = String((j.content || []).map((c: any) => c.text || '').join('')).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()

@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
-      model: 'claude-opus-4-8',
+      model: 'claude-opus-5-5',
       max_tokens: 4000,
       messages: [{
         role: 'user',

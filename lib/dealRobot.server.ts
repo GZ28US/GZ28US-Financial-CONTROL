@@ -18,7 +18,7 @@ import { dealLabel } from '@/lib/carDeals'
 export const SCAN_FLOOR = '2026-11-22T00:00:00Z'
 export const KEY_SCAN = 'car_deals.group_scan'
 export const KEY_POST = 'car_deals.auto_post'
-const VISION_MODEL = 'claude-opus-4-8'      // o mesmo motor do botão SCAN e do receiptHunt
+const VISION_MODEL = 'claude-opus-5-5'      // o mesmo motor do botão SCAN e do receiptHunt
 const KINDS = ['FX_CONTRACT', 'PIX', 'WIRE', 'ZELLE', 'STRIPE', 'CASH']
 
 const PROMPT = (today: string) => `You are reading ONE image or PDF posted in a WhatsApp group where a Brazilian client, a car exporter and a US shop settle the purchase of a car. Decide whether it is PROOF OF A PAYMENT (a PIX receipt, a bank transfer / wire / SWIFT confirmation, a foreign-exchange contract «contrato de câmbio», a Zelle confirmation, a card charge receipt). Return ONLY one JSON object:

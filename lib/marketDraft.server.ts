@@ -48,7 +48,7 @@ async function ebayCategory(query: string): Promise<{ id: string; name: string }
 }
 
 // ── the model ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-const MODELS = [process.env.MARKET_AI_MODEL, 'claude-sonnet-5-5', 'claude-sonnet-4-5'].filter(Boolean) as string[]
+const MODELS = [process.env.MARKET_AI_MODEL, 'claude-sonnet-5-5', 'claude-sonnet-5-5'].filter(Boolean) as string[]
 async function claude(content: any[], maxTokens = 1200): Promise<{ text: string; model: string }> {
   let last = ''
   for (const model of MODELS) {
