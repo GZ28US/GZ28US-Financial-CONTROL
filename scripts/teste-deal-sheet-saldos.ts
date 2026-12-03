@@ -11,7 +11,7 @@ async function main() {
   for (const d of deals || []) {
     const s = await buildDealSheet(db, d.id, 'GZ28')
     if (!s) continue
-    console.log(String(d.deal_no).padEnd(18), `total ${s.total}`.padEnd(18), `pago ${s.paid}`.padEnd(18), `saldo ${s.balance}`.padEnd(18), `linhas ${s.payments}`, s.hash.slice(0, 8))
+    console.log(String(d.deal_no).padEnd(18), `total ${s.total}`.padEnd(18), `pago ${s.paid}`.padEnd(18), `${s.balanceLabel} ${s.balance}`.padEnd(32), `linhas ${s.payments}`, s.hash.slice(0, 8))
   }
 }
 main()

@@ -530,7 +530,7 @@ export default function CarDealPage() {
           <div className="flex items-center gap-3 flex-wrap">
             <button onClick={() => downloadSheet('xlsx')} disabled={!sheet?.grid || !!sheetBusy} className={`${btn} bg-green-700 hover:bg-green-600 disabled:opacity-40 text-lg`}>{sheetBusy === 'xlsx' ? 'GENERATING…' : 'DOWNLOAD EXCEL'}</button>
             <button onClick={() => downloadSheet('pdf')} disabled={!sheet?.grid || !!sheetBusy} className={`${btn} bg-green-700 hover:bg-green-600 disabled:opacity-40 text-lg`}>{sheetBusy === 'pdf' ? 'GENERATING…' : 'DOWNLOAD PDF'}</button>
-            {sheet?.grid && <span className="text-gray-400">Car total {formatUSD(sheet.total)} · paid {formatUSD(sheet.paid)} · balance {formatUSD(sheet.balance)} · {sheet.payments} payment line{sheet.payments === 1 ? '' : 's'}</span>}
+            {sheet?.grid && <span className="text-gray-400">Car total {formatUSD(sheet.total)} · paid {formatUSD(sheet.paid)} · {sheet.balanceLabel || 'balance'} {formatUSD(sheet.balance)} · {sheet.payments} payment line{sheet.payments === 1 ? '' : 's'}</span>}
           </div>
           <p className="text-gray-400">Same layout as the exporter&apos;s screen. It shows confirmed movements only, and nothing here is posted anywhere: the files are downloaded to this computer.</p>
           <div className="bg-gray-900 border border-gray-800 rounded-3xl p-6">

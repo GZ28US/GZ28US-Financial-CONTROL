@@ -23,7 +23,7 @@ const COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J']
 const HEADERS_PADRAO = ['CUSTO VEICULO', 'DÓLAR', 'PAGAMENTOS', 'DESTINATÁRIO', 'PAGAMENTOS', 'ORIGEM', '']
 
 export type Cel = { v?: string | null; n?: number | null; fmt?: 'usd' | 'brl'; c?: string; b?: boolean; i?: boolean; fill?: string; al?: 'left' | 'right' | 'center'; wrap?: boolean; rich?: [string, string, boolean][] }
-export type DealSheet = { fileName: string; title: string; grid: Cel[][]; total: number; paid: number; balance: number; payments: number; hash: string }
+export type DealSheet = { fileName: string; title: string; grid: Cel[][]; total: number; paid: number; balance: number; balanceLabel: string; payments: number; hash: string }
 
 const cents = (n: number) => Math.round(n * 100) / 100
 const cel = (v: string | null, o: Partial<Cel> = {}): Cel => ({ v, ...o })
@@ -208,18 +208,25 @@ export async function buildDealSheet(db: SupabaseClient, dealId: string, view: S
 
   const total = cents(custos.reduce((s: number, c: any) => s + (Number(c.amount_usd) || 0), 0))
   paid = cents(paid)
-  const balance = cents(total - paid)
+  // CARRO PAGO PELO GZ28: o saldo é conta entre a Tripa e o GZ28, nunca dívida do cliente (Márcio, 03/12/2026, pela CC Sidney: «o sidney
+  // manda pra ele só o valor do câmbio oficial, pra ele nos repassar e nós pagarmos os carros, a diferença o Sidney nos manda direto» /
+  // «esta diferença não é dívida do Sidney com o Tripa»). Rodapé «Saldo Tripa × GZ28» = câmbios − repasses − taxas: positivo, a Tripa
+  // ainda tem a repassar; negativo, repassou a mais. Sem «DEVEMOS». Carro comprado pela Tripa segue «Saldo a pagar».
+  const tripaGz = outflows.length > 0
+  const balance = tripaGz ? cents(paid - total) : cents(total - paid)
+  const balanceLabel = tripaGz ? 'Saldo Tripa × GZ28' : 'Saldo a pagar'
   const tot = blank(); tot[0] = cel('Total do veiculo', { c: R, b: true }); tot[1] = num(total, 'usd'); L.push(tot)
   const pg = blank(); pg[0] = cel('Total pago', { c: R, b: true }); pg[3] = num(paid, 'usd'); L.push(pg)
-  const sd = blank(); sd[0] = cel('Saldo a pagar', { c: R, b: true }); sd[4] = num(balance, 'usd', { c: balance > 0 ? R : K, b: true })
-  if (balance > 0) sd[5] = cel('DEVEMOS', { c: AMARELO, fill: R })
+  const sd = blank(); sd[0] = cel(balanceLabel, { c: R, b: true }); sd[4] = num(balance, 'usd', { c: !tripaGz && balance > 0 ? R : K, b: true })
+  if (!tripaGz && balance > 0) sd[5] = cel('DEVEMOS', { c: AMARELO, fill: R })
+  else if (tripaGz && balance) sd[5] = cel(balance > 0 ? 'TRIPA A REPASSAR' : 'TRIPA REPASSOU A MAIS', { c: R, b: true })
   L.push(sd)
 
   const fileName = `${/^\d/.test(dealNumber(deal.deal_no)) ? 'COMPRA ' : ''}${dealNumber(deal.deal_no) || '—'} - ${ride.project_name || ride.project_code || 'car'}${vin ? ` ${vin}` : ''}`.replace(/[\\/:*?"<>|]/g, ' ')
   // hash do conteúdo: planilha igual não é repostada (idempotência do robô)
   const { createHash } = await import('crypto')
   const hash = createHash('sha256').update(JSON.stringify(L)).digest('hex').slice(0, 32)
-  return { fileName, title, grid: L, total, paid, balance, payments: lines.length, hash }
+  return { fileName, title, grid: L, total, paid, balance, balanceLabel, payments: lines.length, hash }
 }
 
 const argb = (h: string) => 'FF' + h.replace('#', '').toUpperCase()
