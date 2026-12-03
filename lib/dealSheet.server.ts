@@ -107,9 +107,33 @@ export async function buildDealSheet(db: SupabaseClient, dealId: string, view: S
     const copy = { ...a }
     seenMov.set(a.movement_id, copy); merged.push(copy)
   }
-  const lines: any[] = [...merged, ...extras]
   const tripaToGz = cents(confirmed.filter((a: any) => a.deal_movements.from_party === 'TRIPA_TRADING' && a.deal_movements.to_party === 'GZ28US')
     .reduce((s: number, a: any) => s + (Number(a.amount_usd) || 0), 0))
+  // CARRO PAGO PELO GZ28 (Márcio, 03/12/2026, pela CC Sidney): «nos carros pagos por nós, o valor total dos carros não computam como
+  // dívida nas planilhas do tripa, só o que importa nestes casos são os câmbios, os destinos dos dinheiros e as taxas e coisas dele.
+  // Só use o valor do carro de referência nos carros comprados por ele.» Marca: custo da posição 0 sem valor (o rótulo fica) ou deal
+  // sem custo nenhum; carro do próprio exportador nunca. Aí cada saída Tripa Trading → GZ28US alocada ao deal (WIRE, ZELLE, STRIPE,
+  // OFFSET) vira linha vermelha com sinal negativo e entra no «Total pago»: o saldo passa a ser taxas − (câmbios − saídas). Antes as
+  // saídas só apareciam na nota «EDISON PAGOU $ X PARA DEMA» e a Compra 19 saía com −150.000 em vez de 0.
+  // VISÃO CLIENT fica como era: a perna Tripa Trading ↔ GZ28US não vai a grupo com o cliente.
+  const car0 = (charges || []).find((c: any) => Number(c.position) === 0)
+  const paidByUs = !clientIsExporter && (!car0 || car0.amount_usd == null)
+  const outflows: any[] = []
+  if (paidByUs && view !== 'CLIENT') {
+    const byMov = new Map<string, { m: any; usd: number }>()
+    for (const a of confirmed) {
+      const m = a.deal_movements
+      if (m.from_party !== 'TRIPA_TRADING' || m.to_party !== 'GZ28US') continue
+      const cur = byMov.get(a.movement_id)
+      if (cur) cur.usd = cents(cur.usd + (Number(a.amount_usd) || 0)); else byMov.set(a.movement_id, { m, usd: Number(a.amount_usd) || 0 })
+    }
+    for (const { m, usd } of [...byMov.values()].sort((x, y) => String(x.m.occurred_on).localeCompare(String(y.m.occurred_on)))) {
+      const how = String(m.kind || '').toUpperCase()
+      outflows.push({ _extra: { usd: -usd, dest: `${how === 'OFFSET' ? 'ENCONTRO' : how || 'SAÍDA'} ${ddmm(m.occurred_on)}`.trim(), color: R,
+        cells: [how === 'OFFSET' ? 'ENCONTRO DE CONTAS' : 'EDISON PAGOU P/ DEMA', ...chunks(String(m.counterparty_label || m.note || ''), 4)] } })
+    }
+  }
+  const lines: any[] = [...merged, ...extras, ...outflows]
 
   const hd = look.headers
   const headers: string[] = Array.isArray(hd) ? hd : Array.isArray(hd?.headers) ? hd.headers : HEADERS_PADRAO
@@ -175,7 +199,7 @@ export async function buildDealSheet(db: SupabaseClient, dealId: string, view: S
       if (c < 0 || !body[r]) continue
       body[r][c] = Array.isArray(nt.rich) ? cel(nt.rich.map((x: any) => x[0]).join(''), { rich: nt.rich }) : cel(String(nt.text || ''), { c: nt.color || K, b: !!nt.bold, wrap: !!nt.wrap })
     }
-  } else if (tripaToGz > 0 && body[0] && !clientIsExporter) {
+  } else if (tripaToGz > 0 && body[0] && !clientIsExporter && !outflows.length) {
     body[0][7] = cel('EDISON PAGOU', { c: R, b: true })
     body[0][8] = cel(`${usdNote(tripaToGz)} PARA`, { c: R, b: true })
     body[0][9] = cel('DEMA', { c: R, b: true })
