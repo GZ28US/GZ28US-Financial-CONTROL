@@ -11,7 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { allRows } from '@/lib/allRows'
 import { guessCarrier, type StreamRow } from './stream'
-import { barrado } from './mailProtected.server'
+import { barrado, marcarProtegido } from './mailProtected.server'
 
 export const MAIL_REDIRECT = 'https://www.gz28us.com/ca/api/stream/mail-callback'
 // The Azure app is "Personal Microsoft accounts only" — those must authorize
@@ -958,7 +958,8 @@ export async function ensureStreamItemLinks(
 const SPAM_SENDERS: RegExp[] = [
   // Phoenyx Design — ordem do Márcio 04/ago/2026: "delete this and any other email from them, forever"
   /phoenyxdesign\.com/i,
-  /zanvis\.com/i, /quickreliablecoverage/i, /insideapple\.apple\.com/i,
+  // zanvis REMOVIDO 03/12/2026: fornecedor ativo (placa sendo refeita) e o mesmo help@ responde o suporte — 8 respostas apagadas.
+  /quickreliablecoverage/i, /insideapple\.apple\.com/i,
   /alstspecials\.com/i, /newvisionbooking\.com/i, /searshomeservices\.com/i,
   /acordocerto\.com\.br/i, /acerto\.com\.br/i, /ephysioassociates\.com/i,
   /centraldecampanhas\.com\.br/i, /centraldeboletos\.com\.br/i,
@@ -1058,6 +1059,21 @@ export async function registrarFaxina(
   } catch (e) { console.error('[faxina-log]', robo, e); return false }
 }
 
+// CONVERSA NOSSA NÃO SE VARRE (03/12/2026, Email ROUND, caso Zanvis): se há item NOSSO nos Enviados com o mesmo conversationId, a
+// mensagem é resposta a algo que mandamos — fica, qualquer que seja o remetente ou o assunto. Leitura que falha não prova nada:
+// na dúvida, NÃO move (devolve true).
+async function weWroteInThread(token: string, conversationId: unknown): Promise<boolean> {
+  const cid = typeof conversationId === 'string' ? conversationId : ''
+  if (!cid) return false
+  try {
+    const filter = encodeURIComponent(`conversationId eq '${cid.replace(/'/g, "''")}'`)
+    const r = await fetch(`https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages?$top=1&$select=id&$filter=${filter}`, { headers: graphH(token) })
+    if (!r.ok) return true
+    const j = await r.json().catch(() => null)
+    return !j || !Array.isArray(j.value) || j.value.length > 0
+  } catch { return true }
+}
+
 export async function sweepSpam(db: SupabaseClient): Promise<{ deleted: string[]; logFalhou: number }> {
   const deleted: string[] = []
   // E-mail movido cuja linha de rastro NÃO entrou no banco. Sobe na resposta do
@@ -1072,7 +1088,7 @@ export async function sweepSpam(db: SupabaseClient): Promise<{ deleted: string[]
       const token = await freshAccessToken(db, auth)
       if (!token) continue
       for (const folder of ['inbox', 'junkemail']) {
-        const r = await fetch(`https://graph.microsoft.com/v1.0/me/mailFolders/${folder}/messages?$top=30&$select=id,subject,from`, { headers: graphH(token) })
+        const r = await fetch(`https://graph.microsoft.com/v1.0/me/mailFolders/${folder}/messages?$top=30&$select=id,subject,from,conversationId`, { headers: graphH(token) })
         const data = await r.json().catch(() => null)
         for (const m of data?.value || []) {
           const addr = String(m.from?.emailAddress?.address || '')
@@ -1083,6 +1099,7 @@ export async function sweepSpam(db: SupabaseClient): Promise<{ deleted: string[]
           // venha o robô que vier. A checagem fica COLADA no move — é ela que
           // sobrevive a refatoração, não a que mora lá na triagem.
           if (await barrado(db, 'spam-sweep', slot, auth.account || null, { id: m.id, subject: subj, from: addr, folder })) continue
+          if (await weWroteInThread(token, m.conversationId)) { await marcarProtegido(db, 'spam-sweep', slot, auth.account || null, { id: m.id, subject: subj, from: addr, folder }, 'conversa em que nós escrevemos'); continue }
           const mv = await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(m.id)}/move`, {
             method: 'POST', headers: { ...graphH(token), 'Content-Type': 'application/json' },
             body: JSON.stringify({ destinationId: 'deleteditems' }),
@@ -1117,13 +1134,14 @@ export async function sweepMarketing(db: SupabaseClient): Promise<{ deleted: str
     try {
       const token = await freshAccessToken(db, auth)
       if (!token) continue
-      const r = await fetch(`https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=20&$select=id,subject,from`, { headers: graphH(token) })
+      const r = await fetch(`https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=20&$select=id,subject,from,conversationId`, { headers: graphH(token) })
       const data = await r.json().catch(() => null)
       for (const m of data?.value || []) {
         const addr = String(m.from?.emailAddress?.address || '')
         const subj = String(m.subject || '')
         if (SAFE_SENDER.test(addr) || SAFE_SUBJECT.test(subj)) continue
         if (await barrado(db, 'marketing-sweep', slot, auth.account || null, { id: m.id, subject: subj, from: addr, folder: 'inbox' })) continue
+        if (await weWroteInThread(token, m.conversationId)) { await marcarProtegido(db, 'marketing-sweep', slot, auth.account || null, { id: m.id, subject: subj, from: addr, folder: 'inbox' }, 'conversa em que nós escrevemos'); continue }
         // header check costs one GET per candidate — only non-safe mail gets here.
         const h = await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(m.id)}?$select=internetMessageHeaders`, { headers: graphH(token) })
         const hd = await h.json().catch(() => null)

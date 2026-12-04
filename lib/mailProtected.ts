@@ -45,6 +45,13 @@ const ADVOGADOS = /guerra\.law|kravitz/i
 const ESIGN_FROM = /echosign|adobesign|docusign|hellosign|sign\.dropbox|pandadoc|esign@/i
 const ESIGN_SUBJ = /signature requested|review and sign|aguarda(ndo)? sua assinatura|assinatura pendente/i
 
+// RESPOSTA OU ENCAMINHAMENTO NUNCA CAI EM FAXINA, venha de quem vier (03/12/2026, pedido da Email ROUND). O spam-sweep apagou 8
+// respostas do suporte da Zanvis (help@zanvis.com, «Re: URGENT — Order #S12331372 not shipped yet…», placa de US$ 1.490 extraviada)
+// entre 01/11 e 02/12, porque a lista era por REMETENTE e a Zanvis usa o mesmo help@ para promoção e para suporte. Márcio, 01/12:
+// «Imagine if someone from the SEMA show tried to reach me via email and you lost it?». Assunto de conversa = gente respondendo.
+// Re/RE/RES/AW/Fwd/FW/ENC/RV/TR/SV/WG, com ou sem [n] e repetidos («RE: RES: …»).
+const REPLY_SUBJ = /^\s*(re|res|aw|fwd?|fw|enc|rv|tr|sv|wg)(\s*\[\d+\])?\s*:/i
+
 /**
  * Esta mensagem pode ser apagada/movida por um robô?
  *
@@ -56,6 +63,7 @@ const ESIGN_SUBJ = /signature requested|review and sign|aguarda(ndo)? sua assina
 export function protectedSender(addr: string, subject = ''): string | null {
   const a = String(addr || '')
   const s = String(subject || '')
+  if (REPLY_SUBJ.test(s)) return 'resposta/encaminhamento (conversa)'
   if (DESPACHANTE.test(a)) return 'despachante da frota'
   if (ADVOGADOS.test(a)) return 'advogados'
   if (ESIGN_FROM.test(a) || ESIGN_SUBJ.test(s)) return 'assinatura eletrônica'
