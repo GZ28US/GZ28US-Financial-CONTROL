@@ -3,7 +3,7 @@
 // Quando as demonstrações merecerem, troca FIN_STAGE para 'BETA' aqui e o
 // selo muda em todas as telas e relatórios de uma vez.
 export const FIN_STAGE: 'ALPHA' | 'BETA' | 'STABLE' = 'ALPHA'
-export const FIN_VERSION = '0.20.6'
+export const FIN_VERSION = '0.20.7'
 
 export const FIN_CHANGELOG: { version: string; date: string; notes: string }[] = [
   { version: '0.20.6', date: '2026-12-04', notes: 'Empréstimo do sócio (LEDGERS, DISBURSEMENT) aparece como «Paid By» no extrato, não «Paid To» (era crédito com rótulo de débito). Kit Hellion do Typhoon: compra inteira PAID BY BETO + reembolso parcial em linha própria (PAID BY GZ28LEGACY, PAID TO BETO).' },

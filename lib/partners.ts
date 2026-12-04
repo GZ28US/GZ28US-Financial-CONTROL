@@ -24,6 +24,9 @@ export const PARTNERS = [
   { code: 'DEMA', nickname: 'Dema', member: 'Márcio De Maria' },
   { code: 'CHEFE', nickname: 'Chefe', member: 'Heraldo Bueno' },
   { code: 'BETO', nickname: 'Beto', member: 'Humberto Gonçalves' },
+  // C2B (Márcio 04/12/2026: «Crie mais um livro, C2B, e separe C2B de Beto … no Beto ficam só as transações do kit Hellion Turbo»):
+  // a C2B Agency LLC, empresa do Humberto, que pagou galpão, caução, obra e mandou os wires do empréstimo. Livro próprio, sem staff.
+  { code: 'C2B', nickname: 'C2B', member: 'C2B Agency LLC', staffless: true },
 ] as const
 export type PartnerCode = typeof PARTNERS[number]['code']
 export const PARTNER_CODES: readonly string[] = PARTNERS.map(p => p.code)

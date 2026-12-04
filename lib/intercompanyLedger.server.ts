@@ -31,7 +31,7 @@ import { crossingDbs, CrossingReadError, type CrossingDbs } from '@/lib/crossing
 import { carregarCotacoes, type Cotacoes } from '@/lib/crossing.server'
 import { US_CLIENT_GZ28BR, BR_CLIENT_GZ28US, BR_APP_BASE } from '@/lib/crossingBalance'
 import { foraDoDinheiro, valorDespesa, valorItem } from '@/lib/estorno'
-import { isPartnerCode } from '@/lib/partners'
+import { isPartnerCode, PARTNER_CODES } from '@/lib/partners'
 import { isBR, brBook, orBR, BR_DEFAULT, GZ28BR, GZ28LEGACY, type BrBook } from '@/lib/books'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -128,7 +128,7 @@ const citaBR = orBR('paid_from', 'source', 'paid_to')
 const citaUS = 'paid_from.ilike.gz28us,source.ilike.gz28us,paid_from.ilike.regions,source.ilike.regions,paid_to.ilike.gz28us'
 // + os 3 SÓCIOS (Márcio 04/12/2026: «havendo paid for/by Dema/Chefe/Beto nos apps do BR também, devem ir pra este controle dos sócios
 // no app do US»): PAID BY sócio = paid_from; PAID FOR sócio = paid_to (de quem é a conta — o mesmo campo nos dois apps).
-const citaUSouSocio = citaUS + ',paid_from.in.(DEMA,CHEFE,BETO),paid_to.in.(DEMA,CHEFE,BETO)'
+const citaUSouSocio = citaUS + `,paid_from.in.(${PARTNER_CODES.join(',')}),paid_to.in.(${PARTNER_CODES.join(',')})`
 
 // ── O CÂMBIO: o bid real do dia (ou o último pregão até 10 dias antes) ─────────
 function bidAte(cot: Cotacoes, dia: string): { dia: string; bid: number } | null {
