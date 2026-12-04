@@ -594,6 +594,14 @@ export function partnerAccount(d: FinData) {
     if (!p) continue
     put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'CONTRIBUTION' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'CONTRIBUTION' ? 'aporte' : 'retirada'), source: 'LEDGERS · ' + (e.kind === 'CONTRIBUTION' ? 'APORTE' : 'RETIRADA'), table: 'capital_events', id: e.id })
   }
+  // EMPRÉSTIMO DE SÓCIO (LEDGERS → financing, lender = nome do sócio): também é dinheiro dele na empresa — RECEBEU = crédito,
+  // AMORTIZOU = débito. Juros não entram (é custo da empresa, não devolução do principal).
+  const finById = new Map((d.financing || []).map((f: any) => [f.id, f]))
+  for (const e of d.financingEvents || []) {
+    const p = partnerFromMember(finById.get(e.financing_id)?.lender)
+    if (!p || (e.kind !== 'DISBURSEMENT' && e.kind !== 'PAYMENT')) continue
+    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'DISBURSEMENT' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'DISBURSEMENT' ? 'empréstimo à empresa' : 'amortização do empréstimo'), source: 'LEDGERS · EMPRÉSTIMO ' + (e.kind === 'DISBURSEMENT' ? 'RECEBIDO' : 'AMORTIZADO'), table: 'financing_events', id: e.id })
+  }
   return PARTNERS.map(p => {
     const moves = (acc.get(p.code) || []).sort((a, b) => b.date.localeCompare(a.date))
     const credit = moves.filter(m => m.kind === 'CREDIT').reduce((s, m) => s + m.amount, 0)

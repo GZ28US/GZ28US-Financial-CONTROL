@@ -66,8 +66,8 @@ export default function PartnerAccountPage() {
               <div className={`rounded-3xl p-5 ${acc.balance >= 0 ? 'bg-emerald-800' : 'bg-red-800'}`}><p className="text-sm font-bold">SALDO</p><p className="text-3xl font-bold">{usd(acc.balance)}</p><p className="text-sm">{acc.balance >= 0 ? 'a empresa deve a ele' : 'ele deve à empresa'}</p></div>
             </div>
             <p className="text-sm text-gray-500 mb-3 max-w-4xl">
-              CRÉDITO = PAID BY {acc.code} em conta da empresa, ou aporte no LEDGERS. DÉBITO = PAID FOR {acc.code} pago por outro, renda RECEIVED BY {acc.code},
-              ou retirada no LEDGERS. DELE·DELE = conta pessoal dele paga por ele mesmo: não mexe no saldo.
+              CRÉDITO = PAID BY {acc.code} em conta da empresa, aporte no LEDGERS ou empréstimo dele à empresa (LEDGERS). DÉBITO = PAID FOR {acc.code} pago por outro, renda RECEIVED BY {acc.code},
+              retirada ou amortização no LEDGERS. DELE·DELE = conta pessoal dele paga por ele mesmo: não mexe no saldo.
             </p>
             {acc.moves.length === 0 ? <p className="text-gray-400">Nenhum lançamento ainda.</p> : (
               <div className="bg-gray-900 border border-gray-800 rounded-3xl overflow-hidden max-w-5xl">
