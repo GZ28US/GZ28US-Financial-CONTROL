@@ -579,9 +579,26 @@ export function partnerDraws(d: FinData) {
 // paga por outro + renda que ficou com ele). Saldo > 0 = a empresa deve a ele; < 0 = ele deve à empresa.
 // INFO = conta dele paga por ele mesmo: não mexe no saldo, aparece no extrato para ninguém procurar.
 export type PartnerMove = { date: string; kind: 'CREDIT' | 'DEBIT' | 'INFO'; amount: number; label: string; source: string; table?: string; id?: string }
-export function partnerAccount(d: FinData) {
+// REMUNERAÇÃO DO SÓCIO NÃO PAGA = CRÉDITO (Márcio 03/12/2026, sobre o Chefe: «todo dia 15 ele tem que receber USD 2k, ponha isso como
+// remuneração dele no staff, e quando ele não recebe, automaticamente vai pra conta corrente dele como crédito»). A taxa vive na SEASON
+// do sócio (pay_type/pay_rate/pay_day, como todo staff); cada dia de pagamento vira linha em staff_expenses (cron). Linha da folha
+// (MONTHLY/WEEKLY/DAILY) do sócio com data já vencida (Orlando) e SEM payment_date = CRÉDITO dele. Pagou → a linha ganha payment_date
+// e o crédito some sozinho (a empresa não deve mais aquele mês). seasonsByPartner: código do sócio → ids das seasons dele.
+export function partnerAccount(d: FinData, opts?: { seasonsByPartner?: Record<string, string[]> }) {
   const acc = new Map<string, PartnerMove[]>(PARTNERS.map(p => [p.code, []]))
   const put = (code: string, m: PartnerMove) => acc.get(code)?.push(m)
+  if (opts?.seasonsByPartner) {
+    const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    const dono = new Map<string, string>()
+    for (const [code, ids] of Object.entries(opts.seasonsByPartner)) for (const id of ids) dono.set(id, code)
+    for (const r of d.expenses as any[]) {
+      const code = dono.get(r.season_id)
+      if (!code || r.payment_date || !['MONTHLY', 'WEEKLY', 'DAILY'].includes(r.type)) continue
+      const dia = String(r.expense_date || '').slice(0, 10)
+      if (!dia || dia > hoje) continue
+      put(code, { date: dia, kind: 'CREDIT', amount: num(r.amount), label: `remuneração de ${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)} não recebida`, source: 'STAFF · REMUNERAÇÃO EM ABERTO', table: 'staff_expenses', id: r.id })
+    }
+  }
   for (const r of partnerContributions(d).rows) put(r.partner, { date: r.date, kind: 'CREDIT', amount: r.amount, label: r.label, source: 'PAID BY ' + r.partner, table: r.table, id: r.id })
   for (const r of partnerDraws(d).rows) put(r.partner, { date: r.date, kind: 'DEBIT', amount: r.amount, label: r.label, source: r.table === 'invoice_incomes' ? 'RECEIVED BY ' + r.partner : 'PAID FOR ' + r.partner, table: r.table, id: r.id })
   for (const c of d.partnerCharges) {

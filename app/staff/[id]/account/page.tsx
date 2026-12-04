@@ -39,8 +39,10 @@ export default function PartnerAccountPage() {
         setStaff(data as any)
         const p = data?.is_partner ? partnerOf(data.nickname) : null
         if (p) {
-          const d = await loadFinancials()
-          setAcc(partnerAccount(d).find(a => a.code === p.code) || null)
+          const [d, se] = await Promise.all([loadFinancials(), supabase.from('seasons').select('id').eq('staff_id', staffId)])
+          if (se.error) throw new Error(se.error.message)
+          const seasonsByPartner = { [p.code]: (se.data || []).map((x: { id: string }) => x.id) }
+          setAcc(partnerAccount(d, { seasonsByPartner }).find(a => a.code === p.code) || null)
         }
       } catch (e: any) { setError(String(e?.message || e)) }
       setLoading(false)
@@ -67,7 +69,7 @@ export default function PartnerAccountPage() {
             </div>
             <p className="text-sm text-gray-500 mb-3 max-w-4xl">
               CRÉDITO = PAID BY {acc.code} em conta da empresa, aporte no LEDGERS ou empréstimo dele à empresa (LEDGERS). DÉBITO = PAID FOR {acc.code} pago por outro, renda RECEIVED BY {acc.code},
-              retirada ou amortização no LEDGERS. DELE·DELE = conta pessoal dele paga por ele mesmo: não mexe no saldo.
+              retirada ou amortização no LEDGERS. REMUNERAÇÃO EM ABERTO = dia de pagamento da season dele (STAFF) que passou sem baixa: vira crédito e sai sozinha quando o pagamento é lançado. DELE·DELE = conta pessoal dele paga por ele mesmo: não mexe no saldo.
             </p>
             {acc.moves.length === 0 ? <p className="text-gray-400">Nenhum lançamento ainda.</p> : (
               <div className="bg-gray-900 border border-gray-800 rounded-3xl overflow-hidden max-w-5xl">
