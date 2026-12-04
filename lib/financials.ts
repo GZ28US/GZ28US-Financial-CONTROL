@@ -579,7 +579,7 @@ export function partnerDraws(d: FinData) {
 // paga por outro + renda que ficou com ele). Saldo > 0 = a empresa deve a ele; < 0 = ele deve à empresa.
 // INFO = conta dele paga por ele mesmo: não mexe no saldo, aparece no extrato para ninguém procurar.
 // LINHA DO EXTRATO (Márcio 04/12/2026: «sempre que for uma atividade paid by ou paid for chefe, liste assim … INCOME - DESCRIÇÃO - Paid For Chefe»):
-// `line` = TIPO - DESCRIÇÃO - relação com o sócio (Paid By / Paid For / Received By + apelido).
+// `line` = TIPO - DESCRIÇÃO — relação com o sócio (Paid By / Paid For / Received By + apelido) - held as CREDIT|DEBIT.
 export type PartnerMove = { date: string; kind: 'CREDIT' | 'DEBIT' | 'INFO'; amount: number; label: string; source: string; type?: string; rel?: string; line?: string; table?: string; id?: string }
 // REMUNERAÇÃO DO SÓCIO NÃO PAGA = CRÉDITO (Márcio 03/12/2026, sobre o Chefe: «todo dia 15 ele tem que receber USD 2k, ponha isso como
 // remuneração dele no staff, e quando ele não recebe, automaticamente vai pra conta corrente dele como crédito»). A taxa vive na SEASON
@@ -591,7 +591,9 @@ export function partnerAccount(d: FinData, opts?: { seasonsByPartner?: Record<st
   const nick = (code: string) => PARTNERS.find(p => p.code === code)?.nickname || code
   const put = (code: string, m: PartnerMove) => {
     const rel = m.rel ? `${m.rel} ${nick(code)}` : ''
-    acc.get(code)?.push({ ...m, rel, line: [m.type, m.label || '—', rel].filter(Boolean).join(' - ') })
+    // Márcio 04/12/2026: «INCOME - Zelle from ADVANCED TRANSPORTS INC (conf 5711329685) — Paid For Chefe - held as CREDIT».
+    const held = m.kind === 'CREDIT' ? 'held as CREDIT' : m.kind === 'DEBIT' ? 'held as DEBIT' : 'no balance'
+    acc.get(code)?.push({ ...m, rel, line: `${m.type ? m.type + ' - ' : ''}${m.label || '—'}${rel ? ' — ' + rel : ''} - ${held}` })
   }
   if (opts?.seasonsByPartner) {
     const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
