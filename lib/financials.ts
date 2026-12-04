@@ -114,7 +114,9 @@ async function fetchAll(table: string, select: string): Promise<any[]> {
   return out
 }
 
-export async function loadFinancials(): Promise<FinData> {
+// withFixes: a trilha data_fixes (38 mil linhas em 04/12/2026, ~40 páginas de 1.000) só serve ao histórico do DATA CHECK; as
+// outras telas (DRE, DFC, Balanço, CONTA-CORRENTE do sócio) ficavam em «Loading...» baixando tudo isso.
+export async function loadFinancials(opts: { withFixes?: boolean } = {}): Promise<FinData> {
   await primeApproved(supabase)   // signed documents: the approved revision is the money (lib/money.ts, M3)
   const [invoices, payments, invExpensesAll, invPartsAll, invServices, expensesAll,
     fixedExpenses, fixedSuppliers, goodsAll, goodExpensesAll, inputsAll, inventoryAll, rides, clients] = await Promise.all([
@@ -155,7 +157,7 @@ export async function loadFinancials(): Promise<FinData> {
   const [capitalEvents, financingRows, financingEvents, cashBalances, dataFixes, intercompany, seasonsOwn, staffOwn] = await Promise.all([
     fetchOpt('capital_events', '*'), fetchOpt('financing', '*'),
     fetchOpt('financing_events', '*'), fetchOpt('cash_balances', '*'),
-    fetchOpt('data_fixes', '*'),
+    opts.withFixes ? fetchOpt('data_fixes', '*') : Promise.resolve(null),
     (async () => { try { const r = await fetch(BASE_PATH + '/api/intercompany/ledger', { headers: await sessionHeaders(), cache: 'no-store' }); const j = await r.json(); return r.ok && j.ok ? { entries: j.entries || [], transfers: j.transfers || [], partnerRows: j.partnerRows || [] } : null } catch { return null } })(),
     // De quem é a despesa de STAFF: season → staff. Sócio = POSITION «Owner» + apelido (lib/partners).
     fetchOpt('seasons', 'id, staff_id'), fetchOpt('staff', 'id, position, nickname'),

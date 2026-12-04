@@ -2176,7 +2176,7 @@ export default function DataCheckPage() {
   useEffect(() => {
     setD(null); setError('')
     // O rastro do pagamento (DC 1.55.1) vem junto e em paralelo: falha dele é SINAL no card «Paga no app, sem linha no banco», nunca erro da página.
-    Promise.all([loadFinancials(), loadPayTrail().catch(e => ({ error: String((e as Error)?.message || e) }))])
+    Promise.all([loadFinancials({ withFixes: true }), loadPayTrail().catch(e => ({ error: String((e as Error)?.message || e) }))])
       .then(([fin, payTrail]) => setD(Object.assign(fin, { payTrail }))).catch(e => setError(String(e?.message || e)))
     // CONTA CORRENTE GZ28BR (DC 1.56.0): o saldo das shopping invoices, a mesma rota do GZ-FLOW e do Balanço. Falha vira SINAL no card.
     setCrossing({ state: 'loading', data: null })
