@@ -29,7 +29,7 @@ export type PartnerCode = typeof PARTNERS[number]['code']
 export const PARTNER_CODES: readonly string[] = PARTNERS.map(p => p.code)
 
 // Sócio = POSITION com «Owner» (o campo que já existia). Uma régua só, para tela e financeiro.
-export const isOwnerPosition = (position: unknown): boolean => /owner/i.test(String(position ?? ''))
+export const isOwnerPosition = (position: unknown): boolean => /\bowner\b/i.test(String(position ?? ''))
 
 const up = (v: unknown) => String(v ?? '').trim().toUpperCase()
 export const isPartnerCode = (v: unknown): boolean => PARTNER_CODES.includes(up(v))
