@@ -578,7 +578,9 @@ export function partnerDraws(d: FinData) {
 // Crédito = aporte (livro de capital + PAID BY ele em conta que não é dele). Débito = retirada (livro + conta pessoal dele
 // paga por outro + renda que ficou com ele). Saldo > 0 = a empresa deve a ele; < 0 = ele deve à empresa.
 // INFO = conta dele paga por ele mesmo: não mexe no saldo, aparece no extrato para ninguém procurar.
-export type PartnerMove = { date: string; kind: 'CREDIT' | 'DEBIT' | 'INFO'; amount: number; label: string; source: string; table?: string; id?: string }
+// LINHA DO EXTRATO (Márcio 04/12/2026: «sempre que for uma atividade paid by ou paid for chefe, liste assim … INCOME - DESCRIÇÃO - Paid For Chefe»):
+// `line` = TIPO - DESCRIÇÃO - relação com o sócio (Paid By / Paid For / Received By + apelido).
+export type PartnerMove = { date: string; kind: 'CREDIT' | 'DEBIT' | 'INFO'; amount: number; label: string; source: string; type?: string; rel?: string; line?: string; table?: string; id?: string }
 // REMUNERAÇÃO DO SÓCIO NÃO PAGA = CRÉDITO (Márcio 03/12/2026, sobre o Chefe: «todo dia 15 ele tem que receber USD 2k, ponha isso como
 // remuneração dele no staff, e quando ele não recebe, automaticamente vai pra conta corrente dele como crédito»). A taxa vive na SEASON
 // do sócio (pay_type/pay_rate/pay_day, como todo staff); cada dia de pagamento vira linha em staff_expenses (cron). Linha da folha
@@ -586,7 +588,11 @@ export type PartnerMove = { date: string; kind: 'CREDIT' | 'DEBIT' | 'INFO'; amo
 // e o crédito some sozinho (a empresa não deve mais aquele mês). seasonsByPartner: código do sócio → ids das seasons dele.
 export function partnerAccount(d: FinData, opts?: { seasonsByPartner?: Record<string, string[]> }) {
   const acc = new Map<string, PartnerMove[]>(PARTNERS.map(p => [p.code, []]))
-  const put = (code: string, m: PartnerMove) => acc.get(code)?.push(m)
+  const nick = (code: string) => PARTNERS.find(p => p.code === code)?.nickname || code
+  const put = (code: string, m: PartnerMove) => {
+    const rel = m.rel ? `${m.rel} ${nick(code)}` : ''
+    acc.get(code)?.push({ ...m, rel, line: [m.type, m.label || '—', rel].filter(Boolean).join(' - ') })
+  }
   if (opts?.seasonsByPartner) {
     const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
     const dono = new Map<string, string>()
@@ -596,20 +602,20 @@ export function partnerAccount(d: FinData, opts?: { seasonsByPartner?: Record<st
       if (!code || r.payment_date || !['MONTHLY', 'WEEKLY', 'DAILY'].includes(r.type)) continue
       const dia = String(r.expense_date || '').slice(0, 10)
       if (!dia || dia > hoje) continue
-      put(code, { date: dia, kind: 'CREDIT', amount: num(r.amount), label: `remuneração de ${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)} não recebida`, source: 'STAFF · REMUNERAÇÃO EM ABERTO', table: 'staff_expenses', id: r.id })
+      put(code, { date: dia, kind: 'CREDIT', amount: num(r.amount), label: `remuneração de ${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)} não recebida`, source: 'STAFF · REMUNERAÇÃO EM ABERTO', type: 'REMUNERAÇÃO', rel: 'Paid For', table: 'staff_expenses', id: r.id })
     }
   }
-  for (const r of partnerContributions(d).rows) put(r.partner, { date: r.date, kind: 'CREDIT', amount: r.amount, label: r.label, source: 'PAID BY ' + r.partner, table: r.table, id: r.id })
-  for (const r of partnerDraws(d).rows) put(r.partner, { date: r.date, kind: 'DEBIT', amount: r.amount, label: r.label, source: r.table === 'invoice_incomes' ? 'RECEIVED BY ' + r.partner : 'PAID FOR ' + r.partner, table: r.table, id: r.id })
+  for (const r of partnerContributions(d).rows) put(r.partner, { date: r.date, kind: 'CREDIT', amount: r.amount, label: r.label, source: 'PAID BY ' + r.partner, type: r.table === 'invoice_incomes' ? 'INCOME' : 'EXPENSE', rel: 'Paid By', table: r.table, id: r.id })
+  for (const r of partnerDraws(d).rows) put(r.partner, { date: r.date, kind: 'DEBIT', amount: r.amount, label: r.label, source: r.table === 'invoice_incomes' ? 'RECEIVED BY ' + r.partner : 'PAID FOR ' + r.partner, type: r.table === 'invoice_incomes' ? 'INCOME' : 'EXPENSE', rel: r.table === 'invoice_incomes' ? 'Received By' : 'Paid For', table: r.table, id: r.id })
   for (const c of d.partnerCharges) {
     const r = c.linha
     if (String(whoPaid(r) || '').toUpperCase() !== c.partner) continue
-    put(c.partner, { date: String(r.payment_date || r.expense_date || r.purchase_date || '').slice(0, 10), kind: 'INFO', amount: c.valor, label: rowLabel(d, c.tabela, r), source: 'PAID BY + FOR ' + c.partner, table: c.tabela, id: r.id })
+    put(c.partner, { date: String(r.payment_date || r.expense_date || r.purchase_date || '').slice(0, 10), kind: 'INFO', amount: c.valor, label: rowLabel(d, c.tabela, r), source: 'PAID BY + FOR ' + c.partner, type: 'EXPENSE', rel: 'Paid By + For', table: c.tabela, id: r.id })
   }
   for (const e of d.capitalEvents || []) {
     const p = partnerFromMember(e.member)
     if (!p) continue
-    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'CONTRIBUTION' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'CONTRIBUTION' ? 'aporte' : 'retirada'), source: 'LEDGERS · ' + (e.kind === 'CONTRIBUTION' ? 'APORTE' : 'RETIRADA'), table: 'capital_events', id: e.id })
+    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'CONTRIBUTION' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'CONTRIBUTION' ? 'aporte' : 'retirada'), source: 'LEDGERS · ' + (e.kind === 'CONTRIBUTION' ? 'APORTE' : 'RETIRADA'), type: e.kind === 'CONTRIBUTION' ? 'APORTE' : 'RETIRADA', rel: e.kind === 'CONTRIBUTION' ? 'Paid By' : 'Paid For', table: 'capital_events', id: e.id })
   }
   // EMPRÉSTIMO DE SÓCIO (LEDGERS → financing, lender = nome do sócio): também é dinheiro dele na empresa — RECEBEU = crédito,
   // AMORTIZOU = débito. Juros não entram (é custo da empresa, não devolução do principal).
@@ -617,7 +623,7 @@ export function partnerAccount(d: FinData, opts?: { seasonsByPartner?: Record<st
   for (const e of d.financingEvents || []) {
     const p = partnerFromMember(finById.get(e.financing_id)?.lender)
     if (!p || (e.kind !== 'DISBURSEMENT' && e.kind !== 'PAYMENT')) continue
-    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'DISBURSEMENT' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'DISBURSEMENT' ? 'empréstimo à empresa' : 'amortização do empréstimo'), source: 'LEDGERS · EMPRÉSTIMO ' + (e.kind === 'DISBURSEMENT' ? 'RECEBIDO' : 'AMORTIZADO'), table: 'financing_events', id: e.id })
+    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'DISBURSEMENT' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'DISBURSEMENT' ? 'empréstimo à empresa' : 'amortização do empréstimo'), source: 'LEDGERS · EMPRÉSTIMO ' + (e.kind === 'DISBURSEMENT' ? 'RECEBIDO' : 'AMORTIZADO'), type: e.kind === 'DISBURSEMENT' ? 'INCOME' : 'EXPENSE', rel: 'Paid For', table: 'financing_events', id: e.id })
   }
   return PARTNERS.map(p => {
     const moves = (acc.get(p.code) || []).sort((a, b) => b.date.localeCompare(a.date))

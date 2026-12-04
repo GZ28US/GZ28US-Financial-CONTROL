@@ -74,10 +74,10 @@ export default function PartnerAccountPage() {
             {acc.moves.length === 0 ? <p className="text-gray-400">Nenhum lançamento ainda.</p> : (
               <div className="bg-gray-900 border border-gray-800 rounded-3xl overflow-hidden max-w-5xl">
                 {acc.moves.map((m, i) => (
-                  <div key={(m.table || '') + (m.id || i)} className="px-5 py-3 flex items-center gap-4 border-t border-gray-800 first:border-t-0">
+                  <div key={(m.table || '') + (m.id || i)} className="px-5 py-3 flex items-start gap-4 border-t border-gray-800 first:border-t-0">
                     <span className="text-gray-400 text-sm w-24 shrink-0">{m.date ? formatShortDate(m.date) : '—'}</span>
                     <span className={`px-3 py-1 rounded-full text-sm font-bold shrink-0 ${KIND[m.kind].cls}`}>{KIND[m.kind].tag}</span>
-                    <span className="flex-1 truncate">{m.label || '—'} <span className="text-gray-500 text-sm">· {m.source}</span></span>
+                    <span className="flex-1 break-words">{m.line || m.label || '—'}</span>
                     <span className={`text-xl font-bold tabular-nums whitespace-nowrap ${m.kind === 'INFO' ? 'text-gray-500' : ''}`}>{usd(KIND[m.kind].sign === -1 ? -m.amount : m.amount)}</span>
                   </div>
                 ))}
