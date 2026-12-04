@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { previewUnmatchDeletes, type UnmatchVictim } from '@/lib/bankReconcile.server'
+import { matchBrExpenses, BrMatchError } from '@/lib/bankBrMatch.server'
 import { pedeConfirmacao, mesmaLista, chavesDe } from '@/lib/bankUndoGate.server'
 import { bankDb } from '@/lib/plaid.server'
 import { requireUser } from '@/lib/auth.server'
@@ -836,6 +837,12 @@ export async function POST(req: NextRequest) {
       await db.from('data_fixes').insert({ check_key: 'bank-reconcile', table_name: 'bank_transactions', row_id: line.id, field: 'match_status', old_value: String(line.match_status), new_value: 'MATCHED', label: ('MISTO · ' + line.date + ' · ' + (line.merchant || line.name || '') + ' · $' + bank.toFixed(2) + ' = ' + parts).slice(0, 200) }).then(() => undefined, () => undefined)
       // `sum` é o LÍQUIDO (plus − minus); cada membro diz o sinal com que entrou na conta (+1 do lado da linha, −1 do lado oposto).
       return NextResponse.json({ ok: true, status: 'MATCHED', bank, sum: mn.net, plus: mn.plus, minus: mn.minus, note, members: cands.map((c: any, i: number) => ({ table: c.table, id: c.id, amount: num(c.amount), sign: mn.parts[i].sign, label: c.label })) })
+    }
+    // CASAR ENTRE LIVROS (03/12/2026, sessão US): saída da Regions = despesa(s) do app BR/LEGACY com PAID BY GZ28US.
+    // POST { action: 'match_br', bank_id, br_ids: [id da linha BR, ...], note? } — regras em lib/bankBrMatch.server.ts. DESFAZER = unmatch.
+    if (action === 'match_br') {
+      try { return NextResponse.json(await matchBrExpenses(db, String(body.bank_id || ''), Array.isArray(body.br_ids) ? body.br_ids : [], body.note ? String(body.note) : null)) }
+      catch (e) { return NextResponse.json({ error: String((e as Error).message || e).slice(0, 300) }, { status: e instanceof BrMatchError ? e.status : 500 }) }
     }
     // SOLTAR (Data Checker · ELO SOLTO): a passagem diz que casou, a linha do banco não a aponta — só limpa o elo.
     if (action === 'unlink_expense') {
