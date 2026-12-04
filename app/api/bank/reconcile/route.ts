@@ -14,6 +14,7 @@ import { tabelaAtual } from '@/lib/tableRenames'
 // ele GZ28US (lib/payerRule). Só nos inserts — o claim/backfill das adoções e dos casamentos não muda.
 import { HOUSE_PAYER } from '@/lib/payerRule'
 import { isBR } from '@/lib/books'
+import { PARTNER_CODES, isPartnerCode } from '@/lib/partners'
 
 // Rota fina da CONCILIAÇÃO BANCÁRIA — regras, pool e motores vivem em
 // lib/bankReconcile.server.ts (v0.3.0). Tudo exige sessão (JWT no header).
@@ -1072,7 +1073,7 @@ export async function POST(req: NextRequest) {
         const { data: row } = await db.from('invoice_expenses').select('*').eq('id', line.matched_id).maybeSingle()
         if (!row || row.invoice_id !== bucketId || String(row.purchase_group) !== String(line.id) || !String(row.item || '').includes(MARKER_BUCKET)) throw new Error('linha não está no balde — recarregue')
         // LEI DO PLAID (BL 1.7.0): a linha do balde nasce GZ28US; se alguém a marcou GZ28BR no editor, ela não sai do balde casada com a Regions.
-        if (['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(row.paid_from || '')) || isBR(String(row.paid_to || ''))) throw new Error('recusado: a linha do balde diz que quem pagou foi ' + (String(row.paid_from || '') === 'BETO' ? 'o BETO (aporte do sócio)' : 'a GZ28BR') + ' — isso nunca passa na Regions; corrija o pagador ou DESFAZER')
+        if (['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(String(row.paid_from || '')) || isBR(String(row.paid_to || ''))) throw new Error('recusado: a linha do balde diz que quem pagou foi ' + (isPartnerCode(row.paid_from) ? `o ${String(row.paid_from).toUpperCase()} (aporte do sócio)` : 'a GZ28BR') + ' — isso nunca passa na Regions; corrija o pagador ou DESFAZER')
         const amt = Math.abs(num(line.amount))
         if (Math.abs(expLine(row) - amt) >= 0.011) throw new Error('valor da linha mudou (Plaid) — DESFAZER e deixe o motor recriar')
         const clean = String(row.item || '').replace(MARKER_BUCKET, '').trim()
@@ -1158,7 +1159,7 @@ export async function POST(req: NextRequest) {
           // ADOTA a agendada do mês (±20 d, ±50% ou ≤ $100) ou cria SINGLE paga.
           const { data: open } = await db.from('fixed_cost_expenses').select('id, expense_date, amount, description, paid_from, paid_to').eq('supplier_id', supplierId).is('payment_date', null).is('bank_transaction_id', null)
           // Agendada paga pela GZ28BR nunca é adotada pela Regions (BL 1.7.0 — a régua do sched/brPaid do pool): sobrescrever o pagador era casar registro da BR.
-          const near = (open || []).filter((a: any) => !['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(a.paid_from || '')) && !isBR(String(a.paid_to || '')) && a.expense_date && Math.abs(signedDays(String(a.expense_date), String(line.date))) <= ADOPT_WINDOW_DAYS && Math.abs(num(a.amount) - amt) <= Math.max(100, 0.5 * num(a.amount)))
+          const near = (open || []).filter((a: any) => !['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(String(a.paid_from || '')) && !isBR(String(a.paid_to || '')) && a.expense_date && Math.abs(signedDays(String(a.expense_date), String(line.date))) <= ADOPT_WINDOW_DAYS && Math.abs(num(a.amount) - amt) <= Math.max(100, 0.5 * num(a.amount)))
             .sort((a: any, x: any) => Math.abs(signedDays(String(a.expense_date), String(line.date))) - Math.abs(signedDays(String(x.expense_date), String(line.date))))
           let backfill: any[] | null = null
           if (near.length) {

@@ -38,6 +38,7 @@
 import { fetchAll, fetchBankLines, mixedMembers, num, nameHit, loadDbAliases, stmtMerchant, type Cand } from './bankReconcile.server'
 import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
 import { isBR } from '@/lib/books'
+import { PARTNER_CODES } from '@/lib/partners'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -61,7 +62,7 @@ export type DiscountVerdict = {
 }
 export type DiscountData = { expenses: any[]; groupOthers: any[]; invoices: any[]; rides: any[]; bank: any[]; parts: any[]; invParts: any[]; orders: any[]; suppliers: any[] }
 
-const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', 'BETO'])   // a régua do candidatePool (bankReconcile.server.ts:176): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
+const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES])   // a régua do candidatePool (bankReconcile.server.ts:176): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
 const brPaid = (r: any) => BR_PAID.has(String(r.paid_from || '')) || isBR(String(r.paid_to || ''))
 const NOT_LOOSE = new Set(['MATCHED', 'IGNORED', 'TRANSFER', 'REMOVED'])   // linha «solta» = ninguém decidiu o que ela é
 const DAYS = 10          // janela da linha solta (data postada OU autorização do cartão × data da compra)

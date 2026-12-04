@@ -307,6 +307,15 @@ export default function StaffPage() {
                 >
                   SEASONS
                 </Link>
+
+                {member.is_partner && (
+                  <Link
+                    href={`/staff/${member.id}/account`}
+                    className="bg-yellow-600 hover:bg-yellow-500 text-black px-5 py-3 rounded-2xl font-bold"
+                  >
+                    CONTA-CORRENTE
+                  </Link>
+                )}
               </div>
             </div>
           ))}

@@ -44,6 +44,7 @@
 import { fetchAll, fetchBankLines, pointerKeys, mixedMembers, MIXED_GROUP, num, isFee, twinKey, signedDays } from './bankReconcile.server'
 import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
 import { isBR } from '@/lib/books'
+import { PARTNER_CODES } from '@/lib/partners'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -58,7 +59,7 @@ export const WIRE_GENERIC = new Set(['AUTO', 'AUTOS', 'SALES', 'MOTOR', 'MOTORS'
 const OUT_F_RE = /WIRE TRANSFER DOMESTIC OUT F/i
 const CHARGE_RE = /ANALYSIS CHARGE\s*(\d{2})-(\d{2})/i
 const OTHER_CHANNEL_RE = /\b(zelle|paypal|venmo|cash ?app|cash|cart[aã]o|card|cheque|check)\b/i   // registro que diz outro meio de pagamento
-const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', 'BETO'])   // a régua do candidatePool (brPaid): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
+const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES])   // a régua do candidatePool (brPaid): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 
 const r2 = (n: number) => Math.round(n * 100) / 100

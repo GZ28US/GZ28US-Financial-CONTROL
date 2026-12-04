@@ -18,6 +18,7 @@ import { mirrorEnsureSupplier } from '@/lib/suppliersMirror'
 import { mirrorUsInvoicePaidToBR } from '@/lib/brPaidMirror'
 import { sincronizarTravessia, avisoDaTravessia, brMirrorFailureCause } from '@/lib/brShoppingMirror'
 import { DEFAULT_SOURCE, matchSource } from '@/components/SourceSelect'
+import { PARTNERS } from '@/lib/partners'
 import { PAYMENT_METHODS, PAID_FROM_OPTIONS, PAID_TO_OPTIONS, HOUSE_PAYER, hiddenPayers, stockPayerTable, PaidFromSelect, methodsFor } from '@/components/PaymentFields'
 import { OrderChip, DeliverChip, DeliverFields, CancelChip, CancelSelect, hasDeliverChip, normCancelStatus, type DeliverChipRow, type CancelStatus } from '@/components/DeliverChip'
 import { foraDoDinheiro } from '@/lib/estorno'
@@ -86,6 +87,8 @@ type Expense = DeliverChipRow & {
   payment_method: string
   paid_from: string
   paid_to: string
+  // PAID FOR (03/12/2026, lib/partners.ts): '' = conta da empresa; DEMA/CHEFE/BETO = conta pessoal do sócio.
+  paid_for?: string
   // ORDER NUMBER é SAGRADO (lei 29/ago/2026): o número do pedido na loja é dado
   // da COMPRA (não do dinheiro) e vive aqui na origem.
   order_number?: string
@@ -759,6 +762,7 @@ export default function EditInvoicePage() {
         // PAID TO carrega a VERDADE (vazio = vazio): desde 12/set ele não aparece na tela, e
         // o `|| 'GZ28US'` de antes virava gravação na próxima edição da linha.
         paid_to: e.paid_to || '',
+        paid_for: e.paid_for || '',
         order_number: e.order_number || '',
         // Rastreio da PRÓPRIA LINHA — não há mais join com part_streams. E não
         // se carrega status nenhum: ele não existe mais como campo.
@@ -2598,6 +2602,7 @@ export default function EditInvoicePage() {
         receipt_url: editingExpense.receipt_urls.length > 0 ? JSON.stringify(editingExpense.receipt_urls) : null,
         payment_method: editingExpense.payment_method || 'CASH',
         paid_from: editingExpense.paid_from || null,
+        paid_for: editingExpense.paid_for || null,
         // PAID TO escondido (12/set/2026): só grava — GZ28US — quando esta edição registra o
         // pagamento de uma linha que estava sem e o campo está vazio; fora isso a chave nem vai
         // e o banco fica com o que tem. O `|| 'GZ28US'` de antes preenchia a linha velha a cada
@@ -2908,6 +2913,7 @@ export default function EditInvoicePage() {
         // Caso Drácula: salvar a invoice NÃO responde "quem pagou" por ninguém —
         // linha sem resposta continua NULL no banco.
         paid_from: ex.paid_from || null,
+        paid_for: ex.paid_for || null,
         // Linha NOVA: PAID TO nasce GZ28US, sempre, escondido (Márcio, 11/set: «deixe SEMPRE
         // como GZ28US, pra todas, só não mostre na tela»).
         paid_to: HOUSE_PAYER,
@@ -3855,6 +3861,13 @@ export default function EditInvoicePage() {
                   {newExpense.paid_from && !(PAID_FROM_OPTIONS as readonly string[]).includes(newExpense.paid_from) && <option value={newExpense.paid_from}>{newExpense.paid_from}</option>}
                 </select>
               </div>
+              <div className="flex-1 min-w-[8rem]">
+                <label className="block mb-1 text-xs text-gray-400">PAID FOR</label>
+                <select value={newExpense.paid_for || ''} onChange={(e) => setNewExpense({ ...newExpense, paid_for: e.target.value })} className={`${smallInputClass} w-full${newExpense.paid_for ? ' border-yellow-500 text-yellow-300' : ''}`}>
+                  <option value="">EMPRESA</option>
+                  {PARTNERS.map(p => <option key={p.code} value={p.code}>{p.code} · pessoal</option>)}
+                </select>
+              </div>
             </div>
             <div className="flex gap-2 flex-wrap">
               <div className="flex-1 min-w-[5rem]"><label className="block mb-1 text-xs text-gray-400">AMOUNT</label>
@@ -4112,6 +4125,13 @@ export default function EditInvoicePage() {
                                   {!editingExpense.paid_from && <option value="">— quem pagou? —</option>}
                                   {PAID_FROM_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
                                   {editingExpense.paid_from && !(PAID_FROM_OPTIONS as readonly string[]).includes(editingExpense.paid_from) && <option value={editingExpense.paid_from}>{editingExpense.paid_from}</option>}
+                                </select>
+                              </div>
+                              <div className="flex-1 min-w-[8rem]">
+                                <label className="block mb-1 text-xs text-gray-400">PAID FOR</label>
+                                <select value={editingExpense.paid_for || ''} onChange={(e) => setEditingExpense({ ...editingExpense, paid_for: e.target.value })} className={`${smallInputClass} w-full${editingExpense.paid_for ? ' border-yellow-500 text-yellow-300' : ''}`}>
+                                  <option value="">EMPRESA</option>
+                                  {PARTNERS.map(p => <option key={p.code} value={p.code}>{p.code} · pessoal</option>)}
                                 </select>
                               </div>
                               {/* A tela nunca esconde o que está gravado FORA da régua: PAID TO diferente

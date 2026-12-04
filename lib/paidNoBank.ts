@@ -21,6 +21,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { PAYER_RULE, HOUSE_PAYER } from './payerRule'
 import { isBR } from '@/lib/books'
+import { isPartnerCode } from '@/lib/partners'
 
 export type PnbLine = { d: string; a: number; id: string; n: string; s: string }   // a: valor ABSOLUTO; s: match_status
 export const PNB_TABLES = ['invoice_expenses', 'inputs', 'inventory', 'assets', 'assets_expenses', 'staff_expenses', 'fixed_cost_expenses', 'invoice_incomes'] as const
@@ -75,7 +76,7 @@ export const orlandoDay = (ts: unknown): string => {
 // Quem pagou é a GZ28US? (renda: quem recebeu.) A régua de lib/payerRule decide onde o vazio é GZ28US escondido.
 export function payerIsHouse(table: PnbTable, r: any): boolean {
   if (table === 'invoice_incomes') return up(r.paid_to) === HOUSE_PAYER
-  if (isBR(up(r.paid_from)) || up(r.paid_from) === 'BETO' || isBR(up(r.paid_to))) return false   // BETO = aporte do sócio (10/11/2026)
+  if (isBR(up(r.paid_from)) || isPartnerCode(r.paid_from) || isBR(up(r.paid_to))) return false   // BETO = aporte do sócio (10/11/2026)
   if (up(r.paid_from) === HOUSE_PAYER) return true
   const mode = (PAYER_RULE[table] as { paidFrom: string }).paidFrom
   return !up(r.paid_from) && (mode === 'house' || mode === 'house_choice')

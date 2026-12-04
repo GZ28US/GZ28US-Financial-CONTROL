@@ -3,6 +3,7 @@
 import DatePicker from '@/components/DatePicker'
 import { PAYER_RULE, HOUSE_PAYER, hiddenPayers, type PayerMode, type PayerTable } from '@/lib/payerRule'
 import { isBR } from '@/lib/books'
+import { PARTNERS, PARTNER_CODES } from '@/lib/partners'
 
 // ── UNIVERSAL PAYMENT BLOCK (Márcio, 01/ago/2026) ────────────────────────────
 // Every expense/income enrollment area of the system shows THE SAME payment
@@ -39,8 +40,13 @@ export const methodsFor = (paidTo: string | null | undefined): readonly string[]
 // (logo abaixo, no <select>) — a tela nunca esconde o que está gravado.
 // + BETO (Márcio, 10/11/2026: «sempre que tiver PAID BY BETO é aporte dele»): a «outra área» chegou — é o fluxo dos SÓCIOS.
 // PAID BY BETO = aporte de capital do sócio, derivado da linha (lib/financials partnerContributions); nunca conta corrente BR×US.
-export const PAID_FROM_OPTIONS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', 'BETO'] as const
-export const PAID_TO_OPTIONS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR'] as const
+// OS 3 SÓCIOS (03/12/2026 — lib/partners.ts): DEMA / CHEFE / BETO no PAID BY (pagou do bolso = crédito na conta-corrente dele) e no
+// RECEIVED BY das rendas (o dinheiro ficou com ele = débito). PAID FOR (logo abaixo) diz de quem é a conta: vazio = da empresa.
+export const PAID_FROM_OPTIONS: readonly string[] = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES]
+export const PAID_TO_OPTIONS: readonly string[] = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES]
+// PAID FOR só nas tabelas de GASTO (as que têm PAID BY); renda e estoque doado não têm.
+const PAID_FOR_TABLES = new Set<string>(['invoice_expenses', 'assets', 'assets_expenses', 'staff_expenses', 'inputs', 'inventory', 'fixed_cost_expenses', 'fixed_cost_marketing'])
+export const hasPaidFor = (table: string) => PAID_FOR_TABLES.has(table)
 
 // ── QUEM PAGA E QUEM RECEBE, TABELA POR TABELA (Márcio, 11/set/2026) ─────────
 // A régua mora em lib/payerRule.ts (módulo puro, lido também pelos robôs do servidor).
@@ -60,6 +66,9 @@ export type PaymentInfo = {
   // paidFrom/paidTo carregados, é o que decide quando o campo escondido grava
   // (hiddenPayers, em lib/payerRule.ts).
   wasPaid: boolean | null
+  // PAID FOR (03/12/2026): '' = conta da empresa; DEMA/CHEFE/BETO = conta pessoal do sócio. undefined = o formulário não
+  // carregou a coluna — aí ela nunca vai no payload (salvar não apaga o que está gravado).
+  paidFor?: string
 }
 
 // Só as colunas de pagador, pela régua da tabela. `paidNow` = o registro sai deste
@@ -67,15 +76,16 @@ export type PaymentInfo = {
 // (RECORD PAYMENT); os formulários comuns passam pelo paymentToRow, que chama isto.
 // Escolha grava o que a tela mostra; escondido segue hiddenPayers (linha nova, ou
 // pagamento nascendo agora com o campo vazio — nunca por cima de um valor gravado).
-export function payerToRow(p: PaymentInfo, table: PayerTable, paidNow: boolean): { paid_from?: string | null; paid_to?: string | null } {
+export function payerToRow(p: PaymentInfo, table: PayerTable, paidNow: boolean): { paid_from?: string | null; paid_to?: string | null; paid_for?: string | null } {
   const rule: { paidFrom: PayerMode; paidTo: PayerMode } = PAYER_RULE[table]
-  const out: { paid_from?: string | null; paid_to?: string | null } = {
+  const out: { paid_from?: string | null; paid_to?: string | null; paid_for?: string | null } = {
     ...hiddenPayers(table, p.wasPaid === null ? null : { paid: p.wasPaid, paid_from: p.paidFrom, paid_to: p.paidTo }, paidNow),
   }
   if (rule.paidFrom === 'choice') out.paid_from = p.paidFrom || null
   // house_choice: o escolhido vale; vazio fica com o escondido do hiddenPayers (GZ28US).
   if (rule.paidFrom === 'house_choice' && p.paidFrom) out.paid_from = p.paidFrom
   if (rule.paidTo === 'choice') out.paid_to = p.paidTo || null
+  if (hasPaidFor(table) && p.paidFor !== undefined) out.paid_for = p.paidFor || null
   return out
 }
 
@@ -85,7 +95,7 @@ export function todayYmd(): string {
 }
 
 export function defaultPayment(overrides?: Partial<PaymentInfo>): PaymentInfo {
-  return { method: 'CASH', paidFrom: 'GZ28US', paidTo: 'GZ28US', paid: true, paymentDate: todayYmd(), wasPaid: null, ...overrides }
+  return { method: 'CASH', paidFrom: 'GZ28US', paidTo: 'GZ28US', paid: true, paymentDate: todayYmd(), wasPaid: null, paidFor: '', ...overrides }
 }
 
 // Row → PaymentInfo (for edit pages). paid = payment_date present.
@@ -94,7 +104,7 @@ export function defaultPayment(overrides?: Partial<PaymentInfo>): PaymentInfo {
 // Data Checker estava certo) e qualquer salvamento gravava o default fabricado.
 // Editar mostra a VERDADE: vazio = "— quem pagou? —" (o default GZ28US continua
 // só no defaultPayment, pra lançamento NOVO).
-export function paymentFromRow(row: { payment_method?: string | null; paid_from?: string | null; paid_to?: string | null; payment_date?: string | null }): PaymentInfo {
+export function paymentFromRow(row: { payment_method?: string | null; paid_from?: string | null; paid_to?: string | null; payment_date?: string | null; paid_for?: string | null }): PaymentInfo {
   return {
     method: row.payment_method || 'CASH',
     paidFrom: row.paid_from || '',
@@ -102,6 +112,7 @@ export function paymentFromRow(row: { payment_method?: string | null; paid_from?
     paid: !!row.payment_date,
     paymentDate: row.payment_date || todayYmd(),
     wasPaid: !!row.payment_date,
+    paidFor: row.paid_for === undefined ? undefined : (row.paid_for || ''),
   }
 }
 
@@ -123,7 +134,7 @@ export function paymentToRow(p: PaymentInfo, table: PayerTable, expenseDate?: st
 
 const selectClass = 'w-full bg-gray-900 border border-gray-700 rounded-2xl px-5 py-4 text-xl'
 // Classes inteiras escritas à mão: o Tailwind só gera o que acha LITERAL no código.
-const GRID_COLS: Record<number, string> = { 1: 'sm:grid-cols-1', 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3' }
+const GRID_COLS: Record<number, string> = { 1: 'sm:grid-cols-1', 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-4' }
 
 export default function PaymentFields({ value, onChange, table, hidePaidToggle }: {
   value: PaymentInfo
@@ -135,6 +146,7 @@ export default function PaymentFields({ value, onChange, table, hidePaidToggle }
   const rule: { paidFrom: PayerMode; paidTo: PayerMode } = PAYER_RULE[table]
   const showFrom = rule.paidFrom === 'choice' || rule.paidFrom === 'house_choice'
   const showTo = rule.paidTo === 'choice'
+  const showFor = hasPaidFor(table) && value.paidFor !== undefined
   // A tela nunca esconde o que está gravado FORA da régua: campo escondido com valor
   // que não é GZ28US (nem vazio) ganha uma linha dizendo o que está lá — o mesmo
   // espírito da opção-fantasma dos seletores. Salvar não o troca (hiddenPayers só
@@ -149,7 +161,7 @@ export default function PaymentFields({ value, onChange, table, hidePaidToggle }
       : null
   )
   return (
-    <div className={`grid grid-cols-1 ${GRID_COLS[1 + Number(showFrom) + Number(showTo)]} gap-4`}>
+    <div className={`grid grid-cols-1 ${GRID_COLS[1 + Number(showFrom) + Number(showTo) + Number(showFor)]} gap-4`}>
       <div>
         <label className="block mb-2 text-lg font-bold">PAYMENT METHOD</label>
         <select value={value.method} onChange={(e) => set({ method: e.target.value })} className={selectClass}>
@@ -174,6 +186,16 @@ export default function PaymentFields({ value, onChange, table, hidePaidToggle }
             {!value.paidTo && <option value="">— de quem é a conta? —</option>}
             {PAID_TO_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
             {value.paidTo && !PAID_TO_OPTIONS.includes(value.paidTo as any) && <option value={value.paidTo}>{value.paidTo}</option>}
+          </select>
+        </div>
+      )}
+      {showFor && (
+        <div>
+          <label className="block mb-2 text-lg font-bold">PAID FOR</label>
+          <select value={value.paidFor || ''} onChange={(e) => set({ paidFor: e.target.value })} className={selectClass + (value.paidFor ? ' border-yellow-500 text-yellow-300' : '')}>
+            <option value="">EMPRESA (GZ28US)</option>
+            {PARTNERS.map((p) => <option key={p.code} value={p.code}>{p.code} · pessoal do {p.nickname}</option>)}
+            {value.paidFor && !PARTNER_CODES.includes(value.paidFor) && <option value={value.paidFor}>{value.paidFor}</option>}
           </select>
         </div>
       )}

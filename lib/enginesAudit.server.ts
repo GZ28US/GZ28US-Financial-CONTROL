@@ -15,6 +15,7 @@ import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
 // Só as réguas de LEITURA do ponteiro (linha MISTA, BL 1.6.0) — nada do motor que escreve.
 import { fetchBankLines, pointerKeys } from './bankReconcile.server'
 import { isBR } from '@/lib/books'
+import { PARTNER_CODES } from '@/lib/partners'
 
 export type EngineRun = { started_at: string; finished_at: string | null; status: string; trigger: string; counts: Record<string, number>; errors: string[]; caixas: string[] }
 export type EnginesAudit = {
@@ -41,7 +42,7 @@ const num = (v: any) => { const n = typeof v === 'number' ? v : parseFloat(Strin
 const day = (s: any) => String(s || '').slice(0, 10)
 const dayDiff = (a: string, b: string) => Math.abs(Math.round((Date.parse(day(a)) - Date.parse(day(b))) / 864e5))
 const hoursAgo = (iso: string) => (Date.now() - Date.parse(iso)) / 3600e3
-const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', 'BETO'])   // a mesma régua do candidatePool (brPaid): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
+const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES])   // a mesma régua do candidatePool (brPaid): pagou por fora da Regions — sócio e cliente saíram do vocabulário em 11/set
 const MAIL_ENGINES = new Set(['RULE', 'LEARN', 'FEE', 'BUCKET'])          // o que o motor do banco CRIA (o rematch da rota só aceita estes)
 // Vendedores que MANDAM e-mail de compra — a lista de domínios do AUTO-BOOK (lib/autoBookMail.server.ts DOM_VENDOR) em nomes
 // normalizados. Copiada, não importada: o auditor não pode depender do auditado. Fora da lista de propósito: Titan e Wurth

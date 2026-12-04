@@ -33,6 +33,7 @@ import { HOUSE_PAYER } from './payerRule'
 import { randomUUID } from 'crypto'
 import { supplierDirectoryFrom, matchSupplier, type SupplierEntry } from './supplierMatch'
 import { isBR } from '@/lib/books'
+import { PARTNER_CODES } from '@/lib/partners'
 
 export const num = (v: unknown) => parseFloat(String(v)) || 0
 const okDate = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -323,7 +324,7 @@ export async function candidatePool(db: any): Promise<Pool> {
 // um pagador de fora: a GZ28BR. Sócio (BETO/HERALDO/RAFA) e CLIENT saíram do
 // vocabulário do app US sem deixar linha, então saíram deste corte junto.
 // + BETO (10/11/2026): PAID BY BETO é aporte do sócio, pago do bolso dele — também nunca casa com o extrato.
-const brPaid = (r: any) => ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(r.paid_from || '')) || isBR(r.paid_to)
+const brPaid = (r: any) => ['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(String(r.paid_from || '')) || isBR(r.paid_to)
   const future = (d: string | null) => !!d && d.slice(0, 10) > today
   // Valor negativo no app = estorno/crédito: vai pro pool OPOSTO com o valor absoluto.
   const push = (arr: Cand[], c: Cand) => {
@@ -1312,7 +1313,7 @@ export async function brPaidAmong(db: any, records: Member[]): Promise<string> {
   for (const [t, ids] of byTable) {
     const { data, error } = await db.from(t).select(PAYER_TO_TABLES.has(t) ? 'id, paid_to' : 'id, paid_from, paid_to').in('id', ids)
     if (error) throw new Error(t + ': ' + error.message)
-    const hit = (data || []).find((r: any) => isBR(String(r.paid_to || '')) || (!PAYER_TO_TABLES.has(t) && ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(r.paid_from || ''))))
+    const hit = (data || []).find((r: any) => isBR(String(r.paid_to || '')) || (!PAYER_TO_TABLES.has(t) && ['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(String(r.paid_from || ''))))
     if (hit) return t + ':' + hit.id
   }
   return ''
@@ -1518,7 +1519,7 @@ export async function assessmentParentFor(db: any, l: any): Promise<AssessmentHo
   const p = parents[0]
   const t = tabelaAtual(String(p.matched_table || ''))
   if (p.match_status !== 'MATCHED' || !p.matched_id || !['invoice_expenses', 'staff_expenses', 'fixed_cost_expenses'].includes(t)) return null
-  const brPaidRow = (r: any) => ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(r.paid_from || '')) || isBR(String(r.paid_to || ''))
+  const brPaidRow = (r: any) => ['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(String(r.paid_from || '')) || isBR(String(r.paid_to || ''))
   if (t === 'invoice_expenses') {
     const { data: row } = await db.from('invoice_expenses').select('id, invoice_id, item, supplier, paid_from, paid_to').eq('id', p.matched_id).maybeSingle()
     if (!row || brPaidRow(row)) return null

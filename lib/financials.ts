@@ -14,6 +14,7 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { BASE_PATH } from '@/lib/utils'
 import { US_CLIENT_GZ28BR } from '@/lib/crossingBalance'
 import { isBR } from '@/lib/books'
+import { PARTNERS, PARTNER_CODES, isPartnerCode, partnerOf, partnerFromMember } from '@/lib/partners'
 
 const num = (v: unknown) => parseFloat(String(v)) || 0
 const okDate = (d: string | null | undefined) => !!d && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -78,6 +79,10 @@ export type FinData = {
   // carregamento — DRE, DFC, Balanço e os cards do Data Checker leem o mesmo dataset e nenhum precisa lembrar da regra.
   // Ficam aqui, à parte, para quem quiser mostrar o que saiu (a linha continua na invoice, riscada).
   estornadas: { tabela: string; linha: any; valor: number }[]
+  // CONTA PESSOAL DE SÓCIO (03/12/2026 — lib/partners.ts): linha de gasto com PAID FOR sócio NÃO é despesa da empresa.
+  // Sai de TODAS as listas acima no carregamento (DRE, custo de invoice, Data Checker nunca a veem) e mora aqui:
+  // o DFC a lança como retirada do sócio (quando outro pagou), o Balanço idem, e a conta-corrente lê daqui.
+  partnerCharges: { tabela: string; linha: any; valor: number; partner: string }[]
   dataFixes: any[] | null       // trilha do DATA CHECK (null até MIGRATION_data_fixes.sql)
   // Fase 2 — os três livros (null até MIGRATION_financial_ledgers.sql rodar)
   capitalEvents: any[] | null
@@ -119,7 +124,7 @@ export async function loadFinancials(): Promise<FinData> {
     // a derruba no banco. Está preenchida em 0 de 220 linhas (medido) — o corte
     // abaixo continua de pé só pra nenhuma linha teimosa virar caixa.
     fetchAll('invoice_incomes', 'id, invoice_id, amount, payment_date, paid_at, source, paid_to, description, mirror_expense_id'),
-    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status'),
+    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status, paid_for'),
     // base_tributavel é a base do imposto e do desconto (coluna GERADA, o Postgres
     // calcula). O paid_from do ITEM sai do select: ele só existia pra zerar a linha
     // do cliente, e sem CLIENT no app US a coluna é vazia nas 804 linhas (medido) —
@@ -132,15 +137,15 @@ export async function loadFinancials(): Promise<FinData> {
     // cancel_status do ITEM nasce na MIGRATION_invoice_items_cancel_status.sql (14/set) — roda ANTES deste deploy.
     fetchAll('invoice_items', 'id, invoice_id, description, unit_price, quantity, base_tributavel, mirror_expense_id, cancel_status'),
     fetchAll('invoice_services', 'id, invoice_id, description, price'),
-    fetchAll('staff_expenses', 'id, type, description, amount, expense_date, payment_date, origin, paid_from, paid_to, source, season_id, order_number, cancel_status'),
-    fetchAll('fixed_cost_expenses', 'id, supplier_id, description, amount, expense_date, payment_date, paid_from, paid_to, source, bank_transaction_id'),
+    fetchAll('staff_expenses', 'id, type, description, amount, expense_date, payment_date, origin, paid_from, paid_to, source, season_id, order_number, cancel_status, paid_for'),
+    fetchAll('fixed_cost_expenses', 'id, supplier_id, description, amount, expense_date, payment_date, paid_from, paid_to, source, bank_transaction_id, paid_for'),
     fetchAll('fixed_cost_suppliers', 'id, company, description, cost_type, date_conclusion, periodicity, payment_day_1, payment_day_2'),
-    fetchAll('assets', 'id, description, supplier, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, order_number, cancel_status'),
-    fetchAll('assets_expenses', 'id, good_id, description, amount, expense_date, payment_date, paid_from, paid_to, source, order_number, cancel_status'),
+    fetchAll('assets', 'id, description, supplier, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, order_number, cancel_status, paid_for'),
+    fetchAll('assets_expenses', 'id, good_id, description, amount, expense_date, payment_date, paid_from, paid_to, source, order_number, cancel_status, paid_for'),
     // order_number entra no select (29/ago/2026): o MOVE pra estoque do Data
     // Checker leva o pedido junto — ORDER NUMBER é sagrado e não se perde.
-    fetchAll('inputs', 'id, description, supplier, category, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, order_number, cancel_status'),
-    fetchAll('inventory', 'id, description, source_type, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, order_number, cancel_status'),
+    fetchAll('inputs', 'id, description, supplier, category, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, order_number, cancel_status, paid_for'),
+    fetchAll('inventory', 'id, description, source_type, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, order_number, cancel_status, paid_for'),
     // rides via '*': tabela pequena e é a que mais ganha coluna nova — select
     // explícito derrubava o dataset inteiro quando o deploy chegava antes da
     // migration (caso rides.exported). Com '*', coluna ausente vira undefined.
@@ -163,14 +168,25 @@ export async function loadFinancials(): Promise<FinData> {
     for (const r of fora) estornadas.push({ tabela, linha: r, valor: valor(r) })
     return rows.filter(r => !fora.has(r))
   }
+  // PAID FOR sócio: a conta é pessoal dele — sai da empresa aqui, uma vez, para todo mundo (depois do estorno: estornada não conta nem lá).
+  const partnerCharges: FinData['partnerCharges'] = []
+  const pessoal = (tabela: string, rows: any[], valor: (r: any) => number) => {
+    const out: any[] = []
+    for (const r of rows) {
+      if (isPartnerCode(r.paid_for)) partnerCharges.push({ tabela, linha: r, valor: valor(r), partner: String(r.paid_for).trim().toUpperCase() })
+      else out.push(r)
+    }
+    return out
+  }
   const porInvoice = (r: any) => r.invoice_id
-  const invExpenses = tira('invoice_expenses', invExpensesAll, expLine, porInvoice)
+  const invExpenses = pessoal('invoice_expenses', tira('invoice_expenses', invExpensesAll, expLine, porInvoice), expLine)
   const invParts = tira('invoice_items', invPartsAll, qtyLine, porInvoice)
-  const expenses = tira('staff_expenses', expensesAll, (r: any) => num(r.amount))
-  const goods = tira('assets', goodsAll, qtyLine)
-  const goodExpenses = tira('assets_expenses', goodExpensesAll, (r: any) => num(r.amount))
-  const inputs = tira('inputs', inputsAll, qtyLine)
-  const inventory = tira('inventory', inventoryAll, stockLine)
+  const expenses = pessoal('staff_expenses', tira('staff_expenses', expensesAll, (r: any) => num(r.amount)), (r: any) => num(r.amount))
+  const goods = pessoal('assets', tira('assets', goodsAll, qtyLine), qtyLine)
+  const goodExpenses = pessoal('assets_expenses', tira('assets_expenses', goodExpensesAll, (r: any) => num(r.amount)), (r: any) => num(r.amount))
+  const inputs = pessoal('inputs', tira('inputs', inputsAll, qtyLine), qtyLine)
+  const inventory = pessoal('inventory', tira('inventory', inventoryAll, stockLine), stockLine)
+  const fixedExpensesOwn = pessoal('fixed_cost_expenses', fixedExpenses, (r: any) => num(r.amount))
 
   // A pseudo-invoice A ATRIBUIR (origin BUCKET) sai do dataset: as linhas dela
   // viram `bucket` e nunca entram em invExpenses (realIds não a contém).
@@ -187,13 +203,15 @@ export async function loadFinancials(): Promise<FinData> {
     payments: payments.filter(byReal), invExpenses: invExpenses.filter(byReal),
     bucket: invExpenses.filter((r: any) => bucketIds.has(r.invoice_id)), bucketInvoice: bucketInvs[0] || null,
     invParts: invParts.filter(byReal), invServices: invServices.filter(byReal),
-    expenses, fixedExpenses,
+    expenses, fixedExpenses: fixedExpensesOwn,
     fixedSuppliers: new Map(fixedSuppliers.map((s: any) => [s.id, s])),
     goods, goodExpenses, inputs, inventory,
     rides: new Map(rides.map((r: any) => [r.id, r])),
     clients: new Map(clients.map((c: any) => [c.id, c])),
     invoiceById: new Map(real.map((i: any) => [i.id, i])),
     estornadas,
+    // A conta pessoal de sócio dentro de invoice de QUOTE segue a régua das outras: orçamento não é dinheiro.
+    partnerCharges: partnerCharges.filter(c => c.tabela !== 'invoice_expenses' || (realIds.has(c.linha.invoice_id) || bucketIds.has(c.linha.invoice_id))),
     dataFixes,
     capitalEvents, financing: financingRows, financingEvents, cashBalances, intercompany,
     ledgersReady: !!(capitalEvents && financingRows && financingEvents && cashBalances),
@@ -212,9 +230,8 @@ export async function loadFinancials(): Promise<FinData> {
 // este é outro flow, dos sócios»). PAID BY BETO = o sócio pagou a conta do bolso: a despesa é nossa (DRE igual), o dinheiro nunca passou
 // na Regions, e o valor é APORTE DE CAPITAL dele — derivado DA PRÓPRIA LINHA (partnerContributions), sem par em capital_events, para
 // não existir jeito de contar duas vezes nem de esquecer o par. Fora da conta corrente GZ28BR.
-export const PARTNER_PAYER = 'BETO'
-export const PARTNER_MEMBER = 'Humberto Gonçalves'
-export const PAYERS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', 'BETO'] as const
+// OS 3 SÓCIOS (03/12/2026 — lib/partners.ts): PAID BY DEMA / CHEFE / BETO valem o mesmo que o BETO valia — aporte em espécie.
+export const PAYERS = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES] as readonly string[]
 export function whoPaid(r: { paid_from?: string | null; source?: string | null }): string | null {
   const norm = (v: unknown) => { const s = String(v || '').trim().toUpperCase(); if (!s) return null; if (s === 'REGIONS') return 'GZ28US'; return (PAYERS as readonly string[]).includes(s) ? s : null }
   return norm(r.paid_from) || norm(r.source)
@@ -236,7 +253,7 @@ export function brAccount(d: FinData) {
     for (const r of rows) {
       if (!r.payment_date) continue
       const by = whoPaid(r) || '', bill = String(r.paid_to || ''); const a = amt(r)
-      if (by === PARTNER_PAYER) continue   // aporte do sócio: outro fluxo, nunca conta corrente BR×US (e não é cego: tem pagador)
+      if (isPartnerCode(by)) continue   // aporte do sócio: outro fluxo, nunca conta corrente BR×US (e não é cego: tem pagador)
       if (isBR(bill) && !isBR(by)) { got += a; usPaidBr += a }
       else if (isBR(by) && !isBR(bill)) paid += a
       if (!by) { blind += a; blindN++ }
@@ -245,6 +262,8 @@ export function brAccount(d: FinData) {
   scan(d.invExpenses, expLine); scan(d.goods, qtyLine); scan(d.goodExpenses, r => num(r.amount))
   scan(d.inputs, qtyLine); scan(d.inventory, stockLine)
   scan(d.fixedExpenses, r => num(r.amount)); scan(d.expenses, r => num(r.amount))
+  // Conta pessoal de sócio paga pela GZ28BR continua sendo dinheiro do BR que bancou o lado de cá (o sócio deve à empresa, a empresa ao BR).
+  scan(d.partnerCharges.map(c => ({ ...c.linha, __v: c.valor })), r => r.__v)
   return { gotIncome, usPaidBr, got, paid, net: got - paid, blind, blindN }
 }
 
@@ -375,7 +394,8 @@ export function buildCashEvents(d: FinData): CashEvent[] {
   const FUNDERS: Record<string, { line: string; who: string }> = {
     GZ28LEGACY: { line: 'FUND_BR', who: 'GZ28LEGACY (conta corrente)' },
     GZ28BR: { line: 'FUND_BR', who: 'GZ28BR (conta corrente)' },
-    BETO: { line: 'CAPITAL', who: 'APORTE DO SÓCIO · PAID BY BETO' },   // 10/11/2026: saída operacional + aporte espelhado = zero no caixa
+    // 10/11/2026 (BETO) → 03/12/2026 (os 3): saída operacional + aporte espelhado = zero no caixa
+    ...Object.fromEntries(PARTNERS.map(p => [p.code, { line: 'CAPITAL', who: `APORTE DO SÓCIO · PAID BY ${p.code}` }])),
   }
   const fund = (row: { paid_from?: string | null; source?: string | null }, date: string | null | undefined, amount: number, label: string) => {
     const f = FUNDERS[String(whoPaid(row) || '').trim().toUpperCase()]   // FIN 0.15.0: a mesma régua do Balanço e do GZ-FLOW (SOURCE legado conta)
@@ -477,6 +497,22 @@ export function buildCashEvents(d: FinData): CashEvent[] {
       fund(s, s.payment_date, stockLine(s), s.description || '')
     }
 
+  // CONTA-CORRENTE DOS SÓCIOS (03/12/2026): conta pessoal de sócio paga pela casa = RETIRADA dele (nunca custo da empresa);
+  // pelo próprio sócio = nada (dinheiro dele, conta dele); por outro sócio = aporte de um, retirada do outro, zero no caixa.
+  for (const c of d.partnerCharges) {
+    const r = c.linha, by = String(whoPaid(r) || '').toUpperCase()
+    if (!r.payment_date || by === c.partner) continue
+    const lab = `${c.partner} · conta pessoal — ${r.description || r.item || r.type || ''}`
+    push(r.payment_date, 'FIN', 'DRAW', -c.valor, 'SÓCIO', lab, '/staff')
+    fund(r, r.payment_date, c.valor, lab)
+  }
+  // Renda RECEIVED BY sócio: entrou como recebimento acima e o dinheiro ficou com ele — retirada espelhada, zero no caixa.
+  for (const p of d.payments) {
+    if (!p.paid_at || !isPartnerCode(p.paid_to)) continue
+    const m = invoiceMeta(d, p.invoice_id)
+    push(String(p.paid_at).slice(0, 10), 'FIN', 'DRAW', -num(p.amount), 'SÓCIO', `${String(p.paid_to).toUpperCase()} · recebeu por nós — ${m.code} ${m.car || p.description || ''}`.trim(), m.href)
+  }
+
   // Fase 2 — livros: aporte/retirada de sócio e eventos de empréstimo.
   if (d.ledgersReady) {
     for (const c of d.capitalEvents!) {
@@ -500,25 +536,79 @@ export function buildCashEvents(d: FinData): CashEvent[] {
 // capital, retiradas formais, saldo devedor de empréstimos, juros pagos e o
 // último saldo de caixa POR CONTA (o Balanço soma; a conciliação compara).
 // APORTE EM ESPÉCIE DO SÓCIO = toda linha PAGA com PAID BY BETO, nas sete tabelas de gasto (a mesma varredura do brAccount).
+// 03/12/2026: os 3 sócios (lib/partners.ts) — e também a conta pessoal de um sócio paga por OUTRO sócio (aporte de quem pagou).
+type PartnerRow = { table: string; id: string; date: string; amount: number; label: string; partner: string }
+const rowLabel = (d: FinData, table: string, r: any) => table === 'invoice_expenses'
+  ? [invoiceMeta(d, r.invoice_id).code, r.item].filter(Boolean).join(' · ')
+  : String(r.description || r.type || '')
 export function partnerContributions(d: FinData) {
-  const rows: { table: string; id: string; date: string; amount: number; label: string }[] = []
-  const scan = (table: string, list: any[], amt: (r: any) => number, lab: (r: any) => string) => {
-    for (const r of list) if (r.payment_date && whoPaid(r) === PARTNER_PAYER) rows.push({ table, id: r.id, date: String(r.payment_date).slice(0, 10), amount: amt(r), label: lab(r) })
+  const rows: PartnerRow[] = []
+  const add = (table: string, r: any, amount: number) => {
+    const by = String(whoPaid(r) || '').toUpperCase()
+    if (r.payment_date && isPartnerCode(by)) rows.push({ table, id: r.id, date: String(r.payment_date).slice(0, 10), amount, label: rowLabel(d, table, r), partner: by })
   }
-  const desc = (r: any) => String(r.description || r.type || '')
-  scan('invoice_expenses', d.invExpenses, expLine, r => [invoiceMeta(d, r.invoice_id).code, r.item].filter(Boolean).join(' · '))
-  scan('assets', d.goods, qtyLine, desc); scan('assets_expenses', d.goodExpenses, r => num(r.amount), desc)
-  scan('inputs', d.inputs, qtyLine, desc); scan('inventory', d.inventory.filter(s => s.source_type === 'PURCHASED'), stockLine, desc)
-  scan('fixed_cost_expenses', d.fixedExpenses, r => num(r.amount), desc); scan('staff_expenses', d.expenses, r => num(r.amount), desc)
+  const scan = (table: string, list: any[], amt: (r: any) => number) => { for (const r of list) add(table, r, amt(r)) }
+  scan('invoice_expenses', d.invExpenses, expLine)
+  scan('assets', d.goods, qtyLine); scan('assets_expenses', d.goodExpenses, r => num(r.amount))
+  scan('inputs', d.inputs, qtyLine); scan('inventory', d.inventory.filter(s => s.source_type === 'PURCHASED'), stockLine)
+  scan('fixed_cost_expenses', d.fixedExpenses, r => num(r.amount)); scan('staff_expenses', d.expenses, r => num(r.amount))
+  for (const c of d.partnerCharges) if (String(whoPaid(c.linha) || '').toUpperCase() !== c.partner) add(c.tabela, c.linha, c.valor)
   rows.sort((a, b) => b.date.localeCompare(a.date))
   return { rows, total: rows.reduce((s, r) => s + r.amount, 0) }
 }
 
+// RETIRADA DERIVADA (03/12/2026): conta pessoal do sócio paga por outro (casa, BR ou outro sócio) + renda que ficou com ele.
+export function partnerDraws(d: FinData) {
+  const rows: PartnerRow[] = []
+  for (const c of d.partnerCharges) {
+    const r = c.linha
+    if (!r.payment_date || String(whoPaid(r) || '').toUpperCase() === c.partner) continue
+    rows.push({ table: c.tabela, id: r.id, date: String(r.payment_date).slice(0, 10), amount: c.valor, label: rowLabel(d, c.tabela, r), partner: c.partner })
+  }
+  for (const p of d.payments) {
+    if (!p.paid_at || !isPartnerCode(p.paid_to)) continue
+    const m = invoiceMeta(d, p.invoice_id)
+    rows.push({ table: 'invoice_incomes', id: p.id, date: String(p.paid_at).slice(0, 10), amount: num(p.amount), label: `recebeu por nós · ${m.code} ${m.car || p.description || ''}`.trim(), partner: String(p.paid_to).trim().toUpperCase() })
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date))
+  return { rows, total: rows.reduce((s, r) => s + r.amount, 0) }
+}
+
+// ── CONTA-CORRENTE DE CADA SÓCIO (03/12/2026 — régua em lib/partners.ts) ──
+// Crédito = aporte (livro de capital + PAID BY ele em conta que não é dele). Débito = retirada (livro + conta pessoal dele
+// paga por outro + renda que ficou com ele). Saldo > 0 = a empresa deve a ele; < 0 = ele deve à empresa.
+// INFO = conta dele paga por ele mesmo: não mexe no saldo, aparece no extrato para ninguém procurar.
+export type PartnerMove = { date: string; kind: 'CREDIT' | 'DEBIT' | 'INFO'; amount: number; label: string; source: string; table?: string; id?: string }
+export function partnerAccount(d: FinData) {
+  const acc = new Map<string, PartnerMove[]>(PARTNERS.map(p => [p.code, []]))
+  const put = (code: string, m: PartnerMove) => acc.get(code)?.push(m)
+  for (const r of partnerContributions(d).rows) put(r.partner, { date: r.date, kind: 'CREDIT', amount: r.amount, label: r.label, source: 'PAID BY ' + r.partner, table: r.table, id: r.id })
+  for (const r of partnerDraws(d).rows) put(r.partner, { date: r.date, kind: 'DEBIT', amount: r.amount, label: r.label, source: r.table === 'invoice_incomes' ? 'RECEIVED BY ' + r.partner : 'PAID FOR ' + r.partner, table: r.table, id: r.id })
+  for (const c of d.partnerCharges) {
+    const r = c.linha
+    if (String(whoPaid(r) || '').toUpperCase() !== c.partner) continue
+    put(c.partner, { date: String(r.payment_date || r.expense_date || r.purchase_date || '').slice(0, 10), kind: 'INFO', amount: c.valor, label: rowLabel(d, c.tabela, r), source: 'PAID BY + FOR ' + c.partner, table: c.tabela, id: r.id })
+  }
+  for (const e of d.capitalEvents || []) {
+    const p = partnerFromMember(e.member)
+    if (!p) continue
+    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'CONTRIBUTION' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'CONTRIBUTION' ? 'aporte' : 'retirada'), source: 'LEDGERS · ' + (e.kind === 'CONTRIBUTION' ? 'APORTE' : 'RETIRADA'), table: 'capital_events', id: e.id })
+  }
+  return PARTNERS.map(p => {
+    const moves = (acc.get(p.code) || []).sort((a, b) => b.date.localeCompare(a.date))
+    const credit = moves.filter(m => m.kind === 'CREDIT').reduce((s, m) => s + m.amount, 0)
+    const debit = moves.filter(m => m.kind === 'DEBIT').reduce((s, m) => s + m.amount, 0)
+    return { ...p, moves, credit, debit, balance: credit - debit }
+  })
+}
+export { partnerOf }
+
 export function ledgerTotals(d: FinData) {
   if (!d.ledgersReady) return null
   const partnerInKind = partnerContributions(d).total
+  const partnerDrawn = partnerDraws(d).total
   const contributions = d.capitalEvents!.filter((c: any) => c.kind === 'CONTRIBUTION').reduce((s: number, c: any) => s + num(c.amount), 0) + partnerInKind
-  const capDraws = d.capitalEvents!.filter((c: any) => c.kind === 'DRAW').reduce((s: number, c: any) => s + num(c.amount), 0)
+  const capDraws = d.capitalEvents!.filter((c: any) => c.kind === 'DRAW').reduce((s: number, c: any) => s + num(c.amount), 0) + partnerDrawn
   let loanBalance = 0, interestPaid = 0
   for (const e of d.financingEvents!) {
     if (e.kind === 'DISBURSEMENT') loanBalance += num(e.amount)
@@ -533,7 +623,7 @@ export function ledgerTotals(d: FinData) {
   const cashAccounts = [...latest.entries()].map(([account, v]) => ({ account, date: v.date, balance: v.balance }))
     .sort((a, b) => b.balance - a.balance)
   const cashTotal = cashAccounts.reduce((s, a) => s + a.balance, 0)
-  return { contributions, partnerInKind, capDraws, loanBalance, interestPaid, cashAccounts, cashTotal }
+  return { contributions, partnerInKind, partnerDrawn, capDraws, loanBalance, interestPaid, cashAccounts, cashTotal }
 }
 
 // Data de reconhecimento de um invoice FECHADO (insight do Márcio, 20/ago):

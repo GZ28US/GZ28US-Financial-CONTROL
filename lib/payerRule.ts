@@ -24,6 +24,7 @@
 // importante é o Flow reportar» — a regra mora aqui.
 // invoice_items não aparece: «não existe movimentação financeira no ITEMS».
 // house_choice (18/10/2026): a tela MOSTRA o PAID FROM, e o vazio grava GZ28US como no 'house'.
+import { PARTNER_CODES } from '@/lib/partners'
 export type PayerMode = 'choice' | 'house' | 'house_choice' | 'none'
 export const HOUSE_PAYER = 'GZ28US'
 export const PAYER_RULE = {
@@ -50,7 +51,7 @@ export const fixedCostPayerTable = (costType: string | null | undefined): PayerT
 
 const blank = (v: unknown) => !String(v ?? '').trim()
 // O whoPaid (auditPayer/closeScore) só lê do SOURCE os valores GZ28US/GZ28BR/REGIONS; texto de cartão («Visa ••••7666») não é pagador.
-const isOtherPayerSource = (v: unknown) => ['GZ28LEGACY', 'GZ28BR', 'BETO'].includes(String(v ?? '').trim().toUpperCase())   // + BETO: aporte do sócio (10/11/2026)
+const isOtherPayerSource = (v: unknown) => ['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(String(v ?? '').trim().toUpperCase())   // + BETO: aporte do sócio (10/11/2026)
 
 // ESCONDIDO GRAVA — na linha nova, e na hora em que o pagamento nasce; nunca por cima.
 // `before` = a linha como estava ANTES deste salvamento (null = linha nova).
