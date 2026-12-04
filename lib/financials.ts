@@ -651,7 +651,7 @@ export function partnerAccount(d: FinData, opts?: { seasonsByPartner?: Record<st
   for (const e of d.financingEvents || []) {
     const p = partnerFromMember(finById.get(e.financing_id)?.lender)
     if (!p || (e.kind !== 'DISBURSEMENT' && e.kind !== 'PAYMENT')) continue
-    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'DISBURSEMENT' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'DISBURSEMENT' ? 'empréstimo à empresa' : 'amortização do empréstimo'), source: 'LEDGERS · EMPRÉSTIMO ' + (e.kind === 'DISBURSEMENT' ? 'RECEBIDO' : 'AMORTIZADO'), type: e.kind === 'DISBURSEMENT' ? 'INCOME' : 'EXPENSE', rel: 'Paid To', table: 'financing_events', id: e.id })
+    put(p.code, { date: String(e.event_date || '').slice(0, 10), kind: e.kind === 'DISBURSEMENT' ? 'CREDIT' : 'DEBIT', amount: num(e.amount), label: e.description || (e.kind === 'DISBURSEMENT' ? 'empréstimo à empresa' : 'amortização do empréstimo'), source: 'LEDGERS · EMPRÉSTIMO ' + (e.kind === 'DISBURSEMENT' ? 'RECEBIDO' : 'AMORTIZADO'), type: e.kind === 'DISBURSEMENT' ? 'INCOME' : 'EXPENSE', rel: e.kind === 'DISBURSEMENT' ? 'Paid By' : 'Paid To', table: 'financing_events', id: e.id })
   }
   return PARTNERS.map(p => {
     const moves = (acc.get(p.code) || []).sort((a, b) => b.date.localeCompare(a.date))

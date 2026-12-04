@@ -3,9 +3,10 @@
 // Quando as demonstrações merecerem, troca FIN_STAGE para 'BETA' aqui e o
 // selo muda em todas as telas e relatórios de uma vez.
 export const FIN_STAGE: 'ALPHA' | 'BETA' | 'STABLE' = 'ALPHA'
-export const FIN_VERSION = '0.20.5'
+export const FIN_VERSION = '0.20.6'
 
 export const FIN_CHANGELOG: { version: string; date: string; notes: string }[] = [
+  { version: '0.20.6', date: '2026-12-04', notes: 'Empréstimo do sócio (LEDGERS, DISBURSEMENT) aparece como «Paid By» no extrato, não «Paid To» (era crédito com rótulo de débito). Kit Hellion do Typhoon: compra inteira PAID BY BETO + reembolso parcial em linha própria (PAID BY GZ28LEGACY, PAID TO BETO).' },
   { version: '0.20.5', date: '2026-12-04', notes: 'CONTA-CORRENTE, DRE, DFC e Balanço não baixam mais a trilha data_fixes inteira (38 mil linhas, ~40 páginas): só o DATA CHECK pede (loadFinancials({ withFixes: true })). A página do sócio ficava em «Loading...».' },
   { version: '0.20.4', date: '2026-12-04', notes: 'SÓ PAID BY E PAID TO (Márcio, 04/12: «ficam Paid By e Paid To em todos os lugares» · livros GZ28LEGACY, GZ28BR, GZ28US, BETO, CHEFE, DEMA). O paid_for era o paid_to de novo (de quem é a conta) e caiu: PAID TO sócio = conta pessoal dele. A conta-corrente só LISTA: US (paid_from/paid_to sócio, PERSONAL na season do sócio, LEDGERS, folha em aberto) + BR/LEGACY (paid_from/paid_to sócio, via /api/intercompany/ledger, fora da conta BR×US). Créditos HPT do Equalizer = BR.542.2, PAID TO CHEFE.' },
   { version: '0.20.3', date: '2026-12-04', notes: 'CAMPOS DUPLICADOS FORA (Márcio, 04/12: «LIMPE TODOS OS CAMPOS DUPLICADOS»). Sócio = POSITION com «Owner» (staff.is_partner caiu). Despesa de STAFF pessoal de sócio = origin PERSONAL + season do sócio (staff_expenses.paid_for caiu). staff_expenses.paid_via caiu (era o payment_method de novo). A conta-corrente só lista o que já existe nos bancos.' },
