@@ -13,7 +13,7 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { formatShortDate } from '@/lib/utils'
 import { loadFinancials, partnerAccount } from '@/lib/financials'
-import { partnerOf } from '@/lib/partners'
+import { isOwnerPosition, partnerOf } from '@/lib/partners'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 type Acc = ReturnType<typeof partnerAccount>[number]
@@ -26,7 +26,7 @@ const KIND = {
 
 export default function PartnerAccountPage() {
   const staffId = String(useParams().id)
-  const [staff, setStaff] = useState<{ name: string; nickname: string | null; is_partner: boolean } | null>(null)
+  const [staff, setStaff] = useState<{ name: string; nickname: string | null; position: string | null } | null>(null)
   const [acc, setAcc] = useState<Acc | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -34,10 +34,10 @@ export default function PartnerAccountPage() {
   useEffect(() => {
     (async () => {
       try {
-        const { data, error: e } = await supabase.from('staff').select('name, nickname, is_partner').eq('id', staffId).maybeSingle()
+        const { data, error: e } = await supabase.from('staff').select('name, nickname, position').eq('id', staffId).maybeSingle()
         if (e) throw new Error(e.message)
         setStaff(data as any)
-        const p = data?.is_partner ? partnerOf(data.nickname) : null
+        const p = isOwnerPosition(data?.position) ? partnerOf(data?.nickname) : null
         if (p) {
           const [d, se] = await Promise.all([loadFinancials(), supabase.from('seasons').select('id').eq('staff_id', staffId)])
           if (se.error) throw new Error(se.error.message)
@@ -58,8 +58,8 @@ export default function PartnerAccountPage() {
 
       {loading ? <p className="text-2xl text-gray-400">Loading...</p>
         : error ? <p className="text-red-400">{error}</p>
-        : !staff?.is_partner || !acc ? (
-          <p className="text-xl text-amber-300">Este membro não está marcado como SÓCIO DA LLC com apelido (STAFF → EDIT). A conta-corrente existe só para sócio.</p>
+        : !isOwnerPosition(staff?.position) || !acc ? (
+          <p className="text-xl text-amber-300">Este membro não é sócio (POSITION com «Owner») com apelido (STAFF → EDIT). A conta-corrente existe só para sócio.</p>
         ) : (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8 max-w-4xl">

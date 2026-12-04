@@ -125,7 +125,6 @@ export default function EditExpensePage() {
       ...paymentCols,
       // Legacy write-through (older screens still read these):
       source: payment.paidFrom,
-      paid_via: payment.method,
       expense_date: type === 'SINGLE' ? expenseDate : null,
       receipt_url: receiptUrls.length > 0 ? JSON.stringify(receiptUrls) : null,
       updated_at: new Date().toISOString(),

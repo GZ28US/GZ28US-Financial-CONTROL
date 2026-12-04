@@ -5,7 +5,9 @@
 // and paid for Beto, Chefe e Dema, onde haverá o controle de quanto cada sócio tem de $ ou deve à empresa» ·
 // «deixam de existir as despesas pessoais dos sócios, elas passam pra esta conta-corrente».
 //
-// O CÓDIGO é o APELIDO do cadastro do staff em maiúsculas (staff.is_partner + staff.nickname, MIGRATION_staff_socio_apelido.sql).
+// O CÓDIGO é o APELIDO do cadastro do staff em maiúsculas (staff.nickname). QUEM É SÓCIO já estava no cadastro: o POSITION
+// diz «… - Owner» (CEO/CFO/CTO - Owner). O is_partner que nasceu ao lado era campo duplicado e caiu (Márcio 04/12/2026:
+// «LIMPE TODOS OS CAMPOS DUPLICADOS»; MIGRATION_limpa_duplicados_socios.sql).
 // Esta lista é o espelho do cadastro para o código que roda sem banco (régua de pagador, robôs da conciliação):
 // sócio novo ou apelido trocado no cadastro = mudar AQUI também (a tela da conta-corrente avisa quando não acha o apelido).
 //
@@ -25,6 +27,9 @@ export const PARTNERS = [
 ] as const
 export type PartnerCode = typeof PARTNERS[number]['code']
 export const PARTNER_CODES: readonly string[] = PARTNERS.map(p => p.code)
+
+// Sócio = POSITION com «Owner» (o campo que já existia). Uma régua só, para tela e financeiro.
+export const isOwnerPosition = (position: unknown): boolean => /owner/i.test(String(position ?? ''))
 
 const up = (v: unknown) => String(v ?? '').trim().toUpperCase()
 export const isPartnerCode = (v: unknown): boolean => PARTNER_CODES.includes(up(v))

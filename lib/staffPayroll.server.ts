@@ -25,7 +25,7 @@
 // `paid_from` é preenchido na hora do pagamento, e o Data Checker só o cobra
 // de linha que já tem payment_date.
 //   • cada pagamento é uma LINHA em expenses, com expense_date do período,
-//     `payment_date` vazio enquanto não foi pago e `paid_via` (CASH/ZELLE/…).
+//     `payment_date` vazio enquanto não foi pago e `payment_method` (CASH/ZELLE/…).
 //
 // Este job roda no cron: no dia do pagamento, cria a linha EM ABERTO de cada
 // season ativa. A partir daí o valor aparece como pendente até alguém dar baixa

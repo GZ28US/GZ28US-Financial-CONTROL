@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH } from '@/lib/utils'
+import { isOwnerPosition } from '@/lib/partners'
 
 function pad3(n: number) { return String(n).padStart(3, '0') }
 
@@ -45,8 +46,7 @@ export default function EditStaffPage() {
   const [city, setCity] = useState('')
   const [stateUf, setStateUf] = useState('')
   const [preferred, setPreferred] = useState('WhatsApp')
-  // Sócio da LLC + apelido (03/12/2026): o apelido é o nome do sócio no PAID BY / PAID FOR e na conta-corrente.
-  const [isPartner, setIsPartner] = useState(false)
+  // Apelido (03/12/2026): o nome do sócio no PAID BY / PAID FOR e na conta-corrente. Sócio = POSITION «… - Owner» (lib/partners).
   const [nickname, setNickname] = useState('')
 
   useEffect(() => {
@@ -81,7 +81,6 @@ export default function EditStaffPage() {
     setCity(data.city || '')
     setStateUf(data.state || '')
     setPreferred(data.preferred_message_method || 'WhatsApp')
-    setIsPartner(!!data.is_partner)
     setNickname(data.nickname || '')
     setLoading(false)
   }
@@ -91,7 +90,7 @@ export default function EditStaffPage() {
       alert('Please fill in all fields')
       return
     }
-    if (isPartner && !nickname.trim()) {
+    if (isOwnerPosition(position) && !nickname.trim()) {
       alert('Sócio precisa de apelido (é o nome dele no PAID BY / PAID FOR)')
       return
     }
@@ -114,7 +113,6 @@ export default function EditStaffPage() {
         city: city.trim() || null,
         state: stateUf.trim() || null,
         preferred_message_method: preferred || null,
-        is_partner: isPartner,
         nickname: nickname.trim() || null,
         updated_at: new Date().toISOString(),
       })
@@ -170,10 +168,7 @@ export default function EditStaffPage() {
             <label className="block mb-2 text-lg font-bold">NICKNAME / APELIDO</label>
             <input value={nickname} onChange={(e) => setNickname(e.target.value)} className={inputClass} placeholder="e.g. Dema" />
           </div>
-          <label className="flex items-center gap-3 mt-8 text-xl font-bold cursor-pointer">
-            <input type="checkbox" checked={isPartner} onChange={(e) => setIsPartner(e.target.checked)} className="w-6 h-6" />
-            SÓCIO DA LLC
-          </label>
+          <p className="mt-8 text-lg text-gray-400">{isOwnerPosition(position) ? 'SÓCIO DA LLC (POSITION com «Owner»)' : 'Sócio = POSITION com «Owner»'}</p>
         </div>
 
         <div>

@@ -85,7 +85,7 @@ export default function LedgersPage() {
       ['inputs', qtyLine, r => r.description || ''], ['inventory', stockLine, r => r.description || ''], ['fixed_cost_expenses', num, r => r.description || ''], ['staff_expenses', num, r => r.description || r.type || ''],
     ]
     const got = await Promise.all(T.map(([t]) => supabase.from(t).select('*').in('paid_from', PARTNER_CODES as string[]).not('payment_date', 'is', null)))
-    const rows = got.flatMap((g, i) => (g.data || []).filter((r: any) => (T[i][0] !== 'inventory' || r.source_type === 'PURCHASED') && String(r.paid_for || '').toUpperCase() !== String(r.paid_from || '').toUpperCase()).map((r: any) => ({ key: T[i][0] + ':' + r.id, date: String(r.payment_date).slice(0, 10), amount: T[i][1](r), label: T[i][2](r), who: partnerOf(r.paid_from)?.member || String(r.paid_from) })))
+    const rows = got.flatMap((g, i) => (g.data || []).filter((r: any) => (T[i][0] !== 'inventory' || r.source_type === 'PURCHASED') && !(T[i][0] === 'staff_expenses' && String(r.origin || '').toUpperCase() === 'PERSONAL') && String(r.paid_for || '').toUpperCase() !== String(r.paid_from || '').toUpperCase()).map((r: any) => ({ key: T[i][0] + ':' + r.id, date: String(r.payment_date).slice(0, 10), amount: T[i][1](r), label: T[i][2](r), who: partnerOf(r.paid_from)?.member || String(r.paid_from) })))
     setInKind(rows.sort((a, b) => b.date.localeCompare(a.date)))
     setReady(true)
   }

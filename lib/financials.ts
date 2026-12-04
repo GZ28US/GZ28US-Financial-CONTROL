@@ -14,7 +14,7 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { BASE_PATH } from '@/lib/utils'
 import { US_CLIENT_GZ28BR } from '@/lib/crossingBalance'
 import { isBR } from '@/lib/books'
-import { PARTNERS, PARTNER_CODES, isPartnerCode, partnerOf, partnerFromMember } from '@/lib/partners'
+import { PARTNERS, PARTNER_CODES, isOwnerPosition, isPartnerCode, partnerOf, partnerFromMember } from '@/lib/partners'
 
 const num = (v: unknown) => parseFloat(String(v)) || 0
 const okDate = (d: string | null | undefined) => !!d && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -137,7 +137,7 @@ export async function loadFinancials(): Promise<FinData> {
     // cancel_status do ITEM nasce na MIGRATION_invoice_items_cancel_status.sql (14/set) — roda ANTES deste deploy.
     fetchAll('invoice_items', 'id, invoice_id, description, unit_price, quantity, base_tributavel, mirror_expense_id, cancel_status'),
     fetchAll('invoice_services', 'id, invoice_id, description, price'),
-    fetchAll('staff_expenses', 'id, type, description, amount, expense_date, payment_date, origin, paid_from, paid_to, source, season_id, order_number, cancel_status, paid_for'),
+    fetchAll('staff_expenses', 'id, type, description, amount, expense_date, payment_date, origin, paid_from, paid_to, source, season_id, order_number, cancel_status'),
     fetchAll('fixed_cost_expenses', 'id, supplier_id, description, amount, expense_date, payment_date, paid_from, paid_to, source, bank_transaction_id, paid_for'),
     fetchAll('fixed_cost_suppliers', 'id, company, description, cost_type, date_conclusion, periodicity, payment_day_1, payment_day_2'),
     fetchAll('assets', 'id, description, supplier, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, order_number, cancel_status, paid_for'),
@@ -152,11 +152,13 @@ export async function loadFinancials(): Promise<FinData> {
     fetchAll('rides', '*'),
     fetchAll('clients', 'id, name, country, state'),
   ])
-  const [capitalEvents, financingRows, financingEvents, cashBalances, dataFixes, intercompany] = await Promise.all([
+  const [capitalEvents, financingRows, financingEvents, cashBalances, dataFixes, intercompany, seasonsOwn, staffOwn] = await Promise.all([
     fetchOpt('capital_events', '*'), fetchOpt('financing', '*'),
     fetchOpt('financing_events', '*'), fetchOpt('cash_balances', '*'),
     fetchOpt('data_fixes', '*'),
     (async () => { try { const r = await fetch(BASE_PATH + '/api/intercompany/ledger', { headers: await sessionHeaders(), cache: 'no-store' }); const j = await r.json(); return r.ok && j.ok ? { entries: j.entries || [], transfers: j.transfers || [] } : null } catch { return null } })(),
+    // De quem é a despesa de STAFF: season → staff. Sócio = POSITION «Owner» + apelido (lib/partners).
+    fetchOpt('seasons', 'id, staff_id'), fetchOpt('staff', 'id, position, nickname'),
   ])
   // ── ESTORNO: a linha que não conta dinheiro sai AQUI, uma vez, para todo mundo (régua em lib/estorno.ts) ──
   // Despesa e item casam a negativa sem pedido DENTRO da invoice; as tabelas soltas só pelo pedido. Custo fixo não tem
@@ -170,18 +172,26 @@ export async function loadFinancials(): Promise<FinData> {
   }
   // PAID FOR sócio: a conta é pessoal dele — sai da empresa aqui, uma vez, para todo mundo (depois do estorno: estornada não conta nem lá).
   const partnerCharges: FinData['partnerCharges'] = []
-  const pessoal = (tabela: string, rows: any[], valor: (r: any) => number) => {
+  const pessoal = (tabela: string, rows: any[], valor: (r: any) => number, quem: (r: any) => string | null = r => isPartnerCode(r.paid_for) ? String(r.paid_for).trim().toUpperCase() : null) => {
     const out: any[] = []
     for (const r of rows) {
-      if (isPartnerCode(r.paid_for)) partnerCharges.push({ tabela, linha: r, valor: valor(r), partner: String(r.paid_for).trim().toUpperCase() })
+      const partner = quem(r)
+      if (partner) partnerCharges.push({ tabela, linha: r, valor: valor(r), partner })
       else out.push(r)
     }
     return out
   }
+  // staff_expenses NÃO tem PAID FOR (seria campo duplicado — Márcio 04/12/2026): conta pessoal de sócio = origin PERSONAL
+  // numa season cujo staff é sócio. A season já diz de quem é; o origin já diz que é pessoal.
+  const staffPartner = new Map<string, string>()
+  for (const st of (staffOwn || []) as any[]) { const p = isOwnerPosition(st.position) ? partnerOf(st.nickname) : null; if (p) staffPartner.set(st.id, p.code) }
+  const seasonPartner = new Map<string, string>()
+  for (const se of (seasonsOwn || []) as any[]) { const c = staffPartner.get(se.staff_id); if (c) seasonPartner.set(se.id, c) }
+  const staffPessoalDeSocio = (r: any) => String(r.origin || '').toUpperCase() === 'PERSONAL' ? seasonPartner.get(r.season_id) || null : null
   const porInvoice = (r: any) => r.invoice_id
   const invExpenses = pessoal('invoice_expenses', tira('invoice_expenses', invExpensesAll, expLine, porInvoice), expLine)
   const invParts = tira('invoice_items', invPartsAll, qtyLine, porInvoice)
-  const expenses = pessoal('staff_expenses', tira('staff_expenses', expensesAll, (r: any) => num(r.amount)), (r: any) => num(r.amount))
+  const expenses = pessoal('staff_expenses', tira('staff_expenses', expensesAll, (r: any) => num(r.amount)), (r: any) => num(r.amount), staffPessoalDeSocio)
   const goods = pessoal('assets', tira('assets', goodsAll, qtyLine), qtyLine)
   const goodExpenses = pessoal('assets_expenses', tira('assets_expenses', goodExpensesAll, (r: any) => num(r.amount)), (r: any) => num(r.amount))
   const inputs = pessoal('inputs', tira('inputs', inputsAll, qtyLine), qtyLine)

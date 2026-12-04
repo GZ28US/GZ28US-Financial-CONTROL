@@ -23,12 +23,11 @@ type Expense = {
   expense_date: string | null
   // Preenchidos quando o dinheiro realmente saiu — previsão fica com os dois vazios.
   payment_date: string | null
-  paid_via: string | null
+  payment_method: string | null
   receipt_url: string | null
   // ÂNCORA EM REAIS: quando existe, o real é o valor fixo e o dólar é
   // consequência — vivo enquanto em aberto, congelado no dia do pagamento.
   amount_brl: number | null
-  payment_method: string | null
   paid_from: string | null
   paid_to: string | null
 }
@@ -176,7 +175,6 @@ export default function ExpensesPage() {
       ...payerToRow(payPayment, 'staff_expenses', true),
       // Legacy write-through, como nas outras telas de despesa de staff.
       source: payPayment.paidFrom || null,
-      paid_via: payPayment.method || null,
       updated_at: new Date().toISOString(),
     }).eq('id', paying.id)
     setSavingPay(false)
@@ -750,7 +748,7 @@ export default function ExpensesPage() {
                   </div>
                   {paid && (
                     <p className="text-xs text-gray-500">
-                      Paid: {formatDate(expense.payment_date)}{expense.paid_via ? ' · ' + expense.paid_via : ''}{expense.paid_from ? ' · from ' + expense.paid_from : ''}
+                      Paid: {formatDate(expense.payment_date)}{expense.payment_method ? ' · ' + expense.payment_method : ''}{expense.paid_from ? ' · from ' + expense.paid_from : ''}
                     </p>
                   )}
                   {expense.description && <p className="text-sm text-gray-300 truncate" title={expense.description}>{expense.description}</p>}

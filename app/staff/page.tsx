@@ -6,6 +6,7 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH, formatUSD, toWaNumber } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
+import { isOwnerPosition } from '@/lib/partners'
 
 type StaffMember = {
   id: string
@@ -13,7 +14,6 @@ type StaffMember = {
   name: string
   position: string
   phone: string | null
-  is_partner?: boolean | null
   nickname?: string | null
   latestConclusion: string | null
   latestEntry: string | null
@@ -268,7 +268,7 @@ export default function StaffPage() {
                 <h2 className="text-2xl font-bold">
                   {member.name}
                   {member.nickname && <span className="text-gray-400"> · «{member.nickname}»</span>}
-                  {member.is_partner && <span className="ml-3 align-middle text-sm bg-yellow-600 text-black rounded-lg px-2 py-1">SÓCIO</span>}
+                  {isOwnerPosition(member.position) && <span className="ml-3 align-middle text-sm bg-yellow-600 text-black rounded-lg px-2 py-1">SÓCIO</span>}
                 </h2>
                 <p className="text-lg text-gray-400">{member.position}</p>
               </div>
@@ -308,7 +308,7 @@ export default function StaffPage() {
                   SEASONS
                 </Link>
 
-                {member.is_partner && (
+                {isOwnerPosition(member.position) && (
                   <Link
                     href={`/staff/${member.id}/account`}
                     className="bg-yellow-600 hover:bg-yellow-500 text-black px-5 py-3 rounded-2xl font-bold"

@@ -45,7 +45,8 @@ export const methodsFor = (paidTo: string | null | undefined): readonly string[]
 export const PAID_FROM_OPTIONS: readonly string[] = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES]
 export const PAID_TO_OPTIONS: readonly string[] = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES]
 // PAID FOR só nas tabelas de GASTO (as que têm PAID BY); renda e estoque doado não têm.
-const PAID_FOR_TABLES = new Set<string>(['invoice_expenses', 'assets', 'assets_expenses', 'staff_expenses', 'inputs', 'inventory', 'fixed_cost_expenses', 'fixed_cost_marketing'])
+// staff_expenses NÃO tem PAID FOR: lá «de quem é» já é dado — origin PERSONAL + a season do dono (04/12/2026, campo duplicado removido).
+const PAID_FOR_TABLES = new Set<string>(['invoice_expenses', 'assets', 'assets_expenses', 'inputs', 'inventory', 'fixed_cost_expenses', 'fixed_cost_marketing'])
 export const hasPaidFor = (table: string) => PAID_FOR_TABLES.has(table)
 
 // ── QUEM PAGA E QUEM RECEBE, TABELA POR TABELA (Márcio, 11/set/2026) ─────────
