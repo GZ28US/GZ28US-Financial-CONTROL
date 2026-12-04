@@ -91,7 +91,7 @@ export default function EditStaffPage() {
       return
     }
     if (isOwnerPosition(position) && !nickname.trim()) {
-      alert('Sócio precisa de apelido (é o nome dele no PAID BY / PAID FOR)')
+      alert('Sócio precisa de apelido (é o nome dele no PAID BY / PAID TO)')
       return
     }
 

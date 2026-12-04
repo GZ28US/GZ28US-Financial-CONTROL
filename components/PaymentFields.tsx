@@ -44,8 +44,9 @@ export const methodsFor = (paidTo: string | null | undefined): readonly string[]
 // RECEIVED BY das rendas (o dinheiro ficou com ele = débito). PAID FOR (logo abaixo) diz de quem é a conta: vazio = da empresa.
 export const PAID_FROM_OPTIONS: readonly string[] = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES]
 export const PAID_TO_OPTIONS: readonly string[] = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES]
-// PAID FOR só nas tabelas de GASTO (as que têm PAID BY); renda e estoque doado não têm.
-// staff_expenses NÃO tem PAID FOR: lá «de quem é» já é dado — origin PERSONAL + a season do dono (04/12/2026, campo duplicado removido).
+// PAID FOR = o PAID TO (de quem é a conta) — UM campo só (Márcio 04/12/2026: «sem campos duplicados»; a coluna paid_for caiu).
+// Nas tabelas de gasto o PAID TO é escondido (GZ28US); o seletor PAID FOR só deixa trocar a empresa por um dos 3 sócios.
+// staff_expenses fica de fora: lá «de quem é» já é dado — origin PERSONAL + a season do dono.
 const PAID_FOR_TABLES = new Set<string>(['invoice_expenses', 'assets', 'assets_expenses', 'inputs', 'inventory', 'fixed_cost_expenses', 'fixed_cost_marketing'])
 export const hasPaidFor = (table: string) => PAID_FOR_TABLES.has(table)
 
@@ -67,8 +68,8 @@ export type PaymentInfo = {
   // paidFrom/paidTo carregados, é o que decide quando o campo escondido grava
   // (hiddenPayers, em lib/payerRule.ts).
   wasPaid: boolean | null
-  // PAID FOR (03/12/2026): '' = conta da empresa; DEMA/CHEFE/BETO = conta pessoal do sócio. undefined = o formulário não
-  // carregou a coluna — aí ela nunca vai no payload (salvar não apaga o que está gravado).
+  // PAID FOR (03/12/2026) = paid_to quando é sócio: '' = conta da empresa; DEMA/CHEFE/BETO = conta pessoal do sócio.
+  // undefined = o formulário não carregou o paid_to — aí nada vai no payload.
   paidFor?: string
 }
 
@@ -77,16 +78,19 @@ export type PaymentInfo = {
 // (RECORD PAYMENT); os formulários comuns passam pelo paymentToRow, que chama isto.
 // Escolha grava o que a tela mostra; escondido segue hiddenPayers (linha nova, ou
 // pagamento nascendo agora com o campo vazio — nunca por cima de um valor gravado).
-export function payerToRow(p: PaymentInfo, table: PayerTable, paidNow: boolean): { paid_from?: string | null; paid_to?: string | null; paid_for?: string | null } {
+export function payerToRow(p: PaymentInfo, table: PayerTable, paidNow: boolean): { paid_from?: string | null; paid_to?: string | null } {
   const rule: { paidFrom: PayerMode; paidTo: PayerMode } = PAYER_RULE[table]
-  const out: { paid_from?: string | null; paid_to?: string | null; paid_for?: string | null } = {
+  const out: { paid_from?: string | null; paid_to?: string | null } = {
     ...hiddenPayers(table, p.wasPaid === null ? null : { paid: p.wasPaid, paid_from: p.paidFrom, paid_to: p.paidTo }, paidNow),
   }
   if (rule.paidFrom === 'choice') out.paid_from = p.paidFrom || null
   // house_choice: o escolhido vale; vazio fica com o escondido do hiddenPayers (GZ28US).
   if (rule.paidFrom === 'house_choice' && p.paidFrom) out.paid_from = p.paidFrom
   if (rule.paidTo === 'choice') out.paid_to = p.paidTo || null
-  if (hasPaidFor(table) && p.paidFor !== undefined) out.paid_for = p.paidFor || null
+  if (hasPaidFor(table) && p.paidFor !== undefined) {
+    if (p.paidFor) out.paid_to = p.paidFor
+    else if (PARTNER_CODES.includes(String(p.paidTo || '').toUpperCase())) out.paid_to = HOUSE_PAYER   // voltou a ser da empresa
+  }
   return out
 }
 
@@ -105,7 +109,7 @@ export function defaultPayment(overrides?: Partial<PaymentInfo>): PaymentInfo {
 // Data Checker estava certo) e qualquer salvamento gravava o default fabricado.
 // Editar mostra a VERDADE: vazio = "— quem pagou? —" (o default GZ28US continua
 // só no defaultPayment, pra lançamento NOVO).
-export function paymentFromRow(row: { payment_method?: string | null; paid_from?: string | null; paid_to?: string | null; payment_date?: string | null; paid_for?: string | null }): PaymentInfo {
+export function paymentFromRow(row: { payment_method?: string | null; paid_from?: string | null; paid_to?: string | null; payment_date?: string | null }): PaymentInfo {
   return {
     method: row.payment_method || 'CASH',
     paidFrom: row.paid_from || '',
@@ -113,7 +117,7 @@ export function paymentFromRow(row: { payment_method?: string | null; paid_from?
     paid: !!row.payment_date,
     paymentDate: row.payment_date || todayYmd(),
     wasPaid: !!row.payment_date,
-    paidFor: row.paid_for === undefined ? undefined : (row.paid_for || ''),
+    paidFor: row.paid_to === undefined ? undefined : (PARTNER_CODES.includes(String(row.paid_to || '').toUpperCase()) ? String(row.paid_to).toUpperCase() : ''),
   }
 }
 
@@ -182,7 +186,7 @@ export default function PaymentFields({ value, onChange, table, hidePaidToggle }
       )}
       {showTo && (
         <div>
-          <label className="block mb-2 text-lg font-bold">RECEIVED BY</label>
+          <label className="block mb-2 text-lg font-bold">PAID TO</label>
           <select value={value.paidTo} onChange={(e) => set({ paidTo: e.target.value })} className={selectClass + (!value.paidTo ? ' border-amber-500 text-amber-300' : '')}>
             {!value.paidTo && <option value="">— de quem é a conta? —</option>}
             {PAID_TO_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -192,16 +196,16 @@ export default function PaymentFields({ value, onChange, table, hidePaidToggle }
       )}
       {showFor && (
         <div>
-          <label className="block mb-2 text-lg font-bold">PAID FOR</label>
+          <label className="block mb-2 text-lg font-bold">PAID TO</label>
           <select value={value.paidFor || ''} onChange={(e) => set({ paidFor: e.target.value })} className={selectClass + (value.paidFor ? ' border-yellow-500 text-yellow-300' : '')}>
-            <option value="">EMPRESA (GZ28US)</option>
-            {PARTNERS.map((p) => <option key={p.code} value={p.code}>{p.code} · pessoal do {p.nickname}</option>)}
+            <option value="">GZ28US</option>
+            {PARTNERS.map((p) => <option key={p.code} value={p.code}>{p.code}</option>)}
             {value.paidFor && !PARTNER_CODES.includes(value.paidFor) && <option value={value.paidFor}>{value.paidFor}</option>}
           </select>
         </div>
       )}
       {offRule(rule.paidFrom, value.paidFrom, 'PAID BY')}
-      {offRule(rule.paidTo, value.paidTo, 'RECEIVED BY')}
+      {!(showFor && PARTNER_CODES.includes(String(value.paidTo || '').toUpperCase())) && offRule(rule.paidTo, value.paidTo, "PAID TO")}
       {!hidePaidToggle && (
         <div className="sm:col-span-full flex items-start gap-4 flex-wrap">
           {/* Invisible label keeps the button on the same line as the date selects

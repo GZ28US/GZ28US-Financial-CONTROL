@@ -18,7 +18,7 @@ import { mirrorEnsureSupplier } from '@/lib/suppliersMirror'
 import { mirrorUsInvoicePaidToBR } from '@/lib/brPaidMirror'
 import { sincronizarTravessia, avisoDaTravessia, brMirrorFailureCause } from '@/lib/brShoppingMirror'
 import { DEFAULT_SOURCE, matchSource } from '@/components/SourceSelect'
-import { PARTNERS } from '@/lib/partners'
+import { PARTNERS, isPartnerCode } from '@/lib/partners'
 import { PAYMENT_METHODS, PAID_FROM_OPTIONS, PAID_TO_OPTIONS, HOUSE_PAYER, hiddenPayers, stockPayerTable, PaidFromSelect, methodsFor } from '@/components/PaymentFields'
 import { OrderChip, DeliverChip, DeliverFields, CancelChip, CancelSelect, hasDeliverChip, normCancelStatus, type DeliverChipRow, type CancelStatus } from '@/components/DeliverChip'
 import { foraDoDinheiro } from '@/lib/estorno'
@@ -87,7 +87,8 @@ type Expense = DeliverChipRow & {
   payment_method: string
   paid_from: string
   paid_to: string
-  // PAID FOR (03/12/2026, lib/partners.ts): '' = conta da empresa; DEMA/CHEFE/BETO = conta pessoal do sócio.
+  // PAID FOR (03/12/2026, lib/partners.ts): '' = conta da empresa; DEMA/CHEFE/BETO = conta pessoal do sócio. Só na TELA: no banco
+  // é o paid_to (de quem é a conta) — um campo só (04/12/2026, a coluna paid_for caiu).
   paid_for?: string
   // ORDER NUMBER é SAGRADO (lei 29/ago/2026): o número do pedido na loja é dado
   // da COMPRA (não do dinheiro) e vive aqui na origem.
@@ -762,7 +763,7 @@ export default function EditInvoicePage() {
         // PAID TO carrega a VERDADE (vazio = vazio): desde 12/set ele não aparece na tela, e
         // o `|| 'GZ28US'` de antes virava gravação na próxima edição da linha.
         paid_to: e.paid_to || '',
-        paid_for: e.paid_for || '',
+        paid_for: isPartnerCode(e.paid_to) ? String(e.paid_to).toUpperCase() : '',
         order_number: e.order_number || '',
         // Rastreio da PRÓPRIA LINHA — não há mais join com part_streams. E não
         // se carrega status nenhum: ele não existe mais como campo.
@@ -2602,12 +2603,13 @@ export default function EditInvoicePage() {
         receipt_url: editingExpense.receipt_urls.length > 0 ? JSON.stringify(editingExpense.receipt_urls) : null,
         payment_method: editingExpense.payment_method || 'CASH',
         paid_from: editingExpense.paid_from || null,
-        paid_for: editingExpense.paid_for || null,
         // PAID TO escondido (12/set/2026): só grava — GZ28US — quando esta edição registra o
         // pagamento de uma linha que estava sem e o campo está vazio; fora isso a chave nem vai
         // e o banco fica com o que tem. O `|| 'GZ28US'` de antes preenchia a linha velha a cada
         // salvamento, e com o campo fora da tela seria o app respondendo por ninguém.
         ...hidden,
+        // PAID FOR sócio = paid_to; tirou o sócio = volta a ser da empresa (GZ28US).
+        ...(editingExpense.paid_for ? { paid_to: editingExpense.paid_for } : isPartnerCode(editingExpense.paid_to) ? { paid_to: HOUSE_PAYER } : {}),
         // ORDER NUMBER sagrado: a edição da linha persiste o pedido também.
         order_number: (editingExpense.order_number || '').trim() || null,
         // PICKED UP / TRACKING / CARRIER: colunas desta linha. Linha não paga
@@ -2913,10 +2915,9 @@ export default function EditInvoicePage() {
         // Caso Drácula: salvar a invoice NÃO responde "quem pagou" por ninguém —
         // linha sem resposta continua NULL no banco.
         paid_from: ex.paid_from || null,
-        paid_for: ex.paid_for || null,
         // Linha NOVA: PAID TO nasce GZ28US, sempre, escondido (Márcio, 11/set: «deixe SEMPRE
         // como GZ28US, pra todas, só não mostre na tela»).
-        paid_to: HOUSE_PAYER,
+        paid_to: ex.paid_for || HOUSE_PAYER,   // PAID FOR sócio = paid_to
         // Legacy write-through: `source` stays the who-paid marker = PAID FROM.
         source: ex.paid_from || ex.source || null,
         // ORDER NUMBER é SAGRADO (29/ago/2026): toda linha nova persiste o
@@ -3356,7 +3357,7 @@ export default function EditInvoicePage() {
                       </select>
                     </div>
                     <div className="flex-1">
-                      <label className="block mb-1 text-sm text-gray-400">RECEIVED BY</label>
+                      <label className="block mb-1 text-sm text-gray-400">PAID TO</label>
                       <select value={p.paid_to || 'GZ28US'} onChange={(e) => { const a = [...scannedPayments]; a[i] = { ...a[i], paid_to: e.target.value }; setScannedPayments(a) }} className={`${selectClass} w-full`}>
                         {PAID_TO_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
                         {p.paid_to && !(PAID_TO_OPTIONS as readonly string[]).includes(p.paid_to) && <option value={p.paid_to}>{p.paid_to}</option>}
@@ -3862,10 +3863,10 @@ export default function EditInvoicePage() {
                 </select>
               </div>
               <div className="flex-1 min-w-[8rem]">
-                <label className="block mb-1 text-xs text-gray-400">PAID FOR</label>
+                <label className="block mb-1 text-xs text-gray-400">PAID TO</label>
                 <select value={newExpense.paid_for || ''} onChange={(e) => setNewExpense({ ...newExpense, paid_for: e.target.value })} className={`${smallInputClass} w-full${newExpense.paid_for ? ' border-yellow-500 text-yellow-300' : ''}`}>
-                  <option value="">EMPRESA</option>
-                  {PARTNERS.map(p => <option key={p.code} value={p.code}>{p.code} · pessoal</option>)}
+                  <option value="">GZ28US</option>
+                  {PARTNERS.map(p => <option key={p.code} value={p.code}>{p.code}</option>)}
                 </select>
               </div>
             </div>
@@ -4128,10 +4129,10 @@ export default function EditInvoicePage() {
                                 </select>
                               </div>
                               <div className="flex-1 min-w-[8rem]">
-                                <label className="block mb-1 text-xs text-gray-400">PAID FOR</label>
+                                <label className="block mb-1 text-xs text-gray-400">PAID TO</label>
                                 <select value={editingExpense.paid_for || ''} onChange={(e) => setEditingExpense({ ...editingExpense, paid_for: e.target.value })} className={`${smallInputClass} w-full${editingExpense.paid_for ? ' border-yellow-500 text-yellow-300' : ''}`}>
-                                  <option value="">EMPRESA</option>
-                                  {PARTNERS.map(p => <option key={p.code} value={p.code}>{p.code} · pessoal</option>)}
+                                  <option value="">GZ28US</option>
+                                  {PARTNERS.map(p => <option key={p.code} value={p.code}>{p.code}</option>)}
                                 </select>
                               </div>
                               {/* A tela nunca esconde o que está gravado FORA da régua: PAID TO diferente
@@ -4495,7 +4496,7 @@ export default function EditInvoicePage() {
                   {newPayment.source && !methodsFor(newPayment.paid_to).includes(newPayment.source) && <option value={newPayment.source}>{newPayment.source}</option>}
                 </select>
               </div>
-              <div className="flex-1 min-w-[8rem]"><label className="block mb-1 text-sm text-gray-400">RECEIVED BY</label>
+              <div className="flex-1 min-w-[8rem]"><label className="block mb-1 text-sm text-gray-400">PAID TO</label>
                 <select value={newPayment.paid_to || 'GZ28US'} onChange={(e) => setNewPayment({ ...newPayment, paid_to: e.target.value })} className={`${selectClass} w-full`}>
                   {PAID_TO_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
                   {newPayment.paid_to && !(PAID_TO_OPTIONS as readonly string[]).includes(newPayment.paid_to) && <option value={newPayment.paid_to}>{newPayment.paid_to}</option>}
@@ -4561,7 +4562,7 @@ export default function EditInvoicePage() {
                                 {editingPayment.source && !methodsFor(editingPayment.paid_to).includes(editingPayment.source) && <option value={editingPayment.source}>{editingPayment.source}</option>}
                               </select>
                             </div>
-                            <div className="flex-1 min-w-[8rem]"><label className="block mb-1 text-sm text-gray-400">RECEIVED BY</label>
+                            <div className="flex-1 min-w-[8rem]"><label className="block mb-1 text-sm text-gray-400">PAID TO</label>
                               <select value={editingPayment.paid_to || 'GZ28US'} onChange={(e) => setEditingPayment({ ...editingPayment, paid_to: e.target.value })} className={`${selectClass} w-full`}>
                                 {PAID_TO_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
                                 {editingPayment.paid_to && !(PAID_TO_OPTIONS as readonly string[]).includes(editingPayment.paid_to) && <option value={editingPayment.paid_to}>{editingPayment.paid_to}</option>}
@@ -4616,7 +4617,7 @@ export default function EditInvoicePage() {
                                 })}
                               </div>
                             )}
-                            {isBR(editingPayment.paid_to) && <p className="mt-1 text-xs text-amber-300">RECEIVED BY {editingPayment.paid_to}: tag the PIX/TED that landed in Brazil as BR entry — the app copies it to the BR mirror and swaps it for the Regions entry when the remittance arrives.</p>}
+                            {isBR(editingPayment.paid_to) && <p className="mt-1 text-xs text-amber-300">PAID TO {editingPayment.paid_to}: tag the PIX/TED that landed in Brazil as BR entry — the app copies it to the BR mirror and swaps it for the Regions entry when the remittance arrives.</p>}
                             {isShoppingInvoice && <p className="mt-1 text-xs text-amber-300">006.N: tag the wire/Zelle that landed at Regions as Regions entry — on a remittance piece only that file crosses to the covered incomes; untyped files never cross.</p>}
                           </div>
                           <div className="flex gap-3">

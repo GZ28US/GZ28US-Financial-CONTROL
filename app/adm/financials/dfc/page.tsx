@@ -52,7 +52,7 @@ const ROWS: RowDef[] = [
   { kind: 'sub', keys: ['RECEIPTS_CARS', 'CAR_BUY'], label: 'Caixa dos carros (export)' },
   { kind: 'head', label: 'FINANCIAMENTO' },
   { kind: 'line', key: 'CAPITAL', label: 'Aportes de capital' },
-  { kind: 'line', key: 'DRAW', label: 'Retiradas dos sócios (LEDGERS + PAID FOR sócio)' },
+  { kind: 'line', key: 'DRAW', label: 'Retiradas dos sócios (LEDGERS + PAID TO sócio)' },
   { kind: 'line', key: 'LOAN_IN', label: 'Empréstimos recebidos' },
   { kind: 'line', key: 'LOAN_PAY', label: 'Empréstimos amortizados' },
   { kind: 'line', key: 'INTEREST', label: 'Juros pagos' },

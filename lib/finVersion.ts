@@ -3,9 +3,10 @@
 // Quando as demonstrações merecerem, troca FIN_STAGE para 'BETA' aqui e o
 // selo muda em todas as telas e relatórios de uma vez.
 export const FIN_STAGE: 'ALPHA' | 'BETA' | 'STABLE' = 'ALPHA'
-export const FIN_VERSION = '0.20.3'
+export const FIN_VERSION = '0.20.4'
 
 export const FIN_CHANGELOG: { version: string; date: string; notes: string }[] = [
+  { version: '0.20.4', date: '2026-12-04', notes: 'SÓ PAID BY E PAID TO (Márcio, 04/12: «ficam Paid By e Paid To em todos os lugares» · livros GZ28LEGACY, GZ28BR, GZ28US, BETO, CHEFE, DEMA). O paid_for era o paid_to de novo (de quem é a conta) e caiu: PAID TO sócio = conta pessoal dele. A conta-corrente só LISTA: US (paid_from/paid_to sócio, PERSONAL na season do sócio, LEDGERS, folha em aberto) + BR/LEGACY (paid_from/paid_to sócio, via /api/intercompany/ledger, fora da conta BR×US). Créditos HPT do Equalizer = BR.542.2, PAID TO CHEFE.' },
   { version: '0.20.3', date: '2026-12-04', notes: 'CAMPOS DUPLICADOS FORA (Márcio, 04/12: «LIMPE TODOS OS CAMPOS DUPLICADOS»). Sócio = POSITION com «Owner» (staff.is_partner caiu). Despesa de STAFF pessoal de sócio = origin PERSONAL + season do sócio (staff_expenses.paid_for caiu). staff_expenses.paid_via caiu (era o payment_method de novo). A conta-corrente só lista o que já existe nos bancos.' },
   { version: '0.20.2', date: '2026-12-04', notes: 'EXTRATO DO SÓCIO: cada linha = TIPO - DESCRIÇÃO - relação (Márcio, 04/12: «sempre que for uma atividade paid by ou paid for chefe, liste assim … INCOME - DESCRIÇÃO - Paid For Chefe»). Tipos: INCOME, EXPENSE, REMUNERAÇÃO, APORTE, RETIRADA; relação: Paid By / Paid For / Received By / Paid By + For + apelido. Descrição inteira, sem corte.' },
   { version: '0.20.1', date: '2026-12-03', notes: 'REMUNERAÇÃO DO SÓCIO NÃO PAGA = CRÉDITO (Márcio, 03/12: «todo dia 15 ele tem que receber USD 2k, ponha isso como remuneração dele no staff, e quando ele não recebe, automaticamente vai pra conta corrente dele como crédito»). Chefe: season US.003 MONTHLY US$ 2.000 dia 15 desde 15/10/2026. Linha da folha de season de sócio vencida (Orlando) e sem payment_date = CRÉDITO no extrato (partnerAccount, seasonsByPartner); paga → some sozinha.' },
