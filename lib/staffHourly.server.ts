@@ -10,7 +10,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hiddenPayers } from './payerRule'
-import { computeWeek, payDateFor, todayET, weekOf, addDays, etMidnightMs, dm, fmtHours, type DutyEvent, type Adjustment, type WeekCalc } from './staffHours'
+import { computeWeek, payDateFor, todayET, weekOf, addDays, dm, fmtHours, type DutyEvent, type RunningDuty, type Adjustment, type WeekCalc } from './staffHours'
 
 type HSeason = { id: string; season_code: string | null; staff_id: string; date_entry: string | null; date_conclusion: string | null; pay_rate: number | null; pay_day: number | null; pay_currency: string | null }
 
@@ -21,14 +21,34 @@ function describe(w: WeekCalc): string {
 const snapshot = (w: WeekCalc) => ({ from: w.from, to: w.to, rate: w.rate, timer_seconds: w.timer_seconds, adj_seconds: w.adj_seconds, seconds: w.seconds,
   regular_hours: w.regular_hours, overtime_hours: w.overtime_hours, duties: w.duties, adjustments: w.adjustments, review: w.review })
 
+const EV_COLS = 'duty_id, staff_id, action, at, seconds_banked, description, car_label, invoice_code'
+async function pageAll<T>(q: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = []
+  for (let a = 0; ; a += 1000) {
+    const { data, error } = await q(a, a + 999)
+    if (error) throw new Error(error.message)
+    out.push(...(data || []))
+    if (!data || data.length < 1000) break
+  }
+  return out
+}
+
+// O seconds_banked é ACUMULADO por duty: a base de cada PAUSED é o banco anterior DAQUELA duty — inclusive se quem bancou antes
+// foi outra pessoa (duty compartilhada / passada adiante). Por isso vem a história inteira das duties que a pessoa tocou.
 async function loadInputs(db: SupabaseClient, staffId: string, sinceDay: string) {
-  // 1 dia antes da janela: um intervalo aberto antes dela ainda pode entrar (o teto de 10h garante que 24h bastam).
-  const sinceIso = new Date(etMidnightMs(addDays(sinceDay, -1))).toISOString()
-  const [{ data: ev }, { data: adj }] = await Promise.all([
-    db.from('duty_events').select('duty_id, staff_id, action, at, description, car_label, invoice_code').eq('staff_id', staffId).gte('at', sinceIso).order('at').limit(5000),
+  const mine = await pageAll<DutyEvent>((a, b) => db.from('duty_events').select(EV_COLS).eq('staff_id', staffId).order('at').range(a, b))
+  const ids = [...new Set(mine.map(e => e.duty_id).filter(Boolean) as string[])]
+  const others: DutyEvent[] = []
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100)
+    others.push(...await pageAll<DutyEvent>((a, b) => db.from('duty_events').select(EV_COLS).in('duty_id', chunk).or(`staff_id.is.null,staff_id.neq.${staffId}`).order('at').range(a, b)))
+  }
+  const events = [...mine, ...others].sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
+  const [{ data: run }, { data: adj }] = await Promise.all([
+    db.from('invoice_duties').select('id, description, time_started_at').eq('staff_id', staffId).eq('done', false).not('time_started_at', 'is', null),
     db.from('staff_hour_adjustments').select('id, work_date, seconds, reason, by_email, created_at').eq('staff_id', staffId).is('voided_at', null).gte('work_date', sinceDay),
   ])
-  return { events: (ev || []) as DutyEvent[], adjustments: (adj || []) as Adjustment[] }
+  return { events, running: (run || []) as RunningDuty[], adjustments: (adj || []) as Adjustment[] }
 }
 
 // Uma season: semana corrente + a anterior + qualquer linha HOURLY ainda aberta e não congelada. Devolve as semanas calculadas.
@@ -43,10 +63,10 @@ export async function syncHourlySeason(db: SupabaseClient, s: HSeason, nowMs = D
   const datas = new Set<string>([atual, addDays(atual, -7)])
   for (const l of lines || []) if (!l.payment_date && !l.hours_frozen_at) datas.add(String(l.expense_date))
   const ordered = [...datas].sort()
-  const { events, adjustments } = await loadInputs(db, s.staff_id, weekOf(ordered[0]).from)
+  const { events, running, adjustments } = await loadInputs(db, s.staff_id, weekOf(ordered[0]).from)
   const weeks: WeekCalc[] = []
   for (const P of ordered) {
-    const w = computeWeek({ payDate: P, rate, events, adjustments, dateEntry: s.date_entry, dateConclusion: s.date_conclusion, nowMs })
+    const w = computeWeek({ payDate: P, rate, staffId: s.staff_id, events, running, adjustments, dateEntry: s.date_entry, dateConclusion: s.date_conclusion, nowMs })
     weeks.push(w)
     const line = byDate.get(P)
     if (line && (line.payment_date || line.hours_frozen_at)) continue          // paga ou congelada: não mexe

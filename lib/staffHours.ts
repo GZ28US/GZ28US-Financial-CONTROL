@@ -5,9 +5,12 @@
 //   SEMANA DE PAGAMENTO: o dia de pagamento P é o pay_day da season (padrão sexta). A semana paga em P é a dos 7 dias ANTES dele,
 //   em Orlando: [P−7, P−1] (sexta a quinta, pagando na sexta). Ela FECHA à meia-noite de P−1→P e o valor congela — o pagamento de
 //   sexta é sempre de um número fechado.
-//   TEMPO = intervalos do cronômetro das duties (duty_events: STARTED/RESUMED abre, PAUSED/DONE fecha), por pessoa. A UNIÃO dos
-//   intervalos é o que conta: a mesma hora nunca entra duas vezes, mesmo com dois cronômetros abertos ao mesmo tempo.
-//   10 HORAS: intervalo aberto por mais de 10h para nas 10h e fica «REVIEW TIME» (padrão passado pela Processos & Legais 2) — o
+//   TEMPO = o que o cronômetro BANCOU (a mesma conta do relatório das 4h e do gráfico de horas): a cada PAUSED/DONE de uma duty,
+//   o seconds_banked subiu X → um trecho de X segundos que terminou naquele instante. Não depende do evento de START (há START
+//   que não foi gravado) nem do de PAUSE perdido. Duty rodando agora: invoice_duties.time_started_at até agora. TRIMMED (o
+//   «aparar» do Data Checker) corta o fim do trecho. A UNIÃO dos trechos é o que conta: a mesma hora nunca entra duas vezes,
+//   mesmo com dois cronômetros abertos ao mesmo tempo.
+//   10 HORAS: trecho de mais de 10h conta as 10 primeiras e fica «REVIEW TIME» (padrão passado pela Processos & Legais 2) — o
 //   Márcio confere e, se for o caso, lança um ajuste.
 //   HORA EXTRA (FLSA): acima de 40h na semana, 1,5 × a taxa.
 //   AJUSTE MANUAL: só login de staff, com motivo e trilha (staff_hour_adjustments); soma (ou subtrai) do tempo da semana.
@@ -18,7 +21,8 @@ export const OVERTIME_FACTOR = 1.5
 export const FL_MIN_WAGE = 15   // Florida, desde 30/09/2026 (Amendment 2)
 const TZ = 'America/New_York'
 
-export type DutyEvent = { duty_id: string | null; staff_id: string | null; action: string; at: string; description: string | null; car_label: string | null; invoice_code: string | null }
+export type DutyEvent = { duty_id: string | null; staff_id: string | null; action: string; at: string; seconds_banked: number | null; description: string | null; car_label: string | null; invoice_code: string | null }
+export type RunningDuty = { id: string; description: string | null; time_started_at: string }
 export type Interval = { start: number; end: number; key: string; label: string; invoice_code: string | null; car_label: string | null; running: boolean; review: boolean }
 export type DutyLine = { key: string; label: string; invoice_code: string | null; car_label: string | null; seconds: number; running: boolean; review: boolean }
 export type Adjustment = { id: string; work_date: string; seconds: number; reason: string; by_email: string; created_at: string }
@@ -56,24 +60,49 @@ export function payDateFor(day: string, payDay: number | null | undefined): stri
 }
 export const weekOf = (payDate: string) => ({ from: addDays(payDate, -7), to: addDays(payDate, -1) })
 
-// ── cronômetro → intervalos ──────────────────────────────────────────────────
-// Eventos de UMA pessoa, em ordem de `at`. Chave = a duty (ou a descrição, para MANOBRAS, que não tem duty).
-export function intervalsFrom(events: DutyEvent[], nowMs: number): Interval[] {
-  const open = new Map<string, DutyEvent>()
-  const out: Interval[] = []
-  const push = (o: DutyEvent, endMs: number, running: boolean) => {
-    const start = Date.parse(o.at)
-    if (!(endMs > start)) return
-    const review = endMs - start > HOURLY_CAP_SECONDS * 1000
-    out.push({ start, end: review ? start + HOURLY_CAP_SECONDS * 1000 : endMs, key: o.duty_id || 'desc:' + (o.description || ''), label: o.description || '—', invoice_code: o.invoice_code, car_label: o.car_label, running, review })
+// ── cronômetro → trechos ─────────────────────────────────────────────────────
+// Eventos de UMA pessoa, em ordem de `at` (TODA a história dela: o seconds_banked é acumulado por duty, o anterior é a base).
+// Chave = a duty (ou a descrição, para MANOBRAS, que não tem duty). Banco menor que o anterior = rodada nova (MANOBRAS zera no DONE).
+// staffId: só os trechos que ESTA pessoa fechou contam para ela; os eventos dos outros na mesma duty só servem de base do banco.
+export function intervalsFrom(events: DutyEvent[], running: RunningDuty[], nowMs: number, staffId?: string): Interval[] {
+  const CAP = HOURLY_CAP_SECONDS * 1000
+  const lastBank = new Map<string, number>()
+  const meta = new Map<string, { label: string; invoice_code: string | null; car_label: string | null }>()
+  const raw: (Interval & { rawEnd: number })[] = []
+  const add = (key: string, start: number, end: number, isRunning: boolean) => {
+    if (!(end > start)) return
+    const m = meta.get(key) || { label: '—', invoice_code: null, car_label: null }
+    raw.push({ start, end: Math.min(end, start + CAP), rawEnd: end, key, ...m, running: isRunning, review: end - start > CAP })
   }
   for (const e of events) {
-    const key = e.duty_id || 'desc:' + (e.description || '')
-    if (e.action === 'STARTED' || e.action === 'RESUMED') { if (!open.has(key)) open.set(key, e) }
-    else if (e.action === 'PAUSED' || e.action === 'DONE') { const o = open.get(key); if (o) { push(o, Date.parse(e.at), false); open.delete(key) } }
+    const key = e.duty_id || `desc:${e.staff_id || ''}:${e.description || ''}`   // sem duty (MANOBRAS): o banco é de cada pessoa
+    if (e.action !== 'TRIMMED' && (e.description || !meta.has(key))) meta.set(key, { label: e.description || '—', invoice_code: e.invoice_code, car_label: e.car_label })
+    if (e.action === 'TRIMMED') {
+      // «… terminava 2026-10-21T08:10, fim real 2026-10-20T17:00 …» (UTC, minuto): o trecho daquela duty que terminava ali passa a acabar no fim real
+      const m = /terminava (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}).*fim real (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/.exec(e.description || '')
+      if (m) {
+        const segEnd = Date.parse(m[1] + ':00Z'), newEnd = Date.parse(m[2] + ':00Z')
+        const iv = raw.find(i => i.key === key && i.rawEnd - segEnd >= 0 && i.rawEnd - segEnd < 60000)
+        if (iv && newEnd > iv.start && newEnd < iv.rawEnd) { iv.rawEnd = newEnd; iv.end = Math.min(newEnd, iv.start + CAP); iv.review = newEnd - iv.start > CAP }
+      }
+      if (e.seconds_banked != null) lastBank.set(key, Number(e.seconds_banked))
+      continue
+    }
+    if (e.action !== 'PAUSED' && e.action !== 'DONE') continue
+    if (e.seconds_banked == null) continue
+    const bank = Number(e.seconds_banked), prev = lastBank.get(key) || 0
+    const delta = bank >= prev ? bank - prev : bank
+    lastBank.set(key, bank)
+    if (staffId && e.staff_id !== staffId) continue
+    const end = Date.parse(e.at)
+    add(key, end - delta * 1000, end, false)
   }
-  for (const o of open.values()) push(o, nowMs, true)
-  return out.sort((a, b) => a.start - b.start)
+  for (const r of running) {
+    if (!r.time_started_at) continue
+    if (!meta.has(r.id)) meta.set(r.id, { label: r.description || '—', invoice_code: null, car_label: null })
+    add(r.id, Date.parse(r.time_started_at), nowMs, true)
+  }
+  return raw.map(({ rawEnd, ...i }) => i).sort((x, y) => x.start - y.start)   // eslint-disable-line @typescript-eslint/no-unused-vars
 }
 
 // União dentro da janela [fromMs, toMs): cada segundo conta uma vez; a sobreposição fica com o intervalo que começou antes.
@@ -102,12 +131,12 @@ export function payFor(seconds: number, rate: number) {
 
 // A semana inteira de uma pessoa. `events` já filtrados para ela, em ordem; `adjustments` não anulados dela.
 // season: só conta tempo dentro de [date_entry, date_conclusion].
-export function computeWeek(o: { payDate: string; rate: number; events: DutyEvent[]; adjustments: Adjustment[]; dateEntry?: string | null; dateConclusion?: string | null; nowMs: number }): WeekCalc {
+export function computeWeek(o: { payDate: string; rate: number; staffId?: string; events: DutyEvent[]; running?: RunningDuty[]; adjustments: Adjustment[]; dateEntry?: string | null; dateConclusion?: string | null; nowMs: number }): WeekCalc {
   const { from, to } = weekOf(o.payDate)
   const winFrom = o.dateEntry && o.dateEntry > from ? o.dateEntry : from
   const winTo = o.dateConclusion && o.dateConclusion < to ? o.dateConclusion : to
   const fromMs = etMidnightMs(winFrom), toMs = Math.min(etMidnightMs(addDays(winTo, 1)), o.nowMs)
-  const u = winFrom <= winTo ? unionByDuty(intervalsFrom(o.events, o.nowMs), fromMs, toMs) : { seconds: 0, duties: [], review: [] }
+  const u = winFrom <= winTo ? unionByDuty(intervalsFrom(o.events, o.running || [], o.nowMs, o.staffId), fromMs, toMs) : { seconds: 0, duties: [], review: [] }
   const adjs = o.adjustments.filter(a => a.work_date >= from && a.work_date <= to)
   const adj = adjs.reduce((s, a) => s + (Number(a.seconds) || 0), 0)
   const seconds = Math.max(0, u.seconds + adj)
