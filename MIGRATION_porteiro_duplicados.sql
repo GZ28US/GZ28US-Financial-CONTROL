@@ -140,7 +140,7 @@ declare
   v_role text := coalesce(current_setting('request.jwt.claims', true)::jsonb->>'role', current_user);
 begin
   -- what is not money yet is not checked: a line in a QUOTE, a cancelled line, donated stock
-  if tg_table_name = 'invoice_expenses' and exists (select 1 from public.invoices where id = new.invoice_id and is_quote) then return new; end if;
+  if tg_table_name = 'invoice_expenses' and exists (select 1 from public.invoices where id::text = r->>'invoice_id' and is_quote) then return new; end if;
   if (r ? 'cancel_status') and (r->>'cancel_status') is not null then return new; end if;
   if tg_table_name in ('inputs', 'inventory') and coalesce(r->>'source_type', '') = 'DONATED' then return new; end if;
   if tg_table_name = 'invoice_expenses' and coalesce(r->>'stock_source_type', '') = 'DONATED' then return new; end if;
