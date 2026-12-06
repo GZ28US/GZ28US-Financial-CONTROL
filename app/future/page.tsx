@@ -12,6 +12,7 @@ import { BASE_PATH, formatShortDate, flowClientLabel } from '@/lib/utils'
 import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
 import { DEFAULT_SOURCE } from '@/components/SourceSelect'
 import { hiddenPayers } from '@/lib/payerRule'
+import { sessionHeaders } from '@/lib/sessionHeaders'
 import { flowHorizonEnd, flowHorizonEndYmd, flowHorizonMonths } from '@/lib/flowHorizon'
 
 function formatUSD(v: number) { return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(v) }
@@ -84,6 +85,9 @@ async function ensureFixedCostPayments() {
 // funcionário está na casa o custo é infinito: o que fecha a conta não é uma data
 // de fim, é o horizonte do fluxo (lib/flowHorizon).
 async function ensureStaffPayments() {
+  // POR HORA (06/12/2026): a semana corrente mostra o acumulado do cronômetro até agora — o servidor recalcula antes de ler.
+  // Semana futura não existe aqui: só o que já foi registrado.
+  try { await fetch(`${BASE_PATH}/api/staff-hourly`, { method: 'POST', headers: { ...(await sessionHeaders()), 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'sync' }) }) } catch { /* sem sync, fica a última conta do cron */ }
   // Season com saída marcada no FUTURO continua prevista ATÉ o último dia (18/10/2026 — Eliel sai 26/10); nada depois dele.
   const hojeYmd = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
   const { data: seasons } = await supabase.from('seasons')

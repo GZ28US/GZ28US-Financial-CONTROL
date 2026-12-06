@@ -71,8 +71,10 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
         <button onClick={() => { navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000) }} className="bg-sky-700 hover:bg-sky-600 px-4 py-2 rounded-xl font-bold text-sm">{copied ? '✓ COPIED' : 'COPY FORM LINK'}</button>
       </div>
       <div className="flex items-center gap-3 flex-wrap">
-        <span className="text-sm font-bold text-gray-400">EMPLOYMENT TYPE (you decide):</span>
-        {(['W2', '1099'] as const).map(t => <button key={t} onClick={() => setType(t)} className={`px-4 py-2 rounded-xl font-bold text-sm ${(hr?.employment_type || 'W2') === t ? 'bg-white text-black' : 'bg-gray-800 text-gray-300'}`}>{t === 'W2' ? 'W-2 EMPLOYEE (W-4)' : '1099 CONTRACTOR (W-9)'}</button>)}
+        {/* SÓ W-2 (Márcio 06/12/2026: «tem que ser w-2 então, nem ofereceremos a 2a opção agora»). O 1099 só aparece se uma ficha antiga já estiver nele, para poder voltar a W-2. */}
+        <span className="text-sm font-bold text-gray-400">EMPLOYMENT TYPE:</span>
+        <span className="px-4 py-2 rounded-xl font-bold text-sm bg-white text-black">W-2 EMPLOYEE (W-4)</span>
+        {hr?.employment_type === '1099' && <button onClick={() => setType('W2')} className="px-4 py-2 rounded-xl font-bold text-sm bg-amber-600 text-black">this file is on 1099 — SWITCH TO W-2</button>}
       </div>
       {hr && Array.isArray(hr.missing) && hr.missing.length > 0 && (
         <div className="rounded-2xl border border-amber-700 bg-amber-950/40 p-3 text-sm text-amber-200"><b>Missing ({hr.missing.length}):</b> {hr.missing.join(' · ')}</div>

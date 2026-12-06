@@ -8,7 +8,7 @@ import PaymentFields, { defaultPayment, paymentFromRow, paymentToRow, type Payme
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH } from '@/lib/utils'
 
-const expenseTypes = ['DAILY', 'WEEKLY', 'MONTHLY', 'SINGLE']
+const expenseTypes = ['DAILY', 'WEEKLY', 'MONTHLY', 'SINGLE', 'HOURLY']   // HOURLY só nasce do cronômetro; está aqui para a linha aberta não perder o tipo
 const expenseOrigins = ['GZ28US', 'PERSONAL']
 
 function parseReceiptUrls(raw: string | null): string[] {

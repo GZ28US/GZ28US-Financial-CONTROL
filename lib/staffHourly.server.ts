@@ -1,0 +1,81 @@
+// SERVER-ONLY — STAFF POR HORA: a linha da semana nasce e anda com o cronômetro (Márcio 06/12/2026). Conta em lib/staffHours.ts.
+//
+//   • Season HOURLY ativa: a semana corrente tem UMA linha em staff_expenses (type 'HOURLY', expense_date = dia de pagamento,
+//     payment_date vazio) com o ACUMULADO ATÉ AGORA — é o que o Future Flow mostra. Sem nenhum minuto, a linha não nasce
+//     (nada de valor inventado; semana futura não existe).
+//   • A semana fecha na meia-noite antes do dia de pagamento: a conta final é gravada e a linha CONGELA (hours_frozen_at).
+//     Linha congelada ou paga nunca é recalculada. Pagamento = PAID com comprovante, igual às outras linhas de folha.
+//   • Ajuste manual (staff_hour_adjustments) numa semana já fechada e ainda não paga descongela e recalcula aquela semana.
+// Roda no cron (mail-poll → runStaffPayroll), na abertura do Future Flow e na tela da season.
+
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { hiddenPayers } from './payerRule'
+import { computeWeek, payDateFor, todayET, weekOf, addDays, etMidnightMs, dm, fmtHours, type DutyEvent, type Adjustment, type WeekCalc } from './staffHours'
+
+type HSeason = { id: string; season_code: string | null; staff_id: string; date_entry: string | null; date_conclusion: string | null; pay_rate: number | null; pay_day: number | null; pay_currency: string | null }
+
+function describe(w: WeekCalc): string {
+  const ot = w.overtime_hours > 0 ? ` (${w.overtime_hours.toFixed(2)} h overtime ×1.5)` : ''
+  return `Hourly — week ${dm(w.from)}–${dm(w.to)}: ${fmtHours(w.seconds)} × US$ ${w.rate.toFixed(2)}${ot} = US$ ${w.amount.toFixed(2)} — ${w.closed ? 'week closed' : 'in progress (accrued so far)'}`
+}
+const snapshot = (w: WeekCalc) => ({ from: w.from, to: w.to, rate: w.rate, timer_seconds: w.timer_seconds, adj_seconds: w.adj_seconds, seconds: w.seconds,
+  regular_hours: w.regular_hours, overtime_hours: w.overtime_hours, duties: w.duties, adjustments: w.adjustments, review: w.review })
+
+async function loadInputs(db: SupabaseClient, staffId: string, sinceDay: string) {
+  // 1 dia antes da janela: um intervalo aberto antes dela ainda pode entrar (o teto de 10h garante que 24h bastam).
+  const sinceIso = new Date(etMidnightMs(addDays(sinceDay, -1))).toISOString()
+  const [{ data: ev }, { data: adj }] = await Promise.all([
+    db.from('duty_events').select('duty_id, staff_id, action, at, description, car_label, invoice_code').eq('staff_id', staffId).gte('at', sinceIso).order('at').limit(5000),
+    db.from('staff_hour_adjustments').select('id, work_date, seconds, reason, by_email, created_at').eq('staff_id', staffId).is('voided_at', null).gte('work_date', sinceDay),
+  ])
+  return { events: (ev || []) as DutyEvent[], adjustments: (adj || []) as Adjustment[] }
+}
+
+// Uma season: semana corrente + a anterior + qualquer linha HOURLY ainda aberta e não congelada. Devolve as semanas calculadas.
+export async function syncHourlySeason(db: SupabaseClient, s: HSeason, nowMs = Date.now()): Promise<{ weeks: WeekCalc[]; log: string[] }> {
+  const log: string[] = []
+  const rate = Number(s.pay_rate) || 0
+  if (rate <= 0) return { weeks: [], log }
+  const hoje = todayET(new Date(nowMs))
+  const atual = payDateFor(hoje, s.pay_day)
+  const { data: lines } = await db.from('staff_expenses').select('id, amount, expense_date, payment_date, hours_frozen_at').eq('season_id', s.id).eq('type', 'HOURLY')
+  const byDate = new Map<string, any>((lines || []).map((l: any) => [String(l.expense_date), l]))
+  const datas = new Set<string>([atual, addDays(atual, -7)])
+  for (const l of lines || []) if (!l.payment_date && !l.hours_frozen_at) datas.add(String(l.expense_date))
+  const ordered = [...datas].sort()
+  const { events, adjustments } = await loadInputs(db, s.staff_id, weekOf(ordered[0]).from)
+  const weeks: WeekCalc[] = []
+  for (const P of ordered) {
+    const w = computeWeek({ payDate: P, rate, events, adjustments, dateEntry: s.date_entry, dateConclusion: s.date_conclusion, nowMs })
+    weeks.push(w)
+    const line = byDate.get(P)
+    if (line && (line.payment_date || line.hours_frozen_at)) continue          // paga ou congelada: não mexe
+    if (s.date_entry && w.to < s.date_entry) continue                          // semana antes da season começar
+    const row = { amount: w.amount, hours: Math.round(w.seconds / 36) / 100, hours_detail: snapshot(w), description: describe(w), hours_frozen_at: w.closed ? new Date(nowMs).toISOString() : null, updated_at: new Date(nowMs).toISOString() }
+    if (line) {
+      const { error } = await db.from('staff_expenses').update(row).eq('id', line.id).is('payment_date', null)
+      if (error) log.push(`${s.season_code} ${P} erro: ${error.message}`)
+      else if (Number(line.amount) !== w.amount || w.closed) log.push(`${s.season_code} ${P} $${w.amount}${w.closed ? ' (fechada)' : ''}`)
+    } else if (w.seconds > 0) {
+      const { error } = await db.from('staff_expenses').insert({ season_id: s.id, type: 'HOURLY', expense_date: P, payment_date: null, ...row, ...hiddenPayers('staff_expenses', null, false) })
+      log.push(error ? `${s.season_code} ${P} erro: ${error.message}` : `${s.season_code} ${P} nova $${w.amount}`)
+    }
+  }
+  return { weeks, log }
+}
+
+export async function syncHourly(db: SupabaseClient, seasonId?: string): Promise<string[]> {
+  const hoje = todayET()
+  let q = db.from('seasons').select('id, season_code, staff_id, date_entry, date_conclusion, pay_rate, pay_day, pay_currency').eq('pay_type', 'HOURLY')
+  // A season que acabou há pouco ainda fecha a última semana dela.
+  q = seasonId ? q.eq('id', seasonId) : q.or(`date_conclusion.is.null,date_conclusion.gte.${addDays(hoje, -14)}`)
+  const { data } = await q
+  const out: string[] = []
+  for (const s of (data || []) as HSeason[]) {
+    if ((s.pay_currency || 'USD') !== 'USD') { out.push(`${s.season_code}: HOURLY só em US$`); continue }
+    if (s.date_entry && s.date_entry > hoje) continue
+    const r = await syncHourlySeason(db, s)
+    out.push(...r.log)
+  }
+  return out
+}

@@ -12,6 +12,7 @@ import { formatUSD, BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { fileForScan } from '@/lib/scanFile'
 import { usdBrlSpot, usdBrlOnDate, usdOf } from '@/lib/fx'
+import HourlyWeekPanel from '@/components/HourlyWeekPanel'
 
 type Expense = {
   id: string
@@ -79,6 +80,7 @@ function formatRunningLabel(expense: Expense): string {
   if (!d) return ''
   const dm = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`
   if (expense.type === 'WEEKLY') return `week of ${dm}`
+  if (expense.type === 'HOURLY') { const a = new Date(d); a.setDate(a.getDate() - 7); const z = new Date(d); z.setDate(z.getDate() - 1); const f = (x: Date) => `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}`; return `hours ${f(a)}–${f(z)}` }
   if (expense.type === 'MONTHLY') return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
   if (expense.type === 'DAILY') return `day ${dm}`
   return ''
@@ -453,7 +455,7 @@ export default function ExpensesPage() {
   // sobrescreve o valor com o que saiu de fato — então o que passar do agendado
   // é diferença, exatamente como a multa por atraso do custo fixo.
   const scheduledFor = (e: Expense): number | null => {
-    if (!season || e.type === 'SINGLE') return null
+    if (!season || e.type === 'SINGLE' || e.type === 'HOURLY') return null   // por hora: o valor sai do cronômetro, não da taxa
     const rate = Number(season.pay_rate) || 0
     if (rate <= 0) return null
     if ((season.pay_currency || 'USD') === 'BRL') return spot && spot > 0 ? rate / spot : null
@@ -464,7 +466,8 @@ export default function ExpensesPage() {
   const moedaTaxa = (season?.pay_currency || 'USD') === 'BRL' ? 'R$' : 'US$'
   const scheduleLine = [season?.pay_type, 'STAFF'].filter(Boolean).join(' · ')
   const paymentsLine = Number(season?.pay_rate) > 0
-    ? `${season?.pay_type === 'MONTHLY' ? `Day ${season?.pay_day ?? 'last'}` : season?.pay_type === 'WEEKLY' ? 'Weekly' : 'Daily'}: ${moedaTaxa} ${Number(season?.pay_rate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    ? season?.pay_type === 'HOURLY' ? `Hourly: ${moedaTaxa} ${Number(season?.pay_rate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} per hour of duty timer · paid every ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][season?.pay_day ?? 5]}`
+    : `${season?.pay_type === 'MONTHLY' ? `Day ${season?.pay_day ?? 'last'}` : season?.pay_type === 'WEEKLY' ? 'Weekly' : 'Daily'}: ${moedaTaxa} ${Number(season?.pay_rate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     : ''
 
   const inputClass = 'w-full bg-gray-900 border border-gray-700 rounded-2xl px-5 py-4 text-xl'
@@ -679,6 +682,8 @@ export default function ExpensesPage() {
           )}
         </div>
       )}
+
+      {season?.pay_type === 'HOURLY' && <HourlyWeekPanel seasonId={seasonID} staffId={staffId} payDay={season?.pay_day ?? null} />}
 
       {expenses.length > 0 && (
         <div className="flex gap-4 mb-8 flex-wrap">

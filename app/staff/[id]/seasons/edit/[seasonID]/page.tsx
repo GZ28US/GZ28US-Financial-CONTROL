@@ -107,10 +107,10 @@ export default function EditSeasonPage() {
         date_conclusion: isValidDate(dateConclusion) ? dateConclusion : null,
         pay_type: payType || null,
         pay_rate: payType && payRate !== '' ? (parseFloat(payRate) || null) : null,
-        pay_currency: payCurrency || 'USD',
+        pay_currency: payType === 'HOURLY' ? 'USD' : (payCurrency || 'USD'),   // por hora: só US$ (staff US)
         // pay_day é UM campo e o pay_type diz o que ele significa: dia da
         // semana no WEEKLY, dia do mês no MONTHLY. No DAILY não existe dia.
-        pay_day: payType === 'WEEKLY' || payType === 'MONTHLY' ? (payDay !== '' ? parseInt(payDay, 10) : null) : null,
+        pay_day: payType === 'WEEKLY' || payType === 'MONTHLY' || payType === 'HOURLY' ? (payDay !== '' ? parseInt(payDay, 10) : null) : null,
         hours_per_day: hoursPerDay !== '' ? (parseFloat(hoursPerDay) || null) : null,
         days_per_week: daysPerWeek !== '' ? (parseInt(daysPerWeek, 10) || null) : null,
         updated_at: new Date().toISOString(),
@@ -168,18 +168,24 @@ export default function EditSeasonPage() {
               <option value="DAILY">DAILY</option>
               <option value="WEEKLY">WEEKLY</option>
               <option value="MONTHLY">MONTHLY</option>
+              <option value="HOURLY">HOURLY — paid from the duty timer</option>
             </select>
+            {payType === 'HOURLY' && (
+              <p className="mt-2 text-sm text-amber-300">
+                The week&apos;s pay = hours recorded on this person&apos;s duty timer × the rate. Nothing outside the timer counts. Week = the 7 days before payday (Orlando); it closes at midnight before payday and the line freezes. Over 40 h in a week pays 1.5×. A timer left open more than 10 h counts 10 h and is flagged REVIEW TIME. Manual adjustments: on the season&apos;s expenses screen, with a reason.
+              </p>
+            )}
           </div>
 
           {payType && (
             <>
               <div>
-                <label className="block mb-2 text-sm text-gray-400">AMOUNT</label>
+                <label className="block mb-2 text-sm text-gray-400">{payType === 'HOURLY' ? 'RATE PER HOUR (US$)' : 'AMOUNT'}</label>
                 <div className="flex gap-3">
-                  <select value={payCurrency} onChange={(e) => setPayCurrency(e.target.value)} className="bg-gray-800 border border-gray-600 rounded-2xl px-4 py-4 text-xl">
+                  {payType !== 'HOURLY' && <select value={payCurrency} onChange={(e) => setPayCurrency(e.target.value)} className="bg-gray-800 border border-gray-600 rounded-2xl px-4 py-4 text-xl">
                     <option value="USD">US$</option>
                     <option value="BRL">R$</option>
-                  </select>
+                  </select>}
                   <input
                     type="text"
                     inputMode="decimal"
@@ -189,7 +195,10 @@ export default function EditSeasonPage() {
                     className={inputClass + ' flex-1'}
                   />
                 </div>
-                {payCurrency === 'BRL' && (
+                {payType === 'HOURLY' && payRate !== '' && (parseFloat(payRate) || 0) < 15 && (
+                  <p className="mt-2 text-sm text-red-400 font-bold">Below the Florida minimum wage (US$ 15.00/h since 30/09/2026).</p>
+                )}
+                {payType !== 'HOURLY' && payCurrency === 'BRL' && (
                   <p className="mt-2 text-sm text-gray-400">
                     The rate is in reais. Each payment stores the real amount in R$ and the dollar of the day it was issued — the app never re-converts an old line. Who pays is not this field: it is chosen at PAID FROM, on the payment itself.
                   </p>
@@ -221,8 +230,8 @@ export default function EditSeasonPage() {
 
               {payType !== 'DAILY' && (
                 <div>
-                  <label className="block mb-2 text-sm text-gray-400">{payType === 'WEEKLY' ? 'PAYS EVERY' : 'PAYS ON DAY'}</label>
-                  {payType === 'WEEKLY' ? (
+                  <label className="block mb-2 text-sm text-gray-400">{payType === 'WEEKLY' || payType === 'HOURLY' ? 'PAYS EVERY' : 'PAYS ON DAY'}</label>
+                  {payType === 'WEEKLY' || payType === 'HOURLY' ? (
                     <select value={payDay} onChange={(e) => setPayDay(e.target.value)} className={inputClass}>
                       <option value="">Friday (default)</option>
                       {["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((d, i) => <option key={d} value={String(i)}>{d}</option>)}

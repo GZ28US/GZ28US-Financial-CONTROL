@@ -39,6 +39,7 @@ function payLabel(s: Season, spot: number | null): string | null {
   const usd = emReais ? rate / (spot as number) : rate
   const valor = `US$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   if (s.pay_type === 'DAILY') return `${valor} a day`
+  if (s.pay_type === 'HOURLY') return `${valor} per hour of duty timer, paid every ${WEEKDAY[s.pay_day ?? 5]}`
   if (s.pay_type === 'WEEKLY') return `${valor} every ${WEEKDAY[s.pay_day ?? 5]}`
   return `${valor} on day ${s.pay_day ?? 'last'} of the month`
 }
@@ -115,6 +116,8 @@ function seasonCost(expenses: Expense[], season: Season, days: number, spot: num
     if (season.pay_type === 'MONTHLY') mensal = rate
     else if (season.pay_type === 'WEEKLY') mensal = rate * 52 / 12
     else if (season.pay_type === 'DAILY' && Number(season.days_per_week) > 0) mensal = rate * Number(season.days_per_week) * 52 / 12
+    // POR HORA: estimativa só com a jornada gravada (o que paga de verdade é o cronômetro, semana a semana)
+    else if (season.pay_type === 'HOURLY') mensal = rate * (Number(season.hours_per_day) || 0) * (Number(season.days_per_week) || 0) * 52 / 12
   }
   if (mensal > 0) {
     let valor = mensal

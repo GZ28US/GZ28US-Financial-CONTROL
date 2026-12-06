@@ -34,6 +34,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hiddenPayers } from './payerRule'
+import { syncHourly } from './staffHourly.server'
 
 type Season = {
   id: string
@@ -90,16 +91,19 @@ async function pruneAfterEnd(db: SupabaseClient): Promise<string[]> {
   return out
 }
 
-export async function runStaffPayroll(db: SupabaseClient): Promise<{ created: string[]; pruned: string[] }> {
+export async function runStaffPayroll(db: SupabaseClient): Promise<{ created: string[]; pruned: string[]; hourly: string[] }> {
   const created: string[] = []
   const pruned = await pruneAfterEnd(db)
+  // POR HORA (06/12/2026): a linha da semana anda com o cronômetro das duties e congela quando a semana fecha (lib/staffHourly.server).
+  let hourly: string[] = []
+  try { hourly = await syncHourly(db) } catch (e) { hourly = ['erro: ' + String(e)] }
   const today = todayET()
   const hoje = ymd(today)
   // SEASON COM FIM MARCADO NO FUTURO (18/10/2026 — Eliel US.001 sai seg 26/10): ela paga até o último dia, não para no dia em que a
   // data de saída é gravada. Fechada = date_conclusion ANTES de hoje (Orlando).
   const { data } = await db.from('seasons').select('*').or(`date_conclusion.is.null,date_conclusion.gte.${hoje}`).not('pay_type', 'is', null)
   const seasons = (data as Season[]) || []
-  if (!seasons.length) return { created, pruned }
+  if (!seasons.length) return { created, pruned, hourly }
 
   for (const s of seasons) {
     const rate = Number(s.pay_rate) || 0
@@ -159,5 +163,5 @@ export async function runStaffPayroll(db: SupabaseClient): Promise<{ created: st
     })
     if (!error) created.push(`${s.season_code || s.id.slice(0, 6)} ${periodo} $${usd}`)
   }
-  return { created, pruned }
+  return { created, pruned, hourly }
 }

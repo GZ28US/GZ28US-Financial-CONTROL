@@ -436,6 +436,7 @@ export function seasonHourlyRate(s: SeasonPay | null | undefined): number | null
   const rate = Number(s?.pay_rate) || 0
   const hpd = Number(s?.hours_per_day) || 0
   const dpw = Number(s?.days_per_week) || 0
+  if (s?.pay_type === 'HOURLY') return rate > 0 ? rate : null   // por hora: a taxa É o custo/hora
   if (rate <= 0 || hpd <= 0) return null
   if (s?.pay_type === 'DAILY') return rate / hpd
   if (dpw <= 0) return null
