@@ -150,7 +150,7 @@ async function negativaJaLancada(db: SupabaseClient, hit: Hit): Promise<{ tabela
 //   1. o cliente pelo NOME;
 //   2. entre TODAS as invoices dele (concluída inclusive), a linha de income
 //      NÃO PAGA (sem payment_date — o "Pending balance") de valor igual;
-//   3. igual ao centavo e ÚNICA  → é essa: lança e APAGA a pendente que ela quita;
+//   3. igual ao centavo e ÚNICA  → é essa: dá a baixa NA PRÓPRIA pendente que ela quita;
 //      perto mas não igual      → é essa invoice, mas a pendente FICA e o aviso
 //                                 diz a diferença (nunca apagar recebível por
 //                                 aproximação);
@@ -324,32 +324,29 @@ export async function runZelleWatch(db: SupabaseClient): Promise<{ booked: strin
           await wa(MARCIO_US, `💰 *ZELLE RECEBIDO — LANÇADO*\n${hit.amount.toFixed(2)} de ${semMarcacao(hit.party)}\nInvoice ${target.code}\n✅ baixa na parcela do plano de ${target.settle.amount.toFixed(2)}\nConf ${hit.conf} · Regions •9336${recibo ? '\n📎 comprovante anexado' : '\n⚠️ sem comprovante anexado'}`)
           continue
         }
-        await db.from('invoice_incomes').insert({
-          invoice_id: target.invoice_id, amount: hit.amount, payment_date: hit.when, source: 'ZELLE', paid_to: 'GZ28US',
+        // PORTEIRO ANTI-DUPLICADO (Márcio 05/12/2026: «never write anything before checking if it's already there»): a pendência
+        // que este dinheiro quita AO CENTAVO recebe a baixa NA PRÓPRIA LINHA — antes nascia uma linha paga ao lado e a pendente era
+        // apagada depois, e o banco agora recusa a paga ao lado da pendente (MIGRATION_porteiro_duplicados.sql). Erro não passa calado.
+        const pago = {
+          amount: hit.amount, payment_date: hit.when, source: 'ZELLE', paid_to: 'GZ28US',
           description: `Zelle from ${hit.party} — conf ${hit.conf} (Regions •9336)`,
-          receipt_url: recibo,
-          // ── A BAIXA É `paid_at`, NÃO `payment_date` (Márcio, 08/set/2026: ──
-          // "se escreveu o income do Jesse McGee no lugar certo, porque está
-          //  marcando como devido ainda?")
-          // `payment_date` é só a data PREVISTA; quem tira do "a receber" e vira
-          // caixa é `paid_at` (`lib/financials.ts:281` — "só o que TEM paid_at;
-          // agendado ainda não é caixa"). Este robô nasceu escrevendo só a
-          // prevista, então TODO Zelle que ele lançou continuou aparecendo como
-          // devido: o do Martez (US$ 1.000, 11/ago) ficou assim por um mês.
-          // E aqui a baixa é certa por definição — o Regions escreve "we have
-          // successfully DEPOSITED"; o dinheiro já está na conta.
-          // Meio-dia de Orlando pela mesma razão do resto do app: data não
-          // escorrega de fuso.
+          payment_reference: `zelle:${hit.conf}`,
+          ...(recibo ? { receipt_url: recibo } : {}),
           paid_at: `${hit.when}T12:00:00-04:00`,
-          // O balão «ZELLE RECEBIDO — LANÇADO» logo abaixo É o report desta renda: ela nasce REPORTED (lib/reportedAt.ts),
-          // e a rede de reports não manda um INCOME PAID do mesmo dinheiro.
           reported_at: new Date().toISOString(),
-        })
-        // A PENDENTE QUE ESTE DINHEIRO QUITA MORRE AQUI — e só quando bate ao
-        // centavo. Deixar as duas faz a invoice mostrar o dobro recebido; apagar
-        // por aproximação apagaria recebível de verdade.
-        if (target.quita) await db.from('invoice_incomes').delete().eq('id', target.quita.id)
-        const nota = target.via === 'VALOR EXATO' ? `✅ quitou a pendência de $${target.quita?.amount.toFixed(2)} (linha antiga apagada)`
+        }
+        const { error: ie } = target.quita
+          ? await db.from('invoice_incomes').update(pago).eq('id', target.quita.id)
+          : await db.from('invoice_incomes').insert({ invoice_id: target.invoice_id, ...pago })
+        if (ie) {
+          pending.push(`${hit.party} $${hit.amount} (não lançado: ${ie.message.slice(0, 80)})`)
+          await wa(MARCIO_US, `⚠️ *ZELLE RECEBIDO — NÃO LANÇADO*\n$${hit.amount.toFixed(2)} de ${semMarcacao(hit.party)}\nInvoice ${target.code}\nConf ${hit.conf} · Regions •9336\n\n${/^DUPLICADO/.test(ie.message) ? 'O banco diz que este recebimento JÁ ESTÁ lançado nesta invoice — confira antes de lançar de novo.' : 'O banco recusou: ' + semMarcacao(ie.message).slice(0, 120)}`)
+          continue
+        }
+        // A BAIXA É paid_at, NÃO payment_date (Márcio 08/set/2026): payment_date é só a data PREVISTA; caixa é paid_at, meio-dia
+        // de Orlando para a data não escorregar de fuso. Nasce REPORTED: o balão «ZELLE RECEBIDO — LANÇADO» abaixo É o report.
+        // A pendente que este dinheiro quita (só ao centavo) é a PRÓPRIA linha que recebeu a baixa acima — nada é apagado.
+        const nota = target.via === 'VALOR EXATO' ? `✅ quitou a pendência de $${target.quita?.amount.toFixed(2)} (baixa na própria linha)`
           : target.via === 'VALOR PROXIMO' ? `⚠️ pendência de $${(hit.amount + (target.diferenca || 0)).toFixed(2)} — ${target.diferenca && target.diferenca > 0 ? `ainda faltam $${target.diferenca.toFixed(2)}` : `sobraram $${Math.abs(target.diferenca || 0).toFixed(2)}`}; a linha pendente FICOU`
           : `⚠️ ${target.via} — nenhuma pendência bateu com este valor, confira`
         booked.push(`${hit.party} $${hit.amount} → ${target.code} (${target.via})`)
