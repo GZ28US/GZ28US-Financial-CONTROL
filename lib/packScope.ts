@@ -32,3 +32,15 @@ export function scopeKey(line: { scope?: unknown } | null | undefined): { scope?
   if (line == null || line.scope == null || line.scope === '') return {}
   return { scope: scopeOf(line) }
 }
+
+// VISTA DO PACK (Márcio 06/12/2026, via Parts & Packs): seletor «Tudo / In-House / Shipped» na página e no editor do pack.
+// Só VISUALIZAÇÃO — nada muda no banco. In-House = BOTH + IN_HOUSE (+ sem scope); Shipped = BOTH + SHIPPED (+ sem scope);
+// APP_ONLY só aparece em «Tudo». É o mesmo recorte da loja.
+export const PACK_VIEWS = ['ALL', 'IN_HOUSE', 'SHIPPED'] as const
+export type PackView = typeof PACK_VIEWS[number]
+export const PACK_VIEW_LABEL: Record<PackView, string> = { ALL: 'ALL', IN_HOUSE: '🚗 IN-HOUSE', SHIPPED: '📦 SHIPPED' }
+export function inPackView(line: { scope?: unknown } | null | undefined, view: PackView): boolean {
+  if (view === 'ALL') return true
+  const s = scopeOf(line)
+  return s === 'BOTH' || s === view
+}

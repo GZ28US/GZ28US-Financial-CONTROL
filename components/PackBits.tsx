@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH } from '@/lib/utils'
-import { PACK_SCOPES, SCOPE_CLS, SCOPE_LABEL, scopeOf, type PackScope } from '@/lib/packScope'
+import { PACK_SCOPES, PACK_VIEWS, PACK_VIEW_LABEL, SCOPE_CLS, SCOPE_LABEL, scopeOf, type PackScope, type PackView } from '@/lib/packScope'
 
 // Selo do SCOPE de uma linha do pack (lib/packScope.ts). BOTH é o padrão: só aparece quando `showBoth`.
 export function ScopeBadge({ scope, showBoth = false }: { scope?: unknown; showBoth?: boolean }) {
@@ -21,6 +21,20 @@ export function ScopeSelect({ scope, onChange, disabled }: { scope?: unknown; on
       className={`rounded-xl px-2 py-1 text-xs font-bold border border-gray-600 disabled:opacity-60 ${SCOPE_CLS[s]}`}>
       {PACK_SCOPES.map((o) => <option key={o} value={o} className="bg-gray-900 text-white">{SCOPE_LABEL[o]}</option>)}
     </select>
+  )
+}
+
+// Seletor de VISTA do pack (Tudo / In-House / Shipped) — só esconde linhas e recalcula o total da versão; não grava nada.
+export function PackViewToggle({ view, onChange }: { view: PackView; onChange: (v: PackView) => void }) {
+  return (
+    <div className="inline-flex rounded-2xl border border-gray-700 overflow-hidden" title="Show the whole pack, only the in-house build, or only the shipped pack (view only, nothing is saved)">
+      {PACK_VIEWS.map((v) => (
+        <button key={v} type="button" onClick={() => onChange(v)}
+          className={`px-4 py-2 text-sm font-bold ${view === v ? (v === 'ALL' ? 'bg-gray-200 text-black' : SCOPE_CLS[v]) : 'bg-gray-900 text-gray-400 hover:bg-gray-800'}`}>
+          {PACK_VIEW_LABEL[v]}
+        </button>
+      ))}
+    </div>
   )
 }
 

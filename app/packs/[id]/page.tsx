@@ -10,7 +10,8 @@ import { carLabel } from '@/lib/carData'
 import { loadCarGroups, packCarLabels, type CarGroup } from '@/lib/carGroups'
 import { dutyPriorityBadge } from '@/lib/utils'
 import { HOUSE_HOURLY_USD, sumEstimatedSeconds } from '@/lib/laborCost'
-import { PackLogo, ScopeBadge, ShopThumb } from '@/components/PackBits'
+import { PackLogo, PackViewToggle, ScopeBadge, ShopThumb } from '@/components/PackBits'
+import { inPackView, PACK_VIEW_LABEL, type PackView } from '@/lib/packScope'
 
 const money = (n: any) => (n == null || n === '' ? '—' : `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 
@@ -19,6 +20,8 @@ export default function ViewPackPage() {
   const id = String(params.id || '')
   const [pack, setPack] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  // VISTA (Márcio 06/12/2026): Tudo / In-House / Shipped — só mostra a versão e o total dela; não grava nada.
+  const [view, setView] = useState<PackView>('ALL')
 
   useEffect(() => { if (id) load(id) }, [id])
   // Pack que carrega um CAR GROUP inteiro mostra o NOME do grupo, não a lista de carros (Márcio, 04/10/2026).
@@ -39,10 +42,10 @@ export default function ViewPackPage() {
   // "Importação — ..." lines are the BR freight (PowerTrade) — a BR-only concept.
   // RULE (2026-07-23): the US version of a pack NEVER shows or counts them.
   const IMPORT_RE = /^\s*importa[cç][aã]o\s*[—–-]/i
-  const parts = (pack.parts || []).filter((p: any) => !IMPORT_RE.test(p.description || ''))
-  const services = pack.services || []
-  const expenses = (pack.expenses || []).filter((e: any) => !IMPORT_RE.test(e.item || ''))
-  const notes = pack.notes || []
+  const parts = (pack.parts || []).filter((p: any) => !IMPORT_RE.test(p.description || '') && inPackView(p, view))
+  const services = (pack.services || []).filter((s: any) => inPackView(s, view))
+  const expenses = (pack.expenses || []).filter((e: any) => !IMPORT_RE.test(e.item || '') && inPackView(e, view))
+  const notes = (pack.notes || []).filter((n: any) => inPackView(n, view))
   // STAFF DUTIES — a lista de trabalho que o pack carrega. Sem responsável: o
   // template guarda a tarefa, a quote é que aponta quem faz.
   const duties = pack.duties || []
@@ -111,6 +114,10 @@ export default function ViewPackPage() {
         </div>
       )}
 
+      <div className="max-w-4xl mb-4 flex items-center gap-3 flex-wrap">
+        <PackViewToggle view={view} onChange={setView} />
+        {view !== 'ALL' && <span className="text-sm text-gray-400">showing only the {PACK_VIEW_LABEL[view]} version · totals below are this version's</span>}
+      </div>
       {/* SCOPE: linha sem selo vale nos dois modos; o selo diz quando ela é só de um (lib/packScope.ts). */}
       {[...parts, ...services, ...expenses, ...notes].some((l: any) => l.scope && l.scope !== 'BOTH') && (
         <p className="max-w-4xl mb-4 text-sm text-gray-400 flex items-center gap-2 flex-wrap">
@@ -227,7 +234,7 @@ export default function ViewPackPage() {
 
       {/* PROFIT DASH — fixed footer, always visible */}
       <div className="fixed bottom-0 left-0 right-0 z-40 bg-gray-900 border-t-2 border-gray-700 px-6 py-3 flex items-center justify-between gap-x-8 gap-y-2 flex-wrap">
-        <div className="flex items-baseline gap-2"><span className="text-xs text-gray-400 font-bold">GRAND TOTAL</span><span className="text-xl font-bold">{money(grandTotal)}</span></div>
+        <div className="flex items-baseline gap-2"><span className="text-xs text-gray-400 font-bold">GRAND TOTAL{view !== 'ALL' ? ` · ${PACK_VIEW_LABEL[view]}` : ''}</span><span className="text-xl font-bold">{money(grandTotal)}</span></div>
         <div className="flex items-baseline gap-2"><span className="text-xs text-gray-400 font-bold">EXPENSES</span><span className="text-lg font-bold text-gray-300">{money(expensesTotalGlobal)}</span></div>
         <div className="flex items-baseline gap-2"><span className="text-xs text-gray-400 font-bold">STAFF COST{staffHours > 0 ? ` (${hrs(staffHours * 3600)})` : ''}</span><span className="text-lg font-bold text-gray-300">{money(staffCost)}</span></div>
         <div className="flex items-baseline gap-2"><span className="text-xs text-gray-400 font-bold">COST</span><span className="text-xl font-bold">{money(totalCost)}</span></div>

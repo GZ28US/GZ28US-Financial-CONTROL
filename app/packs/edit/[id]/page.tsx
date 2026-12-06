@@ -10,8 +10,8 @@ import { loadFixedMember, staffCostOf, sumEstimatedSeconds, type FixedMember } f
 import { carData, yearsForSpec, carLabel } from '@/lib/carData'
 import { loadCarGroups, addGroupCars, type CarGroup } from '@/lib/carGroups'
 import { normPN } from '@/lib/partsDb'
-import { scopeKey, type PackScope } from '@/lib/packScope'
-import { PackLogo, ScopeBadge, ScopeSelect, ShopImagePicker, ShopThumb } from '@/components/PackBits'
+import { scopeKey, inPackView, PACK_VIEW_LABEL, type PackScope, type PackView } from '@/lib/packScope'
+import { PackLogo, PackViewToggle, ScopeBadge, ScopeSelect, ShopImagePicker, ShopThumb } from '@/components/PackBits'
 
 // FULL pack editor — a standalone page that mirrors the invoice editor's item
 // machinery (EXPENSES + PARTS + SERVICES + GRAND TOTAL + NOTES, auto-CALCULATE,
@@ -62,6 +62,8 @@ export default function EditPackPage() {
   const id = String(params.id || '')
 
   const [loading, setLoading] = useState(true)
+  // VERSÃO (Parts & Packs, 06/12/2026): só visualização — ALL / IN-HOUSE / SHIPPED. Nada muda no banco; os totais salvos seguem sobre todas as linhas.
+  const [view, setView] = useState<PackView>('ALL')
   const [notFound, setNotFound] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -452,6 +454,10 @@ export default function EditPackPage() {
   const floridaTaxesAmount = money.tax
   const globalDiscountAmount = money.discount
   const grandTotal = money.grand
+  // Total da VERSÃO escolhida (só tela): as linhas BOTH + a versão; APP_ONLY só em ALL.
+  const vParts = parts.filter(p => inPackView(p, view)), vServices = services.filter(x => inPackView(x, view)), vExpenses = expenses.filter(x => inPackView(x, view))
+  const vMoney = invoiceMoney({ partLines: vParts.map(getPartTotal), serviceLines: vServices.map(x => parseFloat(x.price) || 0), discountPct: globalDiscountPct, status: vParts.some(p => getPartTotal(p) > 0) ? 'TAXABLE' : 'LABOR_ONLY' })
+  const vCost = vMoney.tax + vExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0) * (parseFloat(e.quantity) || 1) + (parseFloat(e.tax) || 0) + (parseFloat(e.extra) || 0), 0)
   // Florida taxes are a pass-through: collected as revenue (in the grand total) AND
   // owed as an expense, so they net to zero profit. Count them on the expense side.
   const expensesTotal = floridaTaxesAmount + expenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0) * (parseFloat(e.quantity) || 1) + (parseFloat(e.tax) || 0) + (parseFloat(e.extra) || 0), 0)
@@ -759,6 +765,7 @@ export default function EditPackPage() {
 
       <div className="flex items-center gap-3 mb-8 flex-wrap">
         <h1 className="text-4xl font-bold">{shopLocked ? 'PACK' : 'EDIT PACK'}{shopLocked && <span className="ml-4 align-middle px-3 py-1 rounded-full text-sm font-bold bg-red-900 text-red-200">🔒 GZ28 SHOP LOCKED</span>}</h1>
+        <div className="flex flex-wrap items-center gap-3"><PackViewToggle view={view} onChange={setView} />{view !== 'ALL' && <span className="text-sm text-yellow-300">Showing only the {PACK_VIEW_LABEL[view]} version (BOTH + {PACK_VIEW_LABEL[view]}). View only — saved totals below still cover every line.</span>}</div>
         <span className={`px-3 py-1 rounded-full text-sm font-bold ${locked ? 'bg-green-700 text-white' : 'bg-gray-700 text-gray-300'}`}>{locked ? 'CLOSED — locked' : 'DRAFT'}</span>
       </div>
 
@@ -881,12 +888,13 @@ export default function EditPackPage() {
             {expenses.length > 0 && (
               <div className="border border-gray-700 rounded-2xl overflow-hidden mt-2">
                 {expenses.map((e, index) => {
+                  if (!inPackView(e, view)) return null
                   const info = supplierInfo(e.supplier)
-                  const firstOfKit = !!e.kit_group && expenses.findIndex(x => x.kit_group === e.kit_group) === index
+                  const firstOfKit = !!e.kit_group && expenses.findIndex(x => x.kit_group === e.kit_group && inPackView(x, view)) === index
                   const collapsed = !!e.kit_group && !expExpandedKits.has(e.kit_group)
                   return (
                     <div key={index}>
-                      {firstOfKit && (() => { const members = expenses.filter(x => x.kit_group === e.kit_group); const total = members.reduce((s, x) => s + expenseLineTotal(x), 0); return (
+                      {firstOfKit && (() => { const members = expenses.filter(x => x.kit_group === e.kit_group && inPackView(x, view)); const total = members.reduce((s, x) => s + expenseLineTotal(x), 0); return (
                         <div className="flex items-center gap-2 px-4 py-3 bg-gray-800/50 border-b border-gray-700">
                           <button onClick={() => toggleExpKit(e.kit_group!)} className="flex items-center gap-2 flex-1 min-w-0 text-left">
                             <span className="text-gray-300">{expExpandedKits.has(e.kit_group!) ? '▾' : '▸'}</span>
@@ -996,11 +1004,12 @@ export default function EditPackPage() {
             {parts.length > 0 && (
               <div className="border border-gray-700 rounded-2xl overflow-hidden mt-2">
                 {parts.map((part, index) => {
-                  const firstOfKit = !!part.kit_group && parts.findIndex(x => x.kit_group === part.kit_group) === index
+                  if (!inPackView(part, view)) return null
+                  const firstOfKit = !!part.kit_group && parts.findIndex(x => x.kit_group === part.kit_group && inPackView(x, view)) === index
                   const collapsed = !!part.kit_group && !partExpandedKits.has(part.kit_group)
                   return (
                   <div key={index}>
-                    {firstOfKit && (() => { const members = parts.filter(x => x.kit_group === part.kit_group); const total = members.reduce((s, x) => s + getPartTotal(x), 0); return (
+                    {firstOfKit && (() => { const members = parts.filter(x => x.kit_group === part.kit_group && inPackView(x, view)); const total = members.reduce((s, x) => s + getPartTotal(x), 0); return (
                       <div className="flex items-center gap-2 px-4 py-3 bg-gray-800/50 border-b border-gray-700">
                         <button onClick={() => togglePartKit(part.kit_group!)} className="flex items-center gap-2 flex-1 min-w-0 text-left">
                           <span className="text-gray-300">{partExpandedKits.has(part.kit_group!) ? '▾' : '▸'}</span>
@@ -1097,7 +1106,7 @@ export default function EditPackPage() {
             {!locked && <button onClick={addService} className="bg-gray-600 hover:bg-gray-500 px-5 py-3 rounded-2xl font-bold text-lg">+ ADD SERVICE</button>}
             {services.length > 0 && (
               <div className="border border-gray-700 rounded-2xl overflow-hidden mt-2">
-                {services.map((svc, index) => (
+                {services.map((svc, index) => !inPackView(svc, view) ? null : (
                   <div key={index}>
                     {editingServiceIndex === index ? (
                       <div className="p-4 space-y-3 bg-gray-800 border-l-4 border-blue-600">
@@ -1163,6 +1172,12 @@ export default function EditPackPage() {
             <span className="font-bold text-xl">GRAND TOTAL</span>
             <span className="text-3xl font-bold">{formatUSD(grandTotal)}</span>
           </div>
+          {view !== 'ALL' && (
+            <div className="border-t border-yellow-700 pt-3 space-y-1">
+              <div className="flex justify-between items-center"><span className="font-bold text-lg text-yellow-300">{PACK_VIEW_LABEL[view]} VERSION TOTAL</span><span className="text-2xl font-bold text-yellow-300">{formatUSD(vMoney.grand)}</span></div>
+              <div className="flex justify-between text-sm text-gray-400"><span>expenses (cost, w/ FL tax){vMoney.discount > 0 ? ` · discount -${formatUSD(vMoney.discount)}` : ''}</span><span>{formatUSD(vCost)} · markup {vCost > 0 ? (((vMoney.grand - vCost) / vCost) * 100).toFixed(1) : '0.0'}%</span></div>
+            </div>
+          )}
         </div>
 
         {/* STAFF DUTIES — a lista de trabalho que o pack carrega. Ao aplicar o
@@ -1276,7 +1291,7 @@ export default function EditPackPage() {
             {!locked && <button onClick={addNote} className="bg-gray-600 hover:bg-gray-500 px-5 py-3 rounded-2xl font-bold text-lg">+ ADD NOTE</button>}
             {notes.length > 0 && (
               <div className="border border-gray-700 rounded-2xl overflow-hidden mt-2">
-                {notes.map((n, index) => (
+                {notes.map((n, index) => !inPackView(n, view) ? null : (
                   <div key={index}>
                     {editingNoteIndex === index ? (
                       <div className="p-4 space-y-3 bg-gray-800 border-l-4 border-blue-600">
