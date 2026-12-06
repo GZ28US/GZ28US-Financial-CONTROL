@@ -10,6 +10,8 @@ import { enrollParts, enrollOne, normPN } from '@/lib/partsDb'
 import { fileForScan, scanCurrencyFx } from '@/lib/scanFile'
 import { matchSupplier, supplierDirectoryFrom } from '@/lib/supplierMatch'
 import { ShopImagePicker, ShopThumb } from '@/components/PackBits'
+import { carData, yearsForSpec } from '@/lib/carData'
+import { fitCars, fitCarLabel, hasFitment, isUniversal, fitmentSearchText, type FitCar, type FitEntry } from '@/lib/fitment'
 
 type Part = {
   id: string
@@ -41,6 +43,8 @@ type Part = {
   // MÃO DE OBRA DA PEÇA (17/11/2026): horas para instalar UMA unidade e o que o cliente paga por isso (USD). Nulo = não cadastrada.
   labor_hours?: number | null
   labor_price?: number | null
+  // FITMENT (06/12/2026): carros em que a peça serve — lib/fitment.ts. [] = sem fitment ainda.
+  fitment?: FitEntry[] | null
   weight_lbs: number | null
   dealer_supplier: string | null
   is_kit?: boolean
@@ -75,6 +79,12 @@ export default function PartsPage() {
   const [ecHand, setEcHand] = useState('')
   // LABOR modal — a mão de obra de instalação da peça (parts_database.labor_hours / labor_price).
   const [laborPart, setLaborPart] = useState<Part | null>(null)
+  // FITMENT: editor de carros da peça + filtro «sem fitment» + quais linhas mostram a lista inteira.
+  const [fitPart, setFitPart] = useState<Part | null>(null)
+  const [fitDraft, setFitDraft] = useState<FitEntry[]>([])
+  const [fitPick, setFitPick] = useState<{ m: string; b: string; mo: string; v: string; ys: number[] }>({ m: '', b: '', mo: '', v: '', ys: [] })
+  const [noFitFilter, setNoFitFilter] = useState(false)
+  const [fitOpen, setFitOpen] = useState<Set<string>>(new Set())
   const [lbHours, setLbHours] = useState('')
   const [lbPrice, setLbPrice] = useState('')
   // Manual ADD PART modal (source_type = MANUAL).
@@ -214,6 +224,25 @@ export default function PartsPage() {
   // Dois fatos, nenhum cópia do outro: as HORAS para instalar uma unidade e o PREÇO que o cliente paga pela instalação.
   // A peça importada sozinha numa quote/invoice chega com os dois (uma linha de serviço e uma duty). Os packs seguem com a
   // mão de obra própria deles — é preço de pacote, não soma de peças.
+  function openFitment(p: Part) {
+    setFitPart(p); setFitDraft(Array.isArray(p.fitment) ? p.fitment : []); setFitPick({ m: '', b: '', mo: '', v: '', ys: [] })
+  }
+  function addFitCar() {
+    const { m, b, mo, v, ys } = fitPick
+    if (!m || !b || !mo) return
+    const car: FitCar = { manufacturer: m, brand: b, model: mo, version: v, years: [...ys].sort((x, y) => x - y) }
+    setFitDraft(prev => [...prev.filter((e: any) => !e.universal && !(e.brand === b && e.model === mo && (e.version || '') === v)), car])
+    setFitPick({ m, b, mo, v: '', ys: [] })
+  }
+  async function saveFitment() {
+    if (!fitPart) return
+    const { data, error } = await supabase.from('parts_database').update({ fitment: fitDraft, updated_at: new Date().toISOString() })
+      .eq('id', fitPart.id).eq('shop_locked', false).select('id')
+    if (error) { alert(error.message); return }
+    if (!data?.length) { alert('Not saved: this part is GZ28 SHOP LOCKED.'); return }
+    setFitPart(null)
+    load()
+  }
   function openLabor(p: Part) {
     setLaborPart(p)
     setLbHours(p.labor_hours != null ? String(p.labor_hours) : '')
@@ -460,10 +489,12 @@ export default function PartsPage() {
   const filtered = parts.filter(p => {
     if (supplierFilter && !supplierFilter.variants.has(normSup(p.supplier))) return false
     if (costFilter && !isPending(p)) return false
-    if (term && !partMatches(term, p.item, p.alias, p.part_number)) return false
+    if (noFitFilter && hasFitment(p.fitment)) return false
+    if (term && !partMatches(term, p.item, p.alias, p.part_number) && !fitmentSearchText(p.fitment).includes(term)) return false
     return true
   })
   const pendingCount = parts.filter(isPending).length
+  const noFitCount = parts.filter(p => !hasFitment(p.fitment)).length
 
   function formatDate(d: string | null) {
     if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return '—'
@@ -478,6 +509,54 @@ export default function PartsPage() {
   return (
     <main className="min-h-screen bg-black text-white p-8">
       <Header />
+
+      {fitPart && (() => {
+        const { m, b, mo, v, ys } = fitPick
+        const brands = m ? Object.keys(carData[m] || {}) : [], models = m && b ? Object.keys(carData[m]?.[b] || {}) : []
+        const versions = m && b && mo ? (carData[m]?.[b]?.[mo] || []) : []
+        const yearOpts = m && b && mo ? (v ? yearsForSpec(m, b, mo, v) : [...new Set((carData[m]?.[b]?.[mo] || []).flatMap(x => yearsForSpec(m, b, mo, x)))].sort((x, y) => x - y)) : []
+        const sel = 'bg-gray-800 border border-gray-600 rounded-xl px-3 py-2 text-sm'
+        const cars = fitCars(fitDraft), universal = isUniversal(fitDraft)
+        return (
+        <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 border border-gray-700 rounded-3xl p-8 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <h2 className="text-2xl font-bold mb-1">FITMENT</h2>
+            <p className="text-gray-400 mb-4">{fitPart.alias || fitPart.item}{fitPart.part_number ? ` · ${fitPart.part_number}` : ''}</p>
+            <label className="flex items-center gap-2 mb-4 font-bold"><input type="checkbox" checked={universal} onChange={(e) => setFitDraft(e.target.checked ? [{ universal: true }] : [])} /> 🌐 UNIVERSAL (fits any car)</label>
+            {!universal && (<>
+              <div className="space-y-1 mb-4">
+                {cars.length === 0 && <p className="text-red-300 text-sm">No cars yet.</p>}
+                {cars.map((c, i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 bg-gray-800 rounded-xl px-3 py-2 text-sm">
+                    <span>{fitCarLabel(c)}</span>
+                    <button onClick={() => setFitDraft(prev => prev.filter((e: any) => !(e.brand === c.brand && e.model === c.model && (e.version || '') === c.version)))} className="text-red-400 hover:text-red-300 font-bold">✕</button>
+                  </div>
+                ))}
+              </div>
+              <div className="border border-gray-700 rounded-2xl p-4 space-y-3 mb-4">
+                <p className="text-sm font-bold text-gray-400">ADD A CAR <span className="font-normal text-gray-500">(version empty = every version · no year ticked = every year)</span></p>
+                <div className="flex flex-wrap gap-2">
+                  <select className={sel} value={m} onChange={(e) => setFitPick({ m: e.target.value, b: '', mo: '', v: '', ys: [] })}><option value="">MANUFACTURER</option>{Object.keys(carData).map(x => <option key={x}>{x}</option>)}</select>
+                  <select className={sel} value={b} disabled={!m} onChange={(e) => setFitPick({ m, b: e.target.value, mo: '', v: '', ys: [] })}><option value="">BRAND</option>{brands.map(x => <option key={x}>{x}</option>)}</select>
+                  <select className={sel} value={mo} disabled={!b} onChange={(e) => setFitPick({ m, b, mo: e.target.value, v: '', ys: [] })}><option value="">MODEL</option>{models.map(x => <option key={x}>{x}</option>)}</select>
+                  <select className={sel} value={v} disabled={!mo} onChange={(e) => setFitPick({ m, b, mo, v: e.target.value, ys: [] })}><option value="">ALL VERSIONS</option>{versions.map(x => <option key={x}>{x}</option>)}</select>
+                </div>
+                {yearOpts.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {yearOpts.map(y => <button key={y} type="button" onClick={() => setFitPick({ m, b, mo, v, ys: ys.includes(y) ? ys.filter(x => x !== y) : [...ys, y] })} className={`px-2 py-1 rounded-lg text-xs font-bold ${ys.includes(y) ? 'bg-indigo-700 text-white' : 'bg-gray-800 text-gray-400'}`}>{y}</button>)}
+                  </div>
+                )}
+                <button onClick={addFitCar} disabled={!mo} className="bg-indigo-700 hover:bg-indigo-600 disabled:opacity-40 px-4 py-2 rounded-xl font-bold text-sm">+ ADD CAR</button>
+              </div>
+            </>)}
+            <div className="flex gap-4">
+              <button onClick={() => setFitPart(null)} className="flex-1 bg-gray-700 hover:bg-gray-600 px-5 py-4 rounded-2xl font-bold text-lg">CANCEL</button>
+              <button onClick={saveFitment} className="flex-1 bg-green-700 hover:bg-green-600 px-5 py-4 rounded-2xl font-bold text-lg">SAVE FITMENT</button>
+            </div>
+          </div>
+        </div>
+        )
+      })()}
 
       {laborPart && (() => {
         const h = numOf(lbHours), pr = numOf(lbPrice), ph = laborPerHour(laborPart, h, pr)
@@ -700,13 +779,14 @@ export default function PartsPage() {
       <input
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search item or alias..."
+        placeholder="Search item, alias or car (fitment)..."
         className={`${inputClass} w-full max-w-2xl mb-4`}
       />
 
       <div className="flex gap-3 mb-6 flex-wrap">
         <button onClick={() => setCostFilter(false)} className={chip(!costFilter)}>ALL</button>
         <button onClick={() => setCostFilter(true)} className={chip(costFilter)}>💲 OUR COST PENDING ({pendingCount})</button>
+        <button onClick={() => setNoFitFilter(v => !v)} className={chip(noFitFilter)}>🚗 NO FITMENT ({noFitCount})</button>
       </div>
 
       {loading ? (
@@ -728,6 +808,15 @@ export default function PartsPage() {
                     <span className="text-sm text-gray-400">{(p.kit_items || []).length} parts</span>
                   </div>
                   {p.alias && <p className="text-sm text-gray-400 mb-1 pl-7">{p.item}</p>}
+                  {(() => { const cars = fitCars(p.fitment); const open = fitOpen.has(p.id); return (
+                    <div className="flex items-center gap-2 flex-wrap mt-1 text-xs">
+                      <span className="text-gray-500 font-bold">FITS:</span>
+                      {isUniversal(p.fitment) ? <span className="px-2 py-0.5 rounded-full font-bold bg-indigo-800 text-indigo-100">🌐 UNIVERSAL</span>
+                        : !cars.length ? <span className="px-2 py-0.5 rounded-full font-bold bg-red-900 text-red-200">NO FITMENT</span>
+                        : <>{(open ? cars : cars.slice(0, 3)).map((c, i) => <span key={i} className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-200">{fitCarLabel(c)}</span>)}
+                            {cars.length > 3 && <button onClick={() => setFitOpen(prev => { const n = new Set(prev); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n })} className="text-blue-400 hover:text-blue-300 font-bold">{open ? 'less' : `+${cars.length - 3} more`}</button>}</>}
+                    </div>
+                  ) })()}
                   {(() => { const t = kitTotals(p); const pct = t.retail > 0 ? Math.round((1 - t.cost / t.retail) * 1000) / 10 : 0; return (
                     <p className="text-sm text-gray-400">RETAIL del: <span className="text-gray-200 font-bold">{formatUSD(t.retail)}</span> · OUR del: <span className="text-green-400 font-bold">{formatUSD(t.cost)}</span>{t.retail > 0 ? ` (${pct}% off)` : ''}</p>
                   ) })()}
@@ -741,6 +830,7 @@ export default function PartsPage() {
                     <>
                       <ShopImagePicker kind="parts" name={p.part_number || p.alias || p.item} label={p.image_url ? 'PHOTO' : 'ADD PHOTO'} onDone={(u) => savePhoto(p, u)} />
                       <button onClick={() => openKitEdit(p)} className="bg-blue-700 hover:bg-blue-600 px-4 py-2 rounded-2xl font-bold text-sm">EDIT</button>
+                      <button onClick={() => openFitment(p)} className={`px-4 py-2 rounded-2xl font-bold text-sm ${hasFitment(p.fitment) ? 'bg-indigo-800 hover:bg-indigo-700' : 'bg-red-800 hover:bg-red-700'}`} title="cars this part fits">FITMENT</button>
                       <button onClick={() => removePart(p)} className="bg-red-700 hover:bg-red-600 px-4 py-2 rounded-2xl font-bold text-sm">REMOVE</button>
                       <button onClick={() => toggleLock(p)} className="bg-purple-950 hover:bg-purple-900 border border-purple-800 px-4 py-2 rounded-2xl font-bold text-sm" title="dados conferidos? trava e congela">🔒 TRAVAR</button>
                     </>
@@ -777,6 +867,15 @@ export default function PartsPage() {
                   )}
                 </div>
                 {p.alias && <p className="text-sm text-gray-400 mb-1">{p.item}</p>}
+                {(() => { const cars = fitCars(p.fitment); const open = fitOpen.has(p.id); return (
+                    <div className="flex items-center gap-2 flex-wrap mt-1 text-xs">
+                      <span className="text-gray-500 font-bold">FITS:</span>
+                      {isUniversal(p.fitment) ? <span className="px-2 py-0.5 rounded-full font-bold bg-indigo-800 text-indigo-100">🌐 UNIVERSAL</span>
+                        : !cars.length ? <span className="px-2 py-0.5 rounded-full font-bold bg-red-900 text-red-200">NO FITMENT</span>
+                        : <>{(open ? cars : cars.slice(0, 3)).map((c, i) => <span key={i} className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-200">{fitCarLabel(c)}</span>)}
+                            {cars.length > 3 && <button onClick={() => setFitOpen(prev => { const n = new Set(prev); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n })} className="text-blue-400 hover:text-blue-300 font-bold">{open ? 'less' : `+${cars.length - 3} more`}</button>}</>}
+                    </div>
+                  ) })()}
                 {isHunt(p) ? (
                   <p className="text-sm text-gray-400">
                     RETAIL del: <span className="text-gray-200 font-bold">{formatUSD(huntDelivered(p).mapDel)}</span>
@@ -829,6 +928,7 @@ export default function PartsPage() {
                   />
                 </div>
                 <button onClick={() => saveAlias(p)} className="bg-blue-700 hover:bg-blue-600 px-4 py-2 rounded-2xl font-bold text-sm">SAVE</button>
+                <button onClick={() => openFitment(p)} className={`px-4 py-2 rounded-2xl font-bold text-sm ${hasFitment(p.fitment) ? 'bg-indigo-800 hover:bg-indigo-700' : 'bg-red-800 hover:bg-red-700'}`} title="cars this part fits">FITMENT</button>
                 <button onClick={() => openLabor(p)} className={`px-4 py-2 rounded-2xl font-bold text-sm ${Number(p.labor_price) > 0 || Number(p.labor_hours) > 0 ? 'bg-teal-800 hover:bg-teal-700' : 'bg-gray-600 hover:bg-gray-500'}`} title="install hours and labor price of this part">LABOR</button>
                 {isHunt(p) && <button onClick={() => openCostEditor(p)} className={`px-4 py-2 rounded-2xl font-bold text-sm ${isPending(p) ? 'bg-yellow-600 hover:bg-yellow-500 text-black' : 'bg-gray-600 hover:bg-gray-500'}`}>{isPending(p) ? 'FILL COST' : 'EDIT COST'}</button>}
                 <button onClick={() => removePart(p)} className="bg-red-700 hover:bg-red-600 px-4 py-2 rounded-2xl font-bold text-sm">REMOVE</button>
