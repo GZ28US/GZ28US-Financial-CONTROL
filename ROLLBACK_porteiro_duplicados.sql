@@ -10,3 +10,5 @@ drop function if exists public.trg_porteiro_fn();
 drop function if exists public.dup_exp_new(text, jsonb);
 drop function if exists public.dup_exp_lines(numeric);
 drop function if exists public.dup_norm(text);
+drop function if exists public.dup_suspects();
+drop function if exists public.dup_numdiff(text, text);

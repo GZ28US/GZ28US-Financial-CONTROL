@@ -7,7 +7,8 @@
 --
 -- WHAT COUNTS AS «ALREADY THERE» (expenses — any of the 7 expense tables against any other):
 --   same value (±1 cent) and NOT proven different (two different bank lines, or two different order numbers), and
---   (a) SAME container (same invoice / season / fixed-cost supplier / asset / table) with the same supplier, order or text,
+--   (a) SAME container (same invoice / season / fixed-cost supplier / asset / table) with the same text — or the same supplier/order
+--       when one is PAID and the other PLANNED (or one has no text): two different receipts/passengers/parts of one order pass —
 --       and the dates fit: both dated ≤3 days apart · or one is PAID and the other is the PLANNED line (≤10 days or undated)
 --       — the Pablo case: the robot booked the payment as a new line while the planned one stayed open — · or both undated;
 --   (b) ANOTHER container with the same order number AND the same text, or the same supplier AND the same text ≤3 days,
@@ -57,6 +58,13 @@ create or replace function public.dup_norm(t text) returns text language sql imm
 $$ select lower(regexp_replace(coalesce(t, ''), '[^a-zA-Z0-9]', '', 'g')) $$;
 
 -- every live EXPENSE line of the 7 tables, in one shape, only those with this value (the filter keeps it fast)
+-- dois textos com números longos (recibo, conf do Zelle, PIX, pedido) e nenhum em comum = duas cobranças diferentes
+create or replace function public.dup_numdiff(a text, b text) returns boolean language sql immutable as $$
+  with x as (select array(select distinct m[1] from regexp_matches(replace(coalesce(a, ''), '-', ''), '(d{6,})', 'g') m) v),
+       y as (select array(select distinct m[1] from regexp_matches(replace(coalesce(b, ''), '-', ''), '(d{6,})', 'g') m) v)
+  select cardinality(x.v) > 0 and cardinality(y.v) > 0 and not (x.v && y.v) from x, y
+$$;
+
 create or replace function public.dup_exp_lines(p_amt numeric)
 returns table (t text, id text, amt numeric, d date, paid boolean, sup text, ord text, descr text, cont text, ref text, created_at timestamptz, label text)
 language sql stable as $$
@@ -65,38 +73,38 @@ language sql stable as $$
          public.dup_norm(x.item), 'inv:' || x.invoice_id, coalesce(x.payment_reference, (select b.id::text from public.bank_transactions b where b.id = x.purchase_group)), x.created_at,
          coalesce(i.invoice_code, '?') || ' · ' || left(coalesce(x.item, ''), 80)
     from public.invoice_expenses x left join public.invoices i on i.id = x.invoice_id
-   where round((coalesce(x.price,0)*coalesce(x.quantity,1)+coalesce(x.tax,0)+coalesce(x.extra,0))::numeric, 2) between p_amt - 0.01 and p_amt + 0.01
+   where round((coalesce(x.price,0)*coalesce(x.quantity,1)+coalesce(x.tax,0)+coalesce(x.extra,0))::numeric, 2) between coalesce(p_amt - 0.01, -1e15) and coalesce(p_amt + 0.01, 1e15)
      and x.cancel_status is null and coalesce(x.stock_source_type, '') <> 'DONATED' and coalesce(i.is_quote, false) = false
   union all
   select 'staff_expenses', x.id::text, round(x.amount::numeric, 2), coalesce(x.payment_date, x.expense_date)::date, x.payment_date is not null,
          public.dup_norm(x.supplier), public.dup_norm(x.order_number), public.dup_norm(x.description), 'season:' || coalesce(x.season_id::text, '-'),
          coalesce(x.bank_transaction_id::text, x.payment_reference), x.created_at, 'STAFF · ' || left(coalesce(x.description, ''), 80)
-    from public.staff_expenses x where round(x.amount::numeric, 2) between p_amt - 0.01 and p_amt + 0.01 and x.cancel_status is null
+    from public.staff_expenses x where round(x.amount::numeric, 2) between coalesce(p_amt - 0.01, -1e15) and coalesce(p_amt + 0.01, 1e15) and x.cancel_status is null
   union all
   select 'fixed_cost_expenses', x.id::text, round(x.amount::numeric, 2), coalesce(x.payment_date, x.expense_date)::date, x.payment_date is not null,
          'sid' || coalesce(x.supplier_id::text, ''), public.dup_norm(x.order_number), public.dup_norm(x.description), 'fixed:' || coalesce(x.supplier_id::text, '-'),
          x.bank_transaction_id::text, x.created_at, 'FIXED · ' || coalesce(s.name, '?') || ' · ' || left(coalesce(x.description, ''), 60)
     from public.fixed_cost_expenses x left join public.suppliers s on s.id = x.supplier_id
-   where round(x.amount::numeric, 2) between p_amt - 0.01 and p_amt + 0.01
+   where round(x.amount::numeric, 2) between coalesce(p_amt - 0.01, -1e15) and coalesce(p_amt + 0.01, 1e15)
   union all
   select 'inputs', x.id::text, round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2), coalesce(x.payment_date, x.purchase_date)::date, x.payment_date is not null,
          public.dup_norm(x.supplier), public.dup_norm(x.order_number), public.dup_norm(x.description), 'inputs', null, x.created_at, 'SUPPLIES · ' || left(coalesce(x.description, ''), 80)
-    from public.inputs x where round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2) between p_amt - 0.01 and p_amt + 0.01
+    from public.inputs x where round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2) between coalesce(p_amt - 0.01, -1e15) and coalesce(p_amt + 0.01, 1e15)
      and x.cancel_status is null and coalesce(x.source_type, '') <> 'DONATED'
   union all
   select 'inventory', x.id::text, round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2), coalesce(x.payment_date, x.purchase_date)::date, x.payment_date is not null,
          public.dup_norm(x.supplier), public.dup_norm(x.order_number), public.dup_norm(x.description), 'inventory', null, x.created_at, 'STOCK · ' || left(coalesce(x.description, ''), 80)
-    from public.inventory x where round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2) between p_amt - 0.01 and p_amt + 0.01
+    from public.inventory x where round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2) between coalesce(p_amt - 0.01, -1e15) and coalesce(p_amt + 0.01, 1e15)
      and x.cancel_status is null and coalesce(x.source_type, '') <> 'DONATED'
   union all
   select 'assets', x.id::text, round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2), coalesce(x.payment_date, x.purchase_date)::date, x.payment_date is not null,
          public.dup_norm(x.supplier), public.dup_norm(x.order_number), public.dup_norm(x.description), 'assets', null, x.created_at, 'ASSET · ' || left(coalesce(x.description, ''), 80)
-    from public.assets x where round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2) between p_amt - 0.01 and p_amt + 0.01 and x.cancel_status is null
+    from public.assets x where round((coalesce(x.unit_price,0)*coalesce(x.quantity,1))::numeric, 2) between coalesce(p_amt - 0.01, -1e15) and coalesce(p_amt + 0.01, 1e15) and x.cancel_status is null
   union all
   select 'assets_expenses', x.id::text, round(x.amount::numeric, 2), coalesce(x.payment_date, x.expense_date)::date, x.payment_date is not null,
          public.dup_norm(x.supplier), public.dup_norm(x.order_number), public.dup_norm(x.description), 'good:' || coalesce(x.good_id::text, '-'), null, x.created_at,
          'ASSET COST · ' || left(coalesce(x.description, ''), 80)
-    from public.assets_expenses x where round(x.amount::numeric, 2) between p_amt - 0.01 and p_amt + 0.01 and x.cancel_status is null
+    from public.assets_expenses x where round(x.amount::numeric, 2) between coalesce(p_amt - 0.01, -1e15) and coalesce(p_amt + 0.01, 1e15) and x.cancel_status is null
 $$;
 
 -- the NEW row in the same shape
@@ -154,11 +162,13 @@ begin
       into m
       from public.invoice_incomes x left join public.invoices i on i.id = x.invoice_id
      where x.invoice_id = new.invoice_id and abs(x.amount - new.amount) <= 0.01 and sign(x.amount) = sign(new.amount)
+       and x.created_at is distinct from now()
+       and not public.dup_numdiff(x.description, new.description)
        and not (coalesce(x.payment_reference, x.attempt_id::text, x.refund_id) is not null
                 and coalesce(new.payment_reference, new.attempt_id::text, new.refund_id) is not null
                 and coalesce(x.payment_reference, x.attempt_id::text, x.refund_id) <> coalesce(new.payment_reference, new.attempt_id::text, new.refund_id))
        and (
-         (coalesce(x.paid_at::date, x.payment_date) is not null and coalesce(new.paid_at::date, new.payment_date) is not null
+         ((public.dup_norm(x.description) = public.dup_norm(new.description) or public.dup_norm(x.description) = '' or public.dup_norm(new.description) = '') and coalesce(x.paid_at::date, x.payment_date) is not null and coalesce(new.paid_at::date, new.payment_date) is not null
             and abs(coalesce(x.paid_at::date, x.payment_date) - coalesce(new.paid_at::date, new.payment_date)) <= 3)
          or ((x.paid_at is null) <> (new.paid_at is null))
          or (x.date_label is not null and x.date_label = new.date_label)
@@ -171,11 +181,12 @@ begin
       into m
       from public.dup_exp_lines(n.amt) c
      where not (c.ref is not null and n.ref is not null and c.ref <> n.ref)        -- two different bank lines = two charges
+       and not public.dup_numdiff(c.label, coalesce(r->>'item', r->>'description'))  -- two different receipt/conf numbers = two charges
        and not (c.ord <> '' and n.ord <> '' and c.ord <> n.ord)                  -- two different orders = two purchases
        and c.created_at is distinct from now()                                   -- lines saved in the same go (one cart, one split) never block each other
        and (
          ( c.cont = n.cont
-           and ((c.sup <> '' and c.sup = n.sup) or (c.ord <> '' and c.ord = n.ord) or (c.descr <> '' and c.descr = n.descr))
+           and ((c.descr <> '' and c.descr = n.descr) or ((c.paid <> n.paid or c.descr = '' or n.descr = '') and ((c.sup <> '' and c.sup = n.sup) or (c.ord <> '' and c.ord = n.ord))))
            and ( (c.d is not null and n.d is not null and abs(c.d - n.d) <= 3)
               or (c.paid <> n.paid and (c.d is null or n.d is null or abs(c.d - n.d) <= 10))
               or (c.d is null and n.d is null) ) )
@@ -217,3 +228,42 @@ begin
     execute format('create trigger trg_porteiro before insert on public.%I for each row execute function public.trg_porteiro_fn()', t);
   end loop;
 end $$;
+
+-- SUSPEITOS JÁ NOS LIVROS (Márcio 05/12: «list the duplicates already in the books»): a mesma lei do porteiro aplicada ao que
+-- já está gravado, a linha mais NOVA contra a mais antiga. Só LÊ; nada é apagado (nunca apagar despesa).
+create or replace function public.dup_suspects()
+returns table (kind text, new_table text, new_id text, new_label text, amount numeric, new_date date, new_paid boolean,
+               old_table text, old_id text, old_label text, old_date date, old_paid boolean)
+language sql stable as $$
+  with l as (select * from public.dup_exp_lines(null) where amt > 0)
+  select 'GASTO', n.t, n.id, n.label, n.amt, n.d, n.paid, c.t, c.id, c.label, c.d, c.paid
+    from l n join l c on abs(c.amt - n.amt) <= 0.01 and c.created_at < n.created_at and c.id <> n.id
+   where not (c.ref is not null and n.ref is not null and c.ref <> n.ref)
+     and not public.dup_numdiff(c.label, n.label)
+     and not (c.ord <> '' and n.ord <> '' and c.ord <> n.ord)
+     and ( ( c.cont = n.cont
+             and ((c.descr <> '' and c.descr = n.descr) or ((c.paid <> n.paid or c.descr = '' or n.descr = '') and ((c.sup <> '' and c.sup = n.sup) or (c.ord <> '' and c.ord = n.ord))))
+             and ( (c.d is not null and n.d is not null and abs(c.d - n.d) <= 3)
+                or (c.paid <> n.paid and (c.d is null or n.d is null or abs(c.d - n.d) <= 10))
+                or (c.d is null and n.d is null) ) )
+        or ( c.cont <> n.cont and c.created_at < n.created_at - interval '2 minutes' and c.descr <> '' and c.descr = n.descr
+             and ( (c.ord <> '' and c.ord = n.ord)
+                or (c.sup <> '' and c.sup = n.sup and c.d is not null and n.d is not null and abs(c.d - n.d) <= 3) ) ) )
+  union all
+  select 'RENDA', 'invoice_incomes', n.id::text, coalesce(i.invoice_code, '?') || ' · ' || left(coalesce(n.description, n.date_label, ''), 80), n.amount,
+         coalesce(n.paid_at::date, n.payment_date), n.paid_at is not null,
+         'invoice_incomes', c.id::text, coalesce(i.invoice_code, '?') || ' · ' || left(coalesce(c.description, c.date_label, ''), 80),
+         coalesce(c.paid_at::date, c.payment_date), c.paid_at is not null
+    from public.invoice_incomes n join public.invoice_incomes c on c.invoice_id = n.invoice_id and c.created_at < n.created_at and c.id <> n.id
+         and abs(c.amount - n.amount) <= 0.01 and sign(c.amount) = sign(n.amount) and n.amount <> 0
+    left join public.invoices i on i.id = n.invoice_id
+   where coalesce(i.is_quote, false) = false
+     and not (coalesce(c.payment_reference, c.attempt_id::text, c.refund_id) is not null and coalesce(n.payment_reference, n.attempt_id::text, n.refund_id) is not null
+              and coalesce(c.payment_reference, c.attempt_id::text, c.refund_id) <> coalesce(n.payment_reference, n.attempt_id::text, n.refund_id))
+     and not public.dup_numdiff(c.description, n.description)
+     and ( ((public.dup_norm(c.description) = public.dup_norm(n.description) or public.dup_norm(c.description) = '' or public.dup_norm(n.description) = '') and coalesce(c.paid_at::date, c.payment_date) is not null and coalesce(n.paid_at::date, n.payment_date) is not null
+            and abs(coalesce(c.paid_at::date, c.payment_date) - coalesce(n.paid_at::date, n.payment_date)) <= 3)
+        or ((c.paid_at is null) <> (n.paid_at is null))
+        or (c.date_label is not null and c.date_label = n.date_label) )
+$$;
+grant execute on function public.dup_suspects() to authenticated;
