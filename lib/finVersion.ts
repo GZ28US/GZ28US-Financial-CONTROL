@@ -3,9 +3,10 @@
 // Quando as demonstrações merecerem, troca FIN_STAGE para 'BETA' aqui e o
 // selo muda em todas as telas e relatórios de uma vez.
 export const FIN_STAGE: 'ALPHA' | 'BETA' | 'STABLE' = 'ALPHA'
-export const FIN_VERSION = '0.20.7'
+export const FIN_VERSION = '0.21.0'
 
 export const FIN_CHANGELOG: { version: string; date: string; notes: string }[] = [
+  { version: '0.21.0', date: '2026-12-05', notes: 'PORTEIRO ANTI-DUPLICADO (Márcio, 05/12: «never write anything before checking if it is already there»): trigger no banco em toda tabela de dinheiro (7 de gasto + invoice_incomes) recusa a linha que já existe, para QUALQUER escritor — tela, Bank Link, AutoBook, robôs. Na tela aparece a linha que já está lá e a pessoa decide; robô nunca passa por cima.' },
   { version: '0.20.7', date: '2026-12-04', notes: 'LIVRO C2B (Márcio, 04/12: «Crie mais um livro, C2B, e separe C2B de Beto»): C2B Agency LLC entra em lib/partners como livro sem staff (PAID BY / PAID TO C2B nos 2 apps; extrato em /staff/book/C2B, link na conta do Beto). Galpão, caução, obra Ovation e o empréstimo (wires) passam do BETO para o C2B; no Beto fica só o kit Hellion.' },
   { version: '0.20.6', date: '2026-12-04', notes: 'Empréstimo do sócio (LEDGERS, DISBURSEMENT) aparece como «Paid By» no extrato, não «Paid To» (era crédito com rótulo de débito). Kit Hellion do Typhoon: compra inteira PAID BY BETO + reembolso parcial em linha própria (PAID BY GZ28LEGACY, PAID TO BETO).' },
   { version: '0.20.5', date: '2026-12-04', notes: 'CONTA-CORRENTE, DRE, DFC e Balanço não baixam mais a trilha data_fixes inteira (38 mil linhas, ~40 páginas): só o DATA CHECK pede (loadFinancials({ withFixes: true })). A página do sócio ficava em «Loading...».' },
