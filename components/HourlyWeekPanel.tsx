@@ -11,7 +11,7 @@ type Line = { id: string; amount: number; expense_date: string; payment_date: st
 const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const tET = (iso: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso))
 
-function Statement({ w, onVoid }: { w: { duties: any[]; adjustments: Adjustment[]; review: any[]; timer_seconds: number; adj_seconds: number; seconds: number; regular_hours: number; overtime_hours: number; rate: number }; onVoid?: (a: Adjustment) => void }) {
+function Statement({ w, onVoid }: { w: { duties: any[]; adjustments: Adjustment[]; review: any[]; timer_seconds: number; adj_seconds: number; seconds: number; regular_hours: number; overtime_hours: number; rate: number; overtime_rate?: number; regular_amount?: number; overtime_amount?: number; amount?: number; days?: { date: string; seconds: number }[] }; onVoid?: (a: Adjustment) => void }) {
   return (
     <div className="flex flex-col gap-1 text-sm">
       {w.duties.length === 0 && <p className="text-gray-500">No timer time this week.</p>}
@@ -30,10 +30,16 @@ function Statement({ w, onVoid }: { w: { duties: any[]; adjustments: Adjustment[
         </div>
       ))}
       {w.review.length > 0 && <p className="text-red-300 text-xs mt-1">⚠ A timer ran more than 10 h without a pause — only 10 h counted. Check it and add an adjustment if the real time was different: {w.review.map((r: any) => `${r.label} (${tET(r.start)})`).join(' · ')}</p>}
+      {w.days && (
+        <div className="grid grid-cols-7 gap-1 pt-2 text-center text-xs">
+          {w.days.map(d => <div key={d.date} className={`rounded-lg py-1 ${d.seconds ? 'bg-gray-800' : 'bg-gray-900 text-gray-600'}`}><div className="text-gray-400">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(d.date + 'T12:00:00Z').getUTCDay()]} {dm(d.date)}</div><div className="font-mono font-bold">{fmtHours(d.seconds)}</div></div>)}
+        </div>
+      )}
       <div className="flex justify-between gap-3 pt-1 font-bold">
-        <span>Timer {fmtHours(w.timer_seconds)}{w.adj_seconds ? ` ${w.adj_seconds < 0 ? '−' : '+'} adj. ${fmtHours(Math.abs(w.adj_seconds))}` : ''} = {fmtHours(w.seconds)}{w.overtime_hours > 0 ? ` (${w.regular_hours.toFixed(2)} h + ${w.overtime_hours.toFixed(2)} h overtime ×1.5)` : ''}</span>
-        <span>× {formatUSD(w.rate)}/h</span>
+        <span>Timer {fmtHours(w.timer_seconds)}{w.adj_seconds ? ` ${w.adj_seconds < 0 ? '−' : '+'} adj. ${fmtHours(Math.abs(w.adj_seconds))}` : ''} = {fmtHours(w.seconds)}</span>
       </div>
+      <div className="flex justify-between gap-3 text-gray-300"><span>Regular {w.regular_hours.toFixed(2)} h × {formatUSD(w.rate)}</span><span className="font-mono">{formatUSD(w.regular_amount ?? w.regular_hours * w.rate)}</span></div>
+      {w.overtime_hours > 0 && <div className="flex justify-between gap-3 text-amber-300"><span>Overtime {w.overtime_hours.toFixed(2)} h × {formatUSD(w.overtime_rate ?? w.rate * 1.5)} (1.5×, over 40 h)</span><span className="font-mono">{formatUSD(w.overtime_amount ?? 0)}</span></div>}
     </div>
   )
 }

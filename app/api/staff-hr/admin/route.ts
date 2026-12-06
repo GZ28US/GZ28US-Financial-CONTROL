@@ -1,14 +1,15 @@
 // /ca/api/staff-hr/admin — a ficha de contratação vista de DENTRO do app (Márcio 06/12/2026). Só login humano de staff.
 //   GET ?id=            → ficha + SSN/ITIN/conta MASCARADOS (últimos 4)
 //   GET ?id=&reveal=ssn|itin|bank → o valor inteiro de UM campo; cada revelação fica em staff_hr_access_log (quem, quando)
-//   POST {id, employment_type} → W-2 x 1099 é decisão do Márcio, não do candidato; recalcula o que falta
+//   POST {id, hire_date?, new_hire_reported_at?} → data de contratação e o Florida New Hire Report (20 dias). SÓ W-2: não há 1099.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaff, requireUserRole } from '@/lib/auth.server'
 import { serviceDb } from '@/lib/quoteDoc.server'
-import { hrMissing, mask, hrExpirations, expiryLevel } from '@/lib/staffHr'
+import { mask, hrExpirations, expiryLevel, newHireDue } from '@/lib/staffHr'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const YMD = /^d{4}-d{2}-d{2}$/
 
 async function gate(req: NextRequest) {
   const who = await requireStaff(req)
@@ -31,6 +32,8 @@ export async function GET(req: NextRequest) {
         const level = expiryLevel(e.date)
         if (level) items.push({ staff_id: st.id, name: st.name, label: e.label, date: e.date, level })
       }
+      const nh = newHireDue(r as any)
+      if (nh) items.push({ staff_id: st.id, name: st.name, label: 'Florida New Hire Report due', date: nh.due, level: nh.level })
     }
     items.sort((a, b) => a.date.localeCompare(b.date))
     return NextResponse.json({ items }, { headers: { 'Cache-Control': 'no-store' } })
@@ -57,19 +60,19 @@ export async function POST(req: NextRequest) {
   if (!who) return NextResponse.json({ error: 'staff only' }, { status: 403 })
   const b = await req.json().catch(() => null)
   const id = String(b?.id || '')
-  const et = String(b?.employment_type || '')
-  if (!UUID.test(id) || !['W2', '1099'].includes(et)) return NextResponse.json({ error: 'bad request' }, { status: 400 })
+  if (!UUID.test(id)) return NextResponse.json({ error: 'bad request' }, { status: 400 })
+  const row: Record<string, string | null> = {}
+  for (const k of ['hire_date', 'new_hire_reported_at'] as const) {
+    if (!(k in (b || {}))) continue
+    const v = String(b[k] ?? '').trim()
+    if (v && !YMD.test(v)) return NextResponse.json({ error: `bad ${k}` }, { status: 400 })
+    row[k] = v || null
+  }
+  if (!Object.keys(row).length) return NextResponse.json({ error: 'nothing to save' }, { status: 400 })
   const db = serviceDb()
-  const [{ data: staff }, { data: hr }, { data: sec }] = await Promise.all([
-    db.from('staff').select('name, email, phone, birth_date, address, city, state, zip, passport, passport_expiry').eq('id', id).maybeSingle(),
-    db.from('staff_hr').select('*').eq('staff_id', id).maybeSingle(),
-    db.from('staff_hr_secret').select('ssn, itin, bank_routing, bank_account').eq('staff_id', id).maybeSingle(),
-  ])
+  const { data: staff } = await db.from('staff').select('id').eq('id', id).maybeSingle()
   if (!staff) return NextResponse.json({ error: 'not found' }, { status: 404 })
-  const merged = { ...(hr || { docs: {} }), employment_type: et }
-  const missing = hrMissing({ staff, hr: merged, has: { ssn: !!sec?.ssn, itin: !!sec?.itin, bank_routing: !!sec?.bank_routing, bank_account: !!sec?.bank_account } })
-  const status = missing.length === 0 ? 'COMPLETE' : merged.attested_at ? 'SUBMITTED' : 'PENDING'
-  const { error } = await db.from('staff_hr').upsert({ staff_id: id, employment_type: et, missing, status, updated_at: new Date().toISOString() }, { onConflict: 'staff_id' })
+  const { error } = await db.from('staff_hr').upsert({ staff_id: id, ...row, updated_at: new Date().toISOString() }, { onConflict: 'staff_id' })
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true, status, missing })
+  return NextResponse.json({ ok: true, by: who.email })
 }

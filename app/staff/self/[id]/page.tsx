@@ -47,7 +47,6 @@ export default function StaffHireForm() {
   const S = (k: keyof Staff) => ({ value: staff[k] || '', onChange: (e: any) => setStaff(p => ({ ...p, [k]: e.target.value })) })
   const H = (k: string) => ({ value: hr[k] ?? '', onChange: (e: any) => setHr(p => ({ ...p, [k]: e.target.value })) })
   const wa = hr.work_auth as WorkAuth | undefined
-  const is1099 = hr.employment_type === '1099'
   const visaBlocked = wa === 'ALIEN_AUTHORIZED' && VISA_NO_WORK.includes(String(hr.visa_type || ''))
   const hasNow: Has = { ssn: has.ssn || secret.ssn.replace(/\D/g, '').length === 9, itin: has.itin || !!secret.itin, bank_routing: has.bank_routing || !!secret.bank_routing, bank_account: has.bank_account || !!secret.bank_account }
   const missing = useMemo(() => hrMissing({ staff, hr: { ...hr, attest_name: attest || hr.attest_name, attested_at: (attest && agree) || hr.attested_at ? 'x' : null }, has: hasNow }), [staff, hr, hasNow, attest, agree]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -251,12 +250,7 @@ export default function StaffHireForm() {
           </section>
 
           <section className={box}>
-            <h2 className="text-xl font-bold">5 · Taxes — {is1099 ? 'Form W-9 (independent contractor)' : 'Form W-4 (federal withholding)'}</h2>
-            {is1099 ? (<>
-              <F label="FEDERAL TAX CLASSIFICATION"><select className={inp} {...H('w9_tax_classification')}><option value="">—</option>{['Individual / sole proprietor / single-member LLC', 'C corporation', 'S corporation', 'Partnership', 'LLC (C)', 'LLC (S)', 'LLC (P)'].map(c => <option key={c}>{c}</option>)}</select></F>
-              <F label="BUSINESS NAME (IF DIFFERENT)" req={false}><input className={inp} {...H('w9_business_name')} /></F>
-              <p className="text-sm text-gray-400">Your taxpayer ID is the SSN (or ITIN) in section 3.</p>
-            </>) : (<>
+            <h2 className="text-xl font-bold">5 · Taxes — Form W-4 (federal withholding)</h2>
               <F label="STEP 1(c) — FILING STATUS"><select className={inp} {...H('w4_filing_status')}><option value="">—</option><option value="SINGLE">Single or Married filing separately</option><option value="MFJ">Married filing jointly (or qualifying surviving spouse)</option><option value="HOH">Head of household</option></select></F>
               <label className="flex items-center gap-2"><input type="checkbox" checked={!!hr.w4_multiple_jobs} onChange={e => setHr(p => ({ ...p, w4_multiple_jobs: e.target.checked }))} /> Step 2(c): I hold more than one job at a time, or married filing jointly and my spouse also works (two jobs total)</label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -267,7 +261,6 @@ export default function StaffHireForm() {
               </div>
               <label className="flex items-center gap-2"><input type="checkbox" checked={!!hr.w4_exempt} onChange={e => setHr(p => ({ ...p, w4_exempt: e.target.checked }))} /> I claim exemption from withholding (I had no federal tax liability last year and expect none this year)</label>
               <p className="text-sm text-gray-400">Florida has no state income tax — no state form is needed.</p>
-            </>)}
           </section>
 
           <section className={box}>

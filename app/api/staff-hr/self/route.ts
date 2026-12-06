@@ -12,7 +12,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const STAFF_FIELDS = ['email', 'phone', 'birth_date', 'address', 'city', 'state', 'zip', 'passport', 'passport_expiry'] as const
 const HR_FIELDS = ['work_auth', 'legal_first', 'legal_middle', 'legal_last', 'other_last_names', 'apt', 'emergency_name', 'emergency_relationship', 'emergency_phone',
   'ssn_status', 'w4_filing_status', 'w4_multiple_jobs', 'w4_dependents', 'w4_other_income', 'w4_deductions', 'w4_extra_withholding', 'w4_exempt',
-  'w9_tax_classification', 'w9_business_name', 'pay_method', 'bank_name', 'bank_account_type', 'zelle_contact', 'shirt_size', 'dl_number', 'dl_state', 'dl_expiry',
+  'pay_method', 'bank_name', 'bank_account_type', 'zelle_contact', 'shirt_size', 'dl_number', 'dl_state', 'dl_expiry',
   'i9_doc_choice', 'list_c_type', 'citizenship_country', 'passport_country', 'passport_issue_date', 'a_number', 'green_card_number', 'green_card_expiry',
   'visa_type', 'visa_type_other', 'visa_number', 'visa_issue_date', 'visa_expiry', 'i94_number', 'i94_class', 'i94_admit_until', 'i94_ds',
   'ead_number', 'ead_category', 'ead_expiry', 'petitioner'] as const

@@ -3,14 +3,14 @@
 import { useEffect, useState } from 'react'
 import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
-import { WORK_AUTH, DOC_SLOTS, hrExpirations, expiryLevel, type WorkAuth, type DocSlot } from '@/lib/staffHr'
+import { WORK_AUTH, DOC_SLOTS, hrExpirations, expiryLevel, newHireDue, NEW_HIRE_DAYS, type WorkAuth, type DocSlot } from '@/lib/staffHr'
 
 // FICHA DE CONTRATAÇÃO na tela do staff (Márcio 06/12/2026). O que o funcionário mandou pelo link, o que falta, as validades
 // (aviso 90/30 dias, EXPIRED em vermelho), os documentos (link assinado de 2 min) e SSN/conta MASCARADOS — REVEAL mostra um
-// campo inteiro e fica registrado (staff_hr_access_log). W-2 x 1099 é decidido aqui, não pelo candidato.
+// campo inteiro e fica registrado (staff_hr_access_log). SÓ W-2 (Márcio 06/12/2026). Data de contratação + Florida New Hire Report (20 dias).
 const fmtD = (d?: string | null) => d ? new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: '2-digit', year: 'numeric' }).format(new Date(d.slice(0, 10) + 'T12:00:00Z')) : '—'
-const LEVEL: Record<string, string> = { EXPIRED: 'bg-red-700 text-white', D30: 'bg-orange-600 text-black', D90: 'bg-yellow-500 text-black' }
-const LEVEL_TXT: Record<string, string> = { EXPIRED: 'EXPIRED', D30: '≤ 30 DAYS', D90: '≤ 90 DAYS' }
+const LEVEL: Record<string, string> = { EXPIRED: 'bg-red-700 text-white', D30: 'bg-orange-600 text-black', D90: 'bg-yellow-500 text-black', OVERDUE: 'bg-red-700 text-white', DUE: 'bg-sky-600 text-white' }
+const LEVEL_TXT: Record<string, string> = { EXPIRED: 'EXPIRED', D30: '≤ 30 DAYS', D90: '≤ 90 DAYS', OVERDUE: 'OVERDUE', DUE: 'TO DO' }
 
 export default function StaffHrPanel({ staffId, staff }: { staffId: string; staff: { phone?: string | null; passport_expiry?: string | null } }) {
   const [hr, setHr] = useState<Record<string, any> | null>(null)
@@ -34,8 +34,8 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
     setShown(p => ({ ...p, [field]: j.value || '—' }))
     setTimeout(() => setShown(p => { const n = { ...p }; delete n[field]; return n }), 30000)
   }
-  async function setType(et: 'W2' | '1099') {
-    const r = await fetch(`${BASE_PATH}/api/staff-hr/admin`, { method: 'POST', headers: { ...(await sessionHeaders()), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: staffId, employment_type: et }) })
+  async function saveHire(patch: { hire_date?: string; new_hire_reported_at?: string }) {
+    const r = await fetch(`${BASE_PATH}/api/staff-hr/admin`, { method: 'POST', headers: { ...(await sessionHeaders()), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: staffId, ...patch }) })
     const j = await r.json().catch(() => ({}))
     if (!r.ok) { alert(j.error || `Error ${r.status}`); return }
     load()
@@ -71,10 +71,18 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
         <button onClick={() => { navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000) }} className="bg-sky-700 hover:bg-sky-600 px-4 py-2 rounded-xl font-bold text-sm">{copied ? '✓ COPIED' : 'COPY FORM LINK'}</button>
       </div>
       <div className="flex items-center gap-3 flex-wrap">
-        {/* SÓ W-2 (Márcio 06/12/2026: «tem que ser w-2 então, nem ofereceremos a 2a opção agora»). O 1099 só aparece se uma ficha antiga já estiver nele, para poder voltar a W-2. */}
+        {/* SÓ W-2 (Márcio 06/12/2026: «tem que ser w-2 então, nem ofereceremos a 2a opção agora») — sem seletor, nem aqui nem no formulário. */}
         <span className="text-sm font-bold text-gray-400">EMPLOYMENT TYPE:</span>
         <span className="px-4 py-2 rounded-xl font-bold text-sm bg-white text-black">W-2 EMPLOYEE (W-4)</span>
-        {hr?.employment_type === '1099' && <button onClick={() => setType('W2')} className="px-4 py-2 rounded-xl font-bold text-sm bg-amber-600 text-black">this file is on 1099 — SWITCH TO W-2</button>}
+      </div>
+      <div className="flex items-center gap-3 flex-wrap text-sm">
+        <span className="font-bold text-gray-400">HIRE DATE:</span>
+        <input type="date" defaultValue={hr?.hire_date || ''} key={'h' + (hr?.hire_date || '')} onBlur={e => { if (e.target.value !== (hr?.hire_date || '')) saveHire({ hire_date: e.target.value }) }} className="bg-black border border-gray-700 rounded-xl px-3 py-1.5" />
+        {(() => { const nh = newHireDue(hr); return nh
+          ? <span className="flex items-center gap-2">Florida New Hire Report due by <b>{fmtD(nh.due)}</b> ({NEW_HIRE_DAYS} days)<span className={`px-2 py-0.5 rounded-full text-xs font-bold ${LEVEL[nh.level]}`}>{LEVEL_TXT[nh.level]}</span>
+              <button onClick={() => saveHire({ new_hire_reported_at: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) })} className="bg-emerald-700 hover:bg-emerald-600 px-3 py-1 rounded-lg font-bold text-xs">MARK REPORTED TODAY</button></span>
+          : hr?.new_hire_reported_at ? <span className="text-emerald-400">✓ New Hire Report filed {fmtD(hr.new_hire_reported_at)} <button onClick={() => saveHire({ new_hire_reported_at: '' })} className="ml-1 text-xs text-gray-400 underline">undo</button></span>
+          : <span className="text-gray-500">set it on the first day of work — Florida requires the New Hire Report within {NEW_HIRE_DAYS} days</span> })()}
       </div>
       {hr && Array.isArray(hr.missing) && hr.missing.length > 0 && (
         <div className="rounded-2xl border border-amber-700 bg-amber-950/40 p-3 text-sm text-amber-200"><b>Missing ({hr.missing.length}):</b> {hr.missing.join(' · ')}</div>
@@ -108,9 +116,7 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
           </div>
           <div>
             <Row k="Driver's license" v={hr.dl_number ? `${hr.dl_number} · ${hr.dl_state || '—'}` : null} />
-            {(hr.employment_type || 'W2') === '1099'
-              ? <Row k="W-9 classification" v={hr.w9_tax_classification} />
-              : <Row k="W-4" v={hr.w4_exempt ? 'EXEMPT' : hr.w4_filing_status ? `${hr.w4_filing_status}${hr.w4_multiple_jobs ? ' · 2 jobs' : ''} · dep $${hr.w4_dependents || 0} · other $${hr.w4_other_income || 0} · ded $${hr.w4_deductions || 0} · extra $${hr.w4_extra_withholding || 0}` : null} />}
+            <Row k="W-4" v={hr.w4_exempt ? 'EXEMPT' : hr.w4_filing_status ? `${hr.w4_filing_status}${hr.w4_multiple_jobs ? ' · 2 jobs' : ''} · dep $${hr.w4_dependents || 0} · other $${hr.w4_other_income || 0} · ded $${hr.w4_deductions || 0} · extra $${hr.w4_extra_withholding || 0}` : null} />
             <Row k="Payment" v={hr.pay_method === 'ZELLE' ? `Zelle · ${hr.zelle_contact || '—'}` : hr.pay_method === 'DIRECT_DEPOSIT' ? `Direct deposit · ${hr.bank_name || '—'} · ${hr.bank_account_type || ''}` : null} />
             {hr.pay_method === 'DIRECT_DEPOSIT' && <Secret label="Bank routing / account" field="bank" value={masked.bank_account ? `${masked.bank_routing} / ${masked.bank_account}` : ''} />}
             <Row k="Shirt size" v={hr.shirt_size} />
@@ -142,7 +148,7 @@ export function StaffHrExpiryBanner() {
   if (!items.length) return null
   return (
     <div className="rounded-3xl border border-red-800 bg-red-950/40 p-5 mb-8 flex flex-col gap-2">
-      <p className="text-xl font-bold">🪪 DOCUMENTS EXPIRING ({items.length})</p>
+      <p className="text-xl font-bold">🪪 STAFF PAPERWORK — EXPIRING / DUE ({items.length})</p>
       {items.map((e, i) => (
         <a key={i} href={`${BASE_PATH}/staff/edit/${e.staff_id}`} className="flex justify-between items-center gap-3 border-b border-red-900/60 py-1 hover:bg-red-900/30 rounded-lg px-2">
           <span><b>{e.name}</b> — {e.label}</span>

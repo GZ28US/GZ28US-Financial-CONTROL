@@ -10,16 +10,19 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hiddenPayers } from './payerRule'
-import { computeWeek, payDateFor, todayET, weekOf, addDays, dm, fmtHours, type DutyEvent, type RunningDuty, type Adjustment, type WeekCalc } from './staffHours'
+import { computeWeek, payDateFor, todayET, weekOf, addDays, dm, type DutyEvent, type RunningDuty, type Adjustment, type WeekCalc } from './staffHours'
 
 type HSeason = { id: string; season_code: string | null; staff_id: string; date_entry: string | null; date_conclusion: string | null; pay_rate: number | null; pay_day: number | null; pay_currency: string | null }
 
+// Regular e hora extra SEPARADOS (FLSA): «40.00 h × US$ 17.00 = US$ 680.00 + 5.00 h overtime × US$ 25.50 = US$ 127.50 → US$ 807.50»
 function describe(w: WeekCalc): string {
-  const ot = w.overtime_hours > 0 ? ` (${w.overtime_hours.toFixed(2)} h overtime ×1.5)` : ''
-  return `Hourly — week ${dm(w.from)}–${dm(w.to)}: ${fmtHours(w.seconds)} × US$ ${w.rate.toFixed(2)}${ot} = US$ ${w.amount.toFixed(2)} — ${w.closed ? 'week closed' : 'in progress (accrued so far)'}`
+  const reg = `${w.regular_hours.toFixed(2)} h × US$ ${w.rate.toFixed(2)} = US$ ${w.regular_amount.toFixed(2)}`
+  const ot = w.overtime_hours > 0 ? ` + ${w.overtime_hours.toFixed(2)} h overtime × US$ ${w.overtime_rate.toFixed(2)} = US$ ${w.overtime_amount.toFixed(2)}` : ''
+  return `Hourly — week ${dm(w.from)}–${dm(w.to)}: ${reg}${ot} → US$ ${w.amount.toFixed(2)} — ${w.closed ? 'week closed' : 'in progress (accrued so far)'}`
 }
 const snapshot = (w: WeekCalc) => ({ from: w.from, to: w.to, rate: w.rate, timer_seconds: w.timer_seconds, adj_seconds: w.adj_seconds, seconds: w.seconds,
-  regular_hours: w.regular_hours, overtime_hours: w.overtime_hours, duties: w.duties, adjustments: w.adjustments, review: w.review })
+  regular_hours: w.regular_hours, overtime_hours: w.overtime_hours, overtime_rate: w.overtime_rate, regular_amount: w.regular_amount, overtime_amount: w.overtime_amount,
+  days: w.days, duties: w.duties, adjustments: w.adjustments, review: w.review })
 
 const EV_COLS = 'duty_id, staff_id, action, at, seconds_banked, description, car_label, invoice_code'
 async function pageAll<T>(q: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {

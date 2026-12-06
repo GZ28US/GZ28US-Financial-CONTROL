@@ -1,6 +1,6 @@
 // FICHA DE CONTRATAÇÃO US (Márcio 06/12/2026, via Processos & Legais 2). Regras compartilhadas pelo formulário público
 // (/staff/self/[id]), pela API que grava (/api/staff-hr/self) e pela ficha do staff: quais campos são obrigatórios para cada
-// categoria da I-9 (Seção 1) e para W-2 x 1099. O servidor recalcula — o navegador só usa para mostrar o que falta.
+// categoria da I-9 (Seção 1). SÓ W-2 (Márcio 06/12/2026: «tem que ser w-2 então, nem ofereceremos a 2a opção agora»): sempre W-4. O servidor recalcula — o navegador só usa para mostrar o que falta.
 
 export const WORK_AUTH = {
   US_CITIZEN: 'A citizen of the United States',
@@ -47,9 +47,8 @@ export function hrMissing({ staff, hr, has }: HrInput): string[] {
   // SSN: obrigatório para a, b, c; para d, SSN ou "applied, pending"
   if (wa === 'ALIEN_AUTHORIZED') need(has.ssn || hr.ssn_status === 'APPLIED', 'SSN (or "applied, pending")')
   else need(has.ssn, 'Social Security Number')
-  // impostos: W-4 (W-2) ou W-9 (1099)
-  if ((hr.employment_type || 'W2') === '1099') { need(!blank(hr.w9_tax_classification), 'W-9 tax classification') }
-  else need(!blank(hr.w4_filing_status) || !!hr.w4_exempt, 'W-4 filing status')
+  // impostos: W-4 (só W-2)
+  need(!blank(hr.w4_filing_status) || !!hr.w4_exempt, 'W-4 filing status')
   // pagamento
   need(!blank(hr.pay_method), 'Payment method')
   if (hr.pay_method === 'DIRECT_DEPOSIT') { need(!blank(hr.bank_name), 'Bank name'); need(has.bank_routing, 'Routing number'); need(has.bank_account, 'Account number'); need(!blank(hr.bank_account_type), 'Account type') }
@@ -99,3 +98,12 @@ export function expiryLevel(date: string, today = new Date()): 'EXPIRED' | 'D30'
 }
 
 export const mask = (v: string | null | undefined, keep = 4) => v ? '•••' + String(v).replace(/\D/g, '').slice(-keep) : ''
+
+// FLORIDA NEW HIRE REPORT (Processos & Legais 2, 06/12/2026): empregado W-2 novo tem de ser reportado à Florida em até 20 dias da
+// contratação. hire_date é o Márcio quem grava (na ficha do staff); new_hire_reported_at fecha o aviso.
+export const NEW_HIRE_DAYS = 20
+export function newHireDue(hr: { hire_date?: string | null; new_hire_reported_at?: string | null } | null | undefined, today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })): { due: string; level: 'OVERDUE' | 'DUE' } | null {
+  if (!hr?.hire_date || hr.new_hire_reported_at) return null
+  const due = new Date(Date.parse(String(hr.hire_date).slice(0, 10) + 'T12:00:00Z') + NEW_HIRE_DAYS * 86400000).toISOString().slice(0, 10)
+  return { due, level: today > due ? 'OVERDUE' : 'DUE' }
+}

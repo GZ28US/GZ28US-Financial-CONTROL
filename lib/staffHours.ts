@@ -12,7 +12,9 @@
 //   mesmo com dois cronômetros abertos ao mesmo tempo.
 //   10 HORAS: trecho de mais de 10h conta as 10 primeiras e fica «REVIEW TIME» (padrão passado pela Processos & Legais 2) — o
 //   Márcio confere e, se for o caso, lança um ajuste.
-//   HORA EXTRA (FLSA): acima de 40h na semana, 1,5 × a taxa.
+//   HORA EXTRA (FLSA, lei federal): acima de 40h na semana de trabalho (fixa), 1,5 × a taxa. A linha mostra SEPARADO: horas regulares
+//   (≤40) × taxa + horas extras (>40) × taxa × 1,5 — ex. do Márcio: US$ 17/h, 45h → 40 × 17 = 680 + 5 × 25,50 = 127,50 → US$ 807,50.
+//   HORAS POR DIA: a FLSA exige registro diário e semanal — cada semana guarda o total de cada dia (Orlando). Depois vai pro Gusto.
 //   AJUSTE MANUAL: só login de staff, com motivo e trilha (staff_hour_adjustments); soma (ou subtrai) do tempo da semana.
 
 export const HOURLY_CAP_SECONDS = 10 * 3600
@@ -29,7 +31,8 @@ export type Adjustment = { id: string; work_date: string; seconds: number; reaso
 export type WeekCalc = {
   pay_date: string; from: string; to: string; rate: number
   timer_seconds: number; adj_seconds: number; seconds: number
-  regular_hours: number; overtime_hours: number; amount: number
+  regular_hours: number; overtime_hours: number; overtime_rate: number; regular_amount: number; overtime_amount: number; amount: number
+  days: { date: string; seconds: number }[]
   duties: DutyLine[]; adjustments: Adjustment[]; review: { label: string; start: string; end: string; running: boolean }[]
   closed: boolean
 }
@@ -106,8 +109,9 @@ export function intervalsFrom(events: DutyEvent[], running: RunningDuty[], nowMs
 }
 
 // União dentro da janela [fromMs, toMs): cada segundo conta uma vez; a sobreposição fica com o intervalo que começou antes.
-export function unionByDuty(intervals: Interval[], fromMs: number, toMs: number): { seconds: number; duties: DutyLine[]; review: Interval[] } {
+export function unionByDuty(intervals: Interval[], fromMs: number, toMs: number): { seconds: number; duties: DutyLine[]; review: Interval[]; byDay: Record<string, number> } {
   const by = new Map<string, DutyLine>()
+  const byDay: Record<string, number> = {}
   const review: Interval[] = []
   let covered = fromMs, total = 0
   for (const iv of intervals) {
@@ -116,17 +120,20 @@ export function unionByDuty(intervals: Interval[], fromMs: number, toMs: number)
     if (e <= s) continue
     const secs = (e - s) / 1000
     total += secs; covered = e
+    for (let a = s; a < e;) { const day = etDay(a), b = Math.min(e, etMidnightMs(addDays(day, 1))); byDay[day] = (byDay[day] || 0) + (b - a) / 1000; a = b > a ? b : e }   // corta na meia-noite de Orlando
     const d = by.get(iv.key) || { key: iv.key, label: iv.label, invoice_code: iv.invoice_code, car_label: iv.car_label, seconds: 0, running: false, review: false }
     d.seconds += secs; d.running = d.running || iv.running; d.review = d.review || iv.review
     by.set(iv.key, d)
   }
-  return { seconds: Math.round(total), duties: [...by.values()].map(d => ({ ...d, seconds: Math.round(d.seconds) })).sort((a, b) => b.seconds - a.seconds), review }
+  return { seconds: Math.round(total), duties: [...by.values()].map(d => ({ ...d, seconds: Math.round(d.seconds) })).sort((a, b) => b.seconds - a.seconds), review, byDay }
 }
 
 export function payFor(seconds: number, rate: number) {
   const h = Math.max(0, seconds) / 3600
   const regular = Math.min(h, OVERTIME_AFTER_HOURS), overtime = Math.max(h - OVERTIME_AFTER_HOURS, 0)
-  return { regular_hours: Math.round(regular * 100) / 100, overtime_hours: Math.round(overtime * 100) / 100, amount: Math.round((regular * rate + overtime * rate * OVERTIME_FACTOR) * 100) / 100 }
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const otRate = r2(rate * OVERTIME_FACTOR), regAmt = r2(regular * rate), otAmt = r2(overtime * rate * OVERTIME_FACTOR)
+  return { regular_hours: r2(regular), overtime_hours: r2(overtime), overtime_rate: otRate, regular_amount: regAmt, overtime_amount: otAmt, amount: r2(regAmt + otAmt) }
 }
 
 // A semana inteira de uma pessoa. `events` já filtrados para ela, em ordem; `adjustments` não anulados dela.
@@ -136,13 +143,14 @@ export function computeWeek(o: { payDate: string; rate: number; staffId?: string
   const winFrom = o.dateEntry && o.dateEntry > from ? o.dateEntry : from
   const winTo = o.dateConclusion && o.dateConclusion < to ? o.dateConclusion : to
   const fromMs = etMidnightMs(winFrom), toMs = Math.min(etMidnightMs(addDays(winTo, 1)), o.nowMs)
-  const u = winFrom <= winTo ? unionByDuty(intervalsFrom(o.events, o.running || [], o.nowMs, o.staffId), fromMs, toMs) : { seconds: 0, duties: [], review: [] }
+  const u = winFrom <= winTo ? unionByDuty(intervalsFrom(o.events, o.running || [], o.nowMs, o.staffId), fromMs, toMs) : { seconds: 0, duties: [], review: [], byDay: {} as Record<string, number> }
   const adjs = o.adjustments.filter(a => a.work_date >= from && a.work_date <= to)
   const adj = adjs.reduce((s, a) => s + (Number(a.seconds) || 0), 0)
   const seconds = Math.max(0, u.seconds + adj)
   const p = payFor(seconds, o.rate)
+  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i)).map(date => ({ date, seconds: Math.max(0, Math.round((u.byDay[date] || 0) + adjs.filter(a => a.work_date === date).reduce((t, a) => t + (Number(a.seconds) || 0), 0))) }))
   return {
-    pay_date: o.payDate, from, to, rate: o.rate, timer_seconds: u.seconds, adj_seconds: adj, seconds, ...p,
+    pay_date: o.payDate, from, to, rate: o.rate, timer_seconds: u.seconds, adj_seconds: adj, seconds, ...p, days,
     duties: u.duties, adjustments: adjs,
     review: u.review.map(r => ({ label: r.label, start: new Date(r.start).toISOString(), end: new Date(r.end).toISOString(), running: r.running })),
     closed: todayET(new Date(o.nowMs)) >= o.payDate,
