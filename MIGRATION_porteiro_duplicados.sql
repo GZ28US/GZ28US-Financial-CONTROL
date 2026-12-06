@@ -14,7 +14,8 @@
 --       booked more than 2 minutes ago (a split of one purchase across several cars is saved in one go and stays allowed).
 -- Incomes (invoice_incomes): same invoice, same value, not proven different, and dated ≤3 days apart · or PAID vs PLANNED ·
 -- or the same milestone label.
--- Cancelled / donated / quote lines are never a match.
+-- Cancelled / donated / quote lines are never a match. purchase_group counts as a bank reference only when it IS a bank line
+-- (Bank Link); otherwise it is just the scan group of one receipt, and a receipt scanned twice must still be caught.
 --
 -- OVERRIDE: only a PERSON (logged-in user, role «authenticated») can say «it is a different charge»: the screen shows the
 -- match, and on yes inserts a dup_overrides row for that fingerprint; the trigger consumes it (≤15 min, once) and logs it.
@@ -61,7 +62,7 @@ returns table (t text, id text, amt numeric, d date, paid boolean, sup text, ord
 language sql stable as $$
   select 'invoice_expenses', x.id::text, round((coalesce(x.price,0)*coalesce(x.quantity,1)+coalesce(x.tax,0)+coalesce(x.extra,0))::numeric, 2),
          coalesce(x.payment_date, x.expense_date)::date, x.payment_date is not null, public.dup_norm(x.supplier), public.dup_norm(x.order_number),
-         public.dup_norm(x.item), 'inv:' || x.invoice_id, coalesce(x.payment_reference, x.purchase_group::text), x.created_at,
+         public.dup_norm(x.item), 'inv:' || x.invoice_id, coalesce(x.payment_reference, (select b.id::text from public.bank_transactions b where b.id = x.purchase_group)), x.created_at,
          coalesce(i.invoice_code, '?') || ' · ' || left(coalesce(x.item, ''), 80)
     from public.invoice_expenses x left join public.invoices i on i.id = x.invoice_id
    where round((coalesce(x.price,0)*coalesce(x.quantity,1)+coalesce(x.tax,0)+coalesce(x.extra,0))::numeric, 2) between p_amt - 0.01 and p_amt + 0.01
@@ -124,7 +125,7 @@ begin
       when 'assets_expenses' then 'good:' || coalesce(r->>'good_id', '-')
       else tbl end,
     case tbl
-      when 'invoice_expenses' then coalesce(r->>'payment_reference', r->>'purchase_group')
+      when 'invoice_expenses' then coalesce(r->>'payment_reference', (select b.id::text from public.bank_transactions b where b.id::text = r->>'purchase_group'))
       when 'staff_expenses' then coalesce(r->>'bank_transaction_id', r->>'payment_reference')
       when 'fixed_cost_expenses' then r->>'bank_transaction_id'
       else null end;
