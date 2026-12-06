@@ -6,6 +6,7 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH } from '@/lib/utils'
 import { isOwnerPosition } from '@/lib/partners'
+import StaffHrPanel from '@/components/StaffHrPanel'
 
 function pad3(n: number) { return String(n).padStart(3, '0') }
 
@@ -256,6 +257,8 @@ export default function EditStaffPage() {
 
         <a href={`${BASE_PATH}/staff`} className="text-gray-400 text-xl">Cancel</a>
       </div>
+
+      {!loading && <div className="max-w-3xl mx-auto mt-8"><StaffHrPanel staffId={staffId} staff={{ phone, passport_expiry: passportExpiry }} /></div>}
     </main>
   )
 }

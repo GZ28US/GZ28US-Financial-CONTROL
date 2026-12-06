@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase'
 import { BASE_PATH, formatUSD, toWaNumber } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { isOwnerPosition } from '@/lib/partners'
+import { StaffHrExpiryBanner } from '@/components/StaffHrPanel'
 
 type StaffMember = {
   id: string
@@ -40,7 +41,7 @@ export default function StaffPage() {
     setSendChooserFor(null)
     const link = `${window.location.origin}${BASE_PATH}/staff/self/${member.id}`
     const firstName = (member.name || '').split(' ')[0]
-    const memberBody = `Hi${firstName ? ` ${firstName}` : ''}! 👋\n\nTo complete your registration at *_GZ28 V8 SpeedShop_*, please fill in your details at this link and tap *SAVE*:\n\n${link}\n\n_Para concluir seu cadastro, preencha seus dados neste link e toque em *SALVAR*._\n\nThank you! / Obrigado!`
+    const memberBody = `Hi${firstName ? ` ${firstName}` : ''}! 👋\n\nTo complete your employment paperwork at *_GZ28 V8 SpeedShop_* (I-9 · W-4 · direct deposit), please fill in the form at this link. You can *SAVE* and come back later; sign at the end:\n\n${link}\n\n_Para concluir sua contratação, preencha o formulário neste link (dá pra SALVAR e voltar depois; assine no final)._\n\nThank you! / Obrigado!`
     const groupBody = `📋 *STAFF FORM — MEMBER LINK*\n${member.name || '—'}\nSelf-service form link:\n${link}`
     setSendingId(member.id)
     try {
@@ -244,6 +245,8 @@ export default function StaffPage() {
           ADD A NEW STAFF MEMBER
         </Link>
       </div>
+
+      <StaffHrExpiryBanner />
 
       {staff.length > 0 && (
         <div className="bg-red-700 rounded-3xl p-6 mb-8 max-w-sm">
