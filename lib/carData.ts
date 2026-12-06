@@ -2112,3 +2112,63 @@ years.sort((a, b) => a - b)
 // ausência dela era invisível; agora que a S63 pôs MERCEDES-BENZ no seletor dos PACKS,
 // abrir a marca e ver só a S63 seria dizer que a 300 SEL não existe.
 carData['MERCEDES-BENZ']['MERCEDES-BENZ']['300 SEL'] = [...new Set(Object.values(versionsByModelAndYear['300 SEL']).flat())]
+
+// ── CARROS DOS PACKS «UNDER DEVELOPMENT» (Márcio 06/12/2026 via Parts & Packs: «incluir no app todos os carros que não tem
+// destes»). Mopar desde o 1º Gen3 HEMI, GM desde o 1º LS, Ford desde o 1º modular/Coyote. Só entra o que FALTAVA — o que já
+// existia com outro nome (R/T Scat Pack = R/T ScatPack, F-150 = F150, C7 Stingray 6.2 LT1 = Stingray 6.2…) NÃO ganha um 2º
+// nome: os packs é que passam a usar o nome do catálogo (lei: uma informação, um lugar). addCatalogCar registra o carro nos
+// mapas por ano (seletor das rides) e no flat (seletor dos packs e o FITMENT das peças); repetir uma chamada não duplica nada.
+function addCatalogCar(m: string, b: string, model: string, version: string, ys: number[]) {
+  for (const y of ys) {
+    if (!years.includes(y)) years.push(y)
+    const mm = (manufacturersByYear[y] = manufacturersByYear[y] || []); if (!mm.includes(m)) mm.push(m)
+    const bb = ((brandsByManufacturerAndYear[m] = brandsByManufacturerAndYear[m] || {})[y] = brandsByManufacturerAndYear[m][y] || []); if (!bb.includes(b)) bb.push(b)
+    const mo = ((modelsByBrandAndYear[b] = modelsByBrandAndYear[b] || {})[y] = modelsByBrandAndYear[b][y] || []); if (!mo.includes(model)) mo.push(model)
+    const vv = ((versionsByModelAndYear[model] = versionsByModelAndYear[model] || {})[y] = versionsByModelAndYear[model][y] || []); if (!vv.includes(version)) vv.push(version)
+  }
+  const flat = (((carData[m] = carData[m] || {})[b] = carData[m][b] || {})[model] = carData[m][b][model] || [])
+  if (!flat.includes(version)) flat.push(version)
+}
+const yr = (a: number, z: number) => Array.from({ length: z - a + 1 }, (_, i) => a + i)
+// MOPAR — Gen3 HEMI
+addCatalogCar('MOPAR', 'CHRYSLER', '300', '300C 5.7', yr(2005, 2023))
+addCatalogCar('MOPAR', 'CHRYSLER', '300', '300S 5.7', yr(2011, 2023))
+addCatalogCar('MOPAR', 'CHRYSLER', '300', '300C 6.4', [2023])
+addCatalogCar('MOPAR', 'CHRYSLER', '300', 'SRT8 6.1', yr(2005, 2010))
+addCatalogCar('MOPAR', 'CHRYSLER', '300', 'SRT8 6.4', yr(2012, 2014))
+addCatalogCar('MOPAR', 'DODGE', 'DURANGO', 'R/T 5.7', yr(2011, 2024))
+addCatalogCar('MOPAR', 'DODGE', 'DURANGO', 'SRT 392 6.4', yr(2018, 2026))
+addCatalogCar('MOPAR', 'DODGE', 'DURANGO', 'SRT HellCat 6.2', [2021, 2023, 2024, 2025, 2026])
+addCatalogCar('MOPAR', 'DODGE', 'CHALLENGER', 'R/T ScatPack Shaker 6.4', yr(2015, 2023))
+addCatalogCar('MOPAR', 'RAM', '1500', '1500 5.7', yr(2009, 2024))
+// GM — LS / LT
+addCatalogCar('GM', 'CHEVROLET', 'SILVERADO 1500', '4.8 V8', yr(1999, 2013))
+addCatalogCar('GM', 'CHEVROLET', 'SILVERADO 1500', '5.3 V8', yr(1999, 2024))
+addCatalogCar('GM', 'CHEVROLET', 'SILVERADO 1500', '6.0 V8', yr(2001, 2006))
+addCatalogCar('GM', 'CHEVROLET', 'SILVERADO 1500', '6.2 V8', [2007, 2008, ...yr(2011, 2024)])
+addCatalogCar('GM', 'GMC', 'SIERRA 1500', '4.8 V8', yr(1999, 2013))
+addCatalogCar('GM', 'GMC', 'SIERRA 1500', '5.3 V8', yr(1999, 2024))
+addCatalogCar('GM', 'GMC', 'SIERRA 1500', '6.0 V8', yr(2001, 2006))
+addCatalogCar('GM', 'GMC', 'SIERRA 1500', '6.2 V8', yr(2014, 2024))
+addCatalogCar('GM', 'GMC', 'SIERRA 1500', 'Denali 6.2 V8', [2007, 2008, ...yr(2011, 2013)])
+addCatalogCar('GM', 'CHEVROLET', 'TAHOE', '4.8 V8', yr(2000, 2006))
+addCatalogCar('GM', 'CHEVROLET', 'TAHOE', '5.3 V8', [...yr(2000, 2006), ...yr(2015, 2023)])
+addCatalogCar('GM', 'CHEVROLET', 'TAHOE', '6.2 V8', yr(2015, 2023))
+addCatalogCar('GM', 'CHEVROLET', 'TAHOE', 'LTZ 6.2 V8', [2008, 2009])
+addCatalogCar('GM', 'CHEVROLET', 'SUBURBAN', '5.3 V8', [...yr(2000, 2006), ...yr(2015, 2023)])
+addCatalogCar('GM', 'CHEVROLET', 'SUBURBAN', '6.2 V8', yr(2021, 2023))
+addCatalogCar('GM', 'GMC', 'YUKON', '4.8 V8', yr(2000, 2006))
+addCatalogCar('GM', 'GMC', 'YUKON', '5.3 V8', [...yr(2000, 2006), ...yr(2015, 2023)])
+addCatalogCar('GM', 'GMC', 'YUKON', 'Denali 6.2 V8', yr(2007, 2023))
+addCatalogCar('GM', 'CHEVROLET', 'TRAILBLAZER', 'SS 6.0 V8', yr(2006, 2009))
+addCatalogCar('GM', 'CHEVROLET', 'AVALANCHE', '5.3 V8', yr(2002, 2006))
+addCatalogCar('GM', 'CHEVROLET', 'AVALANCHE', '6.2 V8', yr(2011, 2013))
+addCatalogCar('GM', 'CADILLAC', 'ESCALADE', '6.2 V8', yr(2007, 2023))
+// FORD — modular / Coyote
+addCatalogCar('FORD', 'FORD', 'F150', '5.0L V8', yr(2011, 2026))
+addCatalogCar('FORD', 'FORD', 'F150', '5.4L 3V V8', yr(2008, 2010))
+addCatalogCar('FORD', 'FORD', 'EXPEDITION', '5.4L 3V V8', yr(2008, 2014))
+addCatalogCar('FORD', 'LINCOLN', 'NAVIGATOR', '5.4L 3V V8', yr(2008, 2014))
+addCatalogCar('FORD', 'FORD', 'MUSTANG', 'Shelby GT350 5.2', yr(2015, 2020))
+addCatalogCar('FORD', 'FORD', 'MUSTANG', 'Shelby GT500 5.4 SC', yr(2007, 2012))
+years.sort((a, b) => a - b)
