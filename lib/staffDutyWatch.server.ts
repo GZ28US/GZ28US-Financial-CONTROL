@@ -71,7 +71,7 @@ export async function evaluateDuties(db: SupabaseClient): Promise<DutyIncident[]
   return out
 }
 
-async function sendWhats(to: string, body: string): Promise<string | null> {
+export async function sendWhats(to: string, body: string): Promise<string | null> {
   // O staff US.008 é o próprio Márcio: cobrança dirigida a ele iria pro número
   // da instância e morreria calada. Vai pro REPORTS. Ver waSelfGuard.
   //
@@ -84,7 +84,7 @@ async function sendWhats(to: string, body: string): Promise<string | null> {
   const r = await enviaUltra(waSafeTarget(to), body)
   return r.httpOk ? null : (r.error || `ultramsg ${r.status}`)
 }
-const phoneChat = (phone: string | null) => { const d = String(phone || '').replace(/\D/g, ''); return d.length >= 10 ? `${d.length === 10 ? '1' + d : d}@c.us` : null }
+export const phoneChat = (phone: string | null) => { const d = String(phone || '').replace(/\D/g, ''); return d.length >= 10 ? `${d.length === 10 ? '1' + d : d}@c.us` : null }
 
 function message(i: DutyIncident): string {
   const car = i.car ? ` (${i.car})` : ''
