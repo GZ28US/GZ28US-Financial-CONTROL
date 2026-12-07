@@ -17,6 +17,10 @@
       "schedule": "*/2 * * * *"
     },
     {
+      "path": "/ca/api/cron/duties-done-report",
+      "schedule": "0 0,1 * * *"
+    },
+    {
       "path": "/ca/api/cron/staff-duty-watch",
       "schedule": "*/30 * * * *"
     },
