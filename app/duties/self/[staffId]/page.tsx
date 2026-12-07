@@ -8,16 +8,15 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH } from '@/lib/utils'
+import { GENERIC_DUTIES, isGenericId, genericDesc, type GenericId } from '@/lib/genericDuties'
 
-// ── MANOBRAS — the permanent yard duty (Márcio, 02/ago/2026) ────────────────
-// Cars go OUT every morning and back IN every evening, done by WHOEVER is
-// available. The card is PINNED on top of EVERY member's page and never goes
-// away: each run is banked in duty_events under the member who pressed the
-// buttons (duty_id null — there is no invoice_duties row behind it). DONE
-// resets the timer and the card stays for the next round. The running timer
-// lives in localStorage on the member's own phone.
-const MANOBRAS_DESC = 'MANOBRAS — cars OUT (morning) / cars IN (end of day)'
-type ManobrasState = { seconds: number; startedAt: string | null; workStartedAt: string | null }
+// ── DUTIES GENÉRICAS — the permanent cards (lib/genericDuties) ───────────────
+// MANOBRAS (Márcio, 02/ago/2026): cars go OUT every morning and back IN every evening, done by WHOEVER is available.
+// SHOP · PARTS RUN · MEETING (Márcio, 07/12/2026). Each card is PINNED on top of EVERY member's page and never goes away:
+// each run is banked in duty_events under the member who pressed the buttons (duty_id null — there is no invoice_duties
+// row behind it; the fixed description tells them apart). DONE resets the timer and the card stays for the next round.
+// The running timer lives in localStorage on the member's own phone.
+type GenState = { seconds: number; startedAt: string | null; workStartedAt: string | null }
 
 type Duty = {
   id: string
@@ -72,21 +71,111 @@ export default function StaffDutySelfPage() {
   const [, setTick] = useState(0)
   useEffect(() => { const t = setInterval(() => setTick(v => v + 1), 1000); return () => clearInterval(t) }, [])
 
-  const [manobras, setManobras] = useState<ManobrasState>({ seconds: 0, startedAt: null, workStartedAt: null })
-  const manobrasKey = `gz28-manobras-${staffId}`
+  // Cronômetros das duties genéricas, no celular. MANOBRAS guarda a chave antiga (não perde um cronômetro que já estava rodando).
+  const genKey = (id: string) => id === 'MANOBRAS' ? `gz28-manobras-${staffId}` : `gz28-generic-${id}-${staffId}`
+  const emptyGen = () => Object.fromEntries(GENERIC_DUTIES.map(g => [g.id, { seconds: 0, startedAt: null, workStartedAt: null }])) as Record<GenericId, GenState>
+  const [gen, setGen] = useState<Record<GenericId, GenState>>(emptyGen)
+  const genRef = useRef(gen); genRef.current = gen
   useEffect(() => {
-    try {
-      const s = JSON.parse(localStorage.getItem(manobrasKey) || 'null')
-      if (s && typeof s === 'object') setManobras({ seconds: Number(s.seconds) || 0, startedAt: s.startedAt || null, workStartedAt: s.workStartedAt || null })
-    } catch {}
+    const next = emptyGen()
+    for (const g of GENERIC_DUTIES) {
+      try {
+        const s = JSON.parse(localStorage.getItem(genKey(g.id)) || 'null')
+        if (s && typeof s === 'object') next[g.id] = { seconds: Number(s.seconds) || 0, startedAt: s.startedAt || null, workStartedAt: s.workStartedAt || null }
+      } catch {}
+    }
+    setGen(next)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  function saveManobras(next: ManobrasState) {
-    setManobras(next)
-    try { localStorage.setItem(manobrasKey, JSON.stringify(next)) } catch {}
+  function saveGen(next: Record<GenericId, GenState>) {
+    setGen(next)
+    for (const g of GENERIC_DUTIES) { try { localStorage.setItem(genKey(g.id), JSON.stringify(next[g.id])) } catch {} }
   }
-  // The synthetic Duty shape lets MANOBRAS ride the same report/log pipeline.
-  const manobrasDuty = (s: ManobrasState): Duty => ({ id: 'MANOBRAS', description: MANOBRAS_DESC, done: false, priority: '1', invoiceCode: '—', carLabel: '', time_seconds: s.seconds, time_started_at: s.startedAt, work_started_at: s.workStartedAt, work_ended_at: null, sharedWith: [] })
+  // The synthetic Duty shape lets the generic duties ride the same report/log pipeline.
+  const genericDuty = (id: GenericId, s: GenState): Duty => ({ id, description: genericDesc(id), done: false, priority: '1', invoiceCode: '—', carLabel: '', time_seconds: s.seconds, time_started_at: s.startedAt, work_started_at: s.workStartedAt, work_ended_at: null, sharedWith: [] })
+  // Pausa toda genérica rodando (menos `except`): devolve o estado novo, os logs de PAUSED e os ids pausados.
+  function pauseRunningGenerics(except: GenericId | null) {
+    const state = { ...gen }, logs: Promise<void>[] = [], ids: string[] = []
+    for (const g of GENERIC_DUTIES) {
+      const cur = gen[g.id]
+      if (g.id === except || !cur.startedAt) continue
+      const secs = cur.seconds + Math.max(0, Math.floor((Date.now() - new Date(cur.startedAt).getTime()) / 1000))
+      state[g.id] = { ...cur, seconds: secs, startedAt: null }
+      logs.push(logDutyEvent('PAUSED', genericDuty(g.id, state[g.id]), secs)); ids.push(g.id)
+    }
+    return { state, logs, ids }
+  }
+
+  // ── ⏰ ALARME DAS 8 HORAS (Márcio 07/12/2026) ───────────────────────────────
+  // «crie um ALARME no cel do colaborador quando der as 8h do dia… tocando um SOM mesmo, alarme, 20min antes, pra dar tempo de
+  // arrumar tudo antes de ir embora… depois outro quando der as 8h.» Só season POR HORA (a meta é o hours_per_day dela).
+  // O total de hoje vem do servidor (/api/duty-day, a mesma conta da folha) e anda sozinho entre uma consulta e outra enquanto
+  // há cronômetro rodando. O som só toca com a página ABERTA e depois de UM toque na tela (regra do navegador).
+  type DayInfo = { target: number; seconds: number; carRunning: boolean; fetchedAt: number; dayStart: number; day: string }
+  const [dayInfo, setDayInfo] = useState<DayInfo | null>(null)
+  const [alarm, setAlarm] = useState<'WARN' | 'DONE' | null>(null)
+  const [soundOn, setSoundOn] = useState(false)
+  const audioRef = useRef<AudioContext | null>(null)
+  const beepRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  async function loadDay() {
+    try {
+      const r = await fetch(`${BASE_PATH}/api/duty-day?staffId=${staffId}`, { cache: 'no-store' })
+      const j = await r.json()
+      if (!r.ok || !j.target_seconds) { setDayInfo(null); return }
+      setDayInfo({ target: Number(j.target_seconds), seconds: Number(j.seconds_today) || 0, carRunning: !!j.car_running, fetchedAt: Date.now(), dayStart: Date.parse(j.day_start), day: String(j.day) })
+    } catch {}
+  }
+  useEffect(() => { void loadDay(); const t = setInterval(() => void loadDay(), 3 * 60 * 1000); return () => clearInterval(t) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  function todaySeconds(): number {
+    if (!dayInfo) return 0
+    let s = dayInfo.seconds + (dayInfo.carRunning ? (Date.now() - dayInfo.fetchedAt) / 1000 : 0)
+    // genérica rodando: o trecho aberto só existe no celular (conta de hoje, a partir da meia-noite de Orlando)
+    for (const g of GENERIC_DUTIES) { const st = gen[g.id].startedAt; if (st) s += Math.max(0, (Date.now() - Math.max(new Date(st).getTime(), dayInfo.dayStart)) / 1000) }
+    return s
+  }
+  const targetLabel = dayInfo ? `${Math.round(dayInfo.target / 360) / 10} HOURS` : '8 HOURS'
+  function unlockSound(test = false) {
+    try {
+      const AC = window.AudioContext || (window as any).webkitAudioContext
+      if (!AC) return
+      if (!audioRef.current) audioRef.current = new AC()
+      void audioRef.current!.resume()
+      setSoundOn(true)
+      if (test) beep()
+    } catch {}
+  }
+  useEffect(() => { const h = () => unlockSound(); window.addEventListener('pointerdown', h, { once: true }); return () => window.removeEventListener('pointerdown', h) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  function beep() {
+    const ctx = audioRef.current
+    if (!ctx) return
+    // sirene: três notas altas seguidas
+    ;[0, 0.28, 0.56].forEach((t, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain()
+      o.type = 'square'; o.frequency.value = i % 2 ? 1320 : 880
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t); g.gain.exponentialRampToValueAtTime(0.9, ctx.currentTime + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.24)
+      o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.26)
+    })
+    try { navigator.vibrate?.([300, 150, 300, 150, 300]) } catch {}
+  }
+  function fireAlarm(kind: 'WARN' | 'DONE') {
+    setAlarm(kind)
+    if (beepRef.current) clearInterval(beepRef.current)
+    void audioRef.current?.resume()
+    beep()
+    let n = 0
+    beepRef.current = setInterval(() => { beep(); if (++n > 150) stopAlarm() }, 1200)   // toca até o OK (no máximo ~3 min)
+  }
+  function stopAlarm() { if (beepRef.current) clearInterval(beepRef.current); beepRef.current = null; setAlarm(null) }
+  // confere a cada segundo (o tick da página já redesenha): 20 min antes da meta e na meta, uma vez por dia cada
+  useEffect(() => {
+    if (!dayInfo) return
+    const total = todaySeconds()
+    const flag = (k: string) => `gz28-alarm-${staffId}-${dayInfo.day}-${k}`
+    const fired = (k: string) => { try { return !!localStorage.getItem(flag(k)) } catch { return false } }
+    const markFired = (k: string) => { try { localStorage.setItem(flag(k), '1') } catch {} }
+    if (total >= dayInfo.target) { if (!fired('DONE')) { markFired('DONE'); markFired('WARN'); fireAlarm('DONE') } }
+    else if (total >= dayInfo.target - 20 * 60) { if (!fired('WARN')) { markFired('WARN'); fireAlarm('WARN') } }
+  })
 
   useEffect(() => {
     const m = new URLSearchParams(window.location.search).get('max')
@@ -151,7 +240,7 @@ export default function StaffDutySelfPage() {
   function logDutyEvent(action: 'STARTED' | 'RESUMED' | 'PAUSED' | 'DONE', d: Duty, secs: number | null): Promise<void> {
     return fetch(`${BASE_PATH}/api/duty-events`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ duty_id: d.id === 'MANOBRAS' ? null : d.id, staff_id: staffId, staff_name: staff?.name || '', action, seconds_banked: secs, description: d.description, car_label: d.carLabel, invoice_code: d.invoiceCode }),
+      body: JSON.stringify({ duty_id: isGenericId(d.id) ? null : d.id, staff_id: staffId, staff_name: staff?.name || '', action, seconds_banked: secs, description: d.description, car_label: d.carLabel, invoice_code: d.invoiceCode }),
     }).then(() => undefined, () => undefined)
   }
 
@@ -182,30 +271,26 @@ export default function StaffDutySelfPage() {
         if (othersRunning.some(r => r.id === x.id) && x.time_started_at) return { ...x, time_seconds: (Number(x.time_seconds) || 0) + segSeconds(x.time_started_at), time_started_at: null }
         return x
       }))
-      // A running MANOBRAS timer also auto-pauses — one thing at a time.
-      const logs: Promise<void>[] = []
-      let manobrasPaused = false
-      if (manobras.startedAt) {
-        const msecs = manobras.seconds + segSeconds(manobras.startedAt)
-        const paused = { ...manobras, seconds: msecs, startedAt: null }
-        saveManobras(paused)
-        logs.push(logDutyEvent('PAUSED', manobrasDuty(paused), msecs))
-        manobrasPaused = true
-      }
+      // A running GENERIC timer (MANOBRAS, SHOP…) also auto-pauses — one thing at a time.
+      const paused = pauseRunningGenerics(null)
+      if (paused.ids.length) saveGen(paused.state)
+      const logs: Promise<void>[] = [...paused.logs]
       for (const r of othersRunning) logs.push(logDutyEvent('PAUSED', r, (Number(r.time_seconds) || 0) + segSeconds(r.time_started_at as string)))
       logs.push(logDutyEvent(resumed ? 'RESUMED' : 'STARTED', d, null))
       // "⏸ auto-paused": só os ids — o servidor escreve as descrições salvas.
-      const autoPaused = [...othersRunning.map(r => r.id), ...(manobrasPaused ? ['MANOBRAS'] : [])]
-      void Promise.all(logs).then(() => report(resumed ? 'RESUMED' : 'STARTED', d.id, autoPaused))
+      const autoPaused = [...othersRunning.map(r => r.id), ...paused.ids]
+      void Promise.all(logs).then(() => { void report(resumed ? 'RESUMED' : 'STARTED', d.id, autoPaused); void loadDay() })
     } finally { busyRef.current = false }
   }
 
-  // ── MANOBRAS actions — same reporting/logging pipeline, timer on the phone ──
-  async function startManobras() {
+  // ── DUTIES GENÉRICAS — same reporting/logging pipeline, timer on the phone ──
+  // Uma coisa por vez: começar uma genérica pausa as duties de carro E as outras genéricas.
+  async function startGeneric(id: GenericId) {
     if (busyRef.current) return; busyRef.current = true
     try {
       const nowIso = new Date().toISOString()
-      const resumed = !!manobras.workStartedAt
+      const cur = gen[id]
+      const resumed = !!cur.workStartedAt
       const othersRunning = duties.filter(x => x.time_started_at)
       for (const r of othersRunning) {
         const secs = (Number(r.time_seconds) || 0) + segSeconds(r.time_started_at as string)
@@ -213,30 +298,34 @@ export default function StaffDutySelfPage() {
         if (error) { alert(error.message); return }
       }
       setDuties(duties.map(x => x.time_started_at ? { ...x, time_seconds: (Number(x.time_seconds) || 0) + segSeconds(x.time_started_at), time_started_at: null } : x))
-      const next = { seconds: manobras.seconds, startedAt: nowIso, workStartedAt: manobras.workStartedAt || nowIso }
-      saveManobras(next)
+      const paused = pauseRunningGenerics(id)
+      const next = { seconds: cur.seconds, startedAt: nowIso, workStartedAt: cur.workStartedAt || nowIso }
+      saveGen({ ...paused.state, [id]: next })
       const logs = othersRunning.map(r => logDutyEvent('PAUSED', r, (Number(r.time_seconds) || 0) + segSeconds(r.time_started_at as string)))
-      logs.push(logDutyEvent(resumed ? 'RESUMED' : 'STARTED', manobrasDuty(next), null))
-      void Promise.all(logs).then(() => report(resumed ? 'RESUMED' : 'STARTED', 'MANOBRAS', othersRunning.map(r => r.id)))
+      logs.push(...paused.logs)
+      logs.push(logDutyEvent(resumed ? 'RESUMED' : 'STARTED', genericDuty(id, next), null))
+      void Promise.all(logs).then(() => { void report(resumed ? 'RESUMED' : 'STARTED', id, [...othersRunning.map(r => r.id), ...paused.ids]); void loadDay() })
     } finally { busyRef.current = false }
   }
 
-  function pauseManobras() {
-    if (!manobras.startedAt || busyRef.current) return
-    const secs = manobras.seconds + segSeconds(manobras.startedAt)
-    const next = { ...manobras, seconds: secs, startedAt: null }
-    saveManobras(next)
-    void logDutyEvent('PAUSED', manobrasDuty(next), secs).then(() => report('PAUSED', 'MANOBRAS'))
+  function pauseGeneric(id: GenericId) {
+    const cur = gen[id]
+    if (!cur.startedAt || busyRef.current) return
+    const secs = cur.seconds + segSeconds(cur.startedAt)
+    const next = { ...cur, seconds: secs, startedAt: null }
+    saveGen({ ...gen, [id]: next })
+    void logDutyEvent('PAUSED', genericDuty(id, next), secs).then(() => { void report('PAUSED', id); void loadDay() })
   }
 
-  function finishManobras() {
+  function finishGeneric(id: GenericId) {
     if (busyRef.current) return
-    if (!manobras.workStartedAt && !manobras.startedAt) return // never started this round
-    const secs = manobras.seconds + (manobras.startedAt ? segSeconds(manobras.startedAt) : 0)
-    const finished = manobrasDuty({ seconds: secs, startedAt: null, workStartedAt: manobras.workStartedAt })
-    void logDutyEvent('DONE', finished, secs).then(() => report('FINISHED', 'MANOBRAS'))
+    const cur = gen[id]
+    if (!cur.workStartedAt && !cur.startedAt) return // never started this round
+    const secs = cur.seconds + (cur.startedAt ? segSeconds(cur.startedAt) : 0)
+    const finished = genericDuty(id, { seconds: secs, startedAt: null, workStartedAt: cur.workStartedAt })
     // Reset for the next round — the card NEVER goes away.
-    saveManobras({ seconds: 0, startedAt: null, workStartedAt: null })
+    saveGen({ ...gen, [id]: { seconds: 0, startedAt: null, workStartedAt: null } })
+    void logDutyEvent('DONE', finished, secs).then(() => { void report('FINISHED', id); void loadDay() })
   }
 
   async function pauseDuty(d: Duty) {
@@ -246,7 +335,7 @@ export default function StaffDutySelfPage() {
       const { error } = await supabase.rpc('duty_self_update', { p_id: d.id, p_time_seconds: secs, p_time_started_at: null, p_work_started_at: d.work_started_at, p_work_ended_at: d.work_ended_at, p_done: d.done })
       if (error) { alert(error.message); return }
       setDuties(duties.map(x => x.id === d.id ? { ...x, time_seconds: secs, time_started_at: null } : x))
-      void logDutyEvent('PAUSED', d, secs).then(() => report('PAUSED', d.id))
+      void logDutyEvent('PAUSED', d, secs).then(() => { void report('PAUSED', d.id); void loadDay() })
     } finally { busyRef.current = false }
   }
 
@@ -258,7 +347,7 @@ export default function StaffDutySelfPage() {
       const { error } = await supabase.rpc('duty_self_update', { p_id: d.id, p_time_seconds: secs, p_time_started_at: null, p_work_started_at: d.work_started_at, p_work_ended_at: nowIso, p_done: true })
       if (error) { alert(error.message); return }
       setDuties(duties.map(x => x.id === d.id ? { ...x, time_seconds: secs, time_started_at: null, work_ended_at: nowIso, done: true } : x))
-      void logDutyEvent('DONE', d, secs).then(() => report('FINISHED', d.id))
+      void logDutyEvent('DONE', d, secs).then(() => { void report('FINISHED', d.id); void loadDay() })
     } finally { busyRef.current = false }
   }
 
@@ -280,32 +369,43 @@ export default function StaffDutySelfPage() {
         <p className="text-gray-500 text-sm">Press START when you begin, PAUSE when you stop, DONE when you finish. Every press reports to GZ28 automatically.</p>
       </div>
 
-      {/* 📌 MANOBRAS — permanent duty, pinned on top of EVERY member's page */}
-      {(() => {
-        const running = !!manobras.startedAt
-        const secsNow = manobras.seconds + (manobras.startedAt ? (Date.now() - new Date(manobras.startedAt).getTime()) / 1000 : 0)
+      {/* ⏱ TODAY — o que o cronômetro já somou hoje e o alarme das 8 horas (só season por hora) */}
+      {dayInfo && (
+        <div className="bg-gray-900 border border-gray-700 rounded-2xl p-3 mb-3 text-sm">
+          <p className="font-bold">⏱ TODAY: {fmtDur(todaySeconds())} of {targetLabel.toLowerCase()}</p>
+          {soundOn
+            ? <p className="text-emerald-400 mt-1">🔔 Alarm ON — it rings 20 minutes before {targetLabel.toLowerCase()} and again at {targetLabel.toLowerCase()}. Keep this page open with the phone volume up.</p>
+            : <button onClick={() => unlockSound(true)} className="mt-2 w-full bg-amber-600 hover:bg-amber-500 text-black px-4 py-3 rounded-xl font-black">🔔 TAP TO TURN THE ALARM SOUND ON</button>}
+        </div>
+      )}
+
+      {/* 📌 DUTIES GENÉRICAS (MANOBRAS, SHOP, PARTS RUN, MEETING) — fixas no topo da página de TODO mundo */}
+      {GENERIC_DUTIES.map(g => {
+        const st = gen[g.id]
+        const running = !!st.startedAt
+        const secsNow = st.seconds + (st.startedAt ? (Date.now() - new Date(st.startedAt).getTime()) / 1000 : 0)
         return (
-          <div className={`bg-gray-900 border-2 rounded-2xl p-4 mb-3 ${running ? 'border-amber-500' : 'border-purple-600'}`}>
+          <div key={g.id} className={`bg-gray-900 border-2 rounded-2xl p-4 mb-3 ${running ? 'border-amber-500' : 'border-purple-600'}`}>
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded-full text-xs font-bold shrink-0 bg-purple-900 text-purple-300">📌 PERMANENT</span>
-              <p className="font-bold text-base leading-tight">{MANOBRAS_DESC}</p>
+              <p className="font-bold text-base leading-tight">{g.desc}</p>
             </div>
-            <p className="text-sm text-gray-400 mt-1">Any member, any time — whoever does it gets the credit.</p>
-            {(running || manobras.seconds > 0) && (
+            <p className="text-sm text-gray-400 mt-1">{g.hint}</p>
+            {(running || st.seconds > 0) && (
               <p className={`text-sm mt-1 font-bold ${running ? 'text-amber-400' : 'text-gray-400'}`}>⏱ {fmtDur(secsNow)}{running ? ' · running' : ' · paused'}</p>
             )}
             <div className="flex gap-2 mt-3">
               {!running && (
-                <button onClick={() => startManobras()} className="flex-1 bg-emerald-700 hover:bg-emerald-600 active:bg-emerald-500 px-4 py-3 rounded-xl font-black text-base">▶ {manobras.workStartedAt ? 'RESUME' : 'START'}</button>
+                <button onClick={() => startGeneric(g.id)} className="flex-1 bg-emerald-700 hover:bg-emerald-600 active:bg-emerald-500 px-4 py-3 rounded-xl font-black text-base">▶ {st.workStartedAt ? 'RESUME' : 'START'}</button>
               )}
               {running && (
-                <button onClick={() => pauseManobras()} className="flex-1 bg-amber-600 hover:bg-amber-500 active:bg-amber-400 text-black px-4 py-3 rounded-xl font-black text-base">⏸ PAUSE</button>
+                <button onClick={() => pauseGeneric(g.id)} className="flex-1 bg-amber-600 hover:bg-amber-500 active:bg-amber-400 text-black px-4 py-3 rounded-xl font-black text-base">⏸ PAUSE</button>
               )}
-              <button onClick={() => finishManobras()} className="flex-1 bg-green-700 hover:bg-green-600 active:bg-green-500 px-4 py-3 rounded-xl font-black text-base">✅ DONE</button>
+              <button onClick={() => finishGeneric(g.id)} className="flex-1 bg-green-700 hover:bg-green-600 active:bg-green-500 px-4 py-3 rounded-xl font-black text-base">✅ DONE</button>
             </div>
           </div>
         )
-      })()}
+      })}
 
       {open.length === 0 ? (
         <p className="text-xl text-gray-400 bg-gray-900 border border-gray-700 rounded-2xl p-5">🎉 No open duties — all done!</p>
@@ -358,6 +458,16 @@ export default function StaffDutySelfPage() {
       {toast && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-gray-800 border border-gray-600 rounded-2xl px-5 py-3 font-bold text-sm shadow-2xl">
           {toast}
+        </div>
+      )}
+
+      {/* ⏰ ALARME DAS 8 HORAS — tela cheia + som até ele apertar OK */}
+      {alarm && (
+        <div className="fixed inset-0 z-[60] bg-red-700 flex flex-col items-center justify-center p-6 text-center animate-pulse">
+          <p className="text-6xl mb-4">⏰</p>
+          <p className="text-3xl font-black leading-tight">{alarm === 'WARN' ? '20 MINUTES TO COMPLETE YOUR ' + targetLabel : targetLabel + ' COMPLETED TODAY'}</p>
+          <p className="text-xl font-bold mt-4">{alarm === 'WARN' ? 'Start wrapping up: put the tools away and clean your area before you leave.' : 'Pause your duty and clock out.'}</p>
+          <button onClick={() => stopAlarm()} className="mt-8 bg-black text-white px-10 py-5 rounded-2xl font-black text-2xl">OK</button>
         </div>
       )}
     </main>

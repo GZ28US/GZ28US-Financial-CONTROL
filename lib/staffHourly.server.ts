@@ -38,7 +38,7 @@ async function pageAll<T>(q: (a: number, b: number) => PromiseLike<{ data: T[] |
 
 // O seconds_banked é ACUMULADO por duty: a base de cada PAUSED é o banco anterior DAQUELA duty — inclusive se quem bancou antes
 // foi outra pessoa (duty compartilhada / passada adiante). Por isso vem a história inteira das duties que a pessoa tocou.
-async function loadInputs(db: SupabaseClient, staffId: string, sinceDay: string) {
+export async function loadInputs(db: SupabaseClient, staffId: string, sinceDay: string) {
   const mine = await pageAll<DutyEvent>((a, b) => db.from('duty_events').select(EV_COLS).eq('staff_id', staffId).order('at').range(a, b))
   const ids = [...new Set(mine.map(e => e.duty_id).filter(Boolean) as string[])]
   const others: DutyEvent[] = []

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { sendKeyValue } from '@/lib/apiAuth.server'
+import { isGenericId, genericDesc, genericShort } from '@/lib/genericDuties'
 
 // AVISO DAS PÁGINAS PÚBLICAS (11/set/2026 — auditoria de segurança).
 //
@@ -39,7 +40,6 @@ const FOLGA_RELOGIO_MS = 60 * 1000
 
 // Espelho de app/duties/self/[staffId]/page.tsx.
 const STAFF_GROUP_NAME = 'GZ28US - STAFF'
-const MANOBRAS_DESC = 'MANOBRAS — cars OUT (morning) / cars IN (end of day)'
 
 type Kind = 'client' | 'ride' | 'fixed_supplier' | 'staff' | 'duty'
 const CAMPOS: Record<Kind, Set<string>> = {
@@ -266,9 +266,11 @@ async function avisoDuty(db: SupabaseClient, staffId: string, dutyId: string, ac
   const { data: st, error: sErr } = await db.from('staff').select('name').eq('id', staffId).maybeSingle()
   if (sErr) return erroDb('staff', sErr)
   if (!st) return falha(404, 'not found')
-  const manobras = dutyId === 'MANOBRAS'
+  // «manobras» = qualquer duty GENÉRICA (MANOBRAS, SHOP, PARTS RUN, MEETING — lib/genericDuties): sem linha, duty_id null,
+  // separadas pela descrição fixa.
+  const manobras = isGenericId(dutyId)
 
-  let description = MANOBRAS_DESC
+  let description = genericDesc(dutyId)
   let carLabel = ''
   // Invoice DELIVERY DATE with no CONCLUSION DATE = the PROMISED TO date —
   // carried on every update report.
@@ -301,7 +303,7 @@ async function avisoDuty(db: SupabaseClient, staffId: string, dutyId: string, ac
     .eq('staff_id', staffId).eq('action', DUTY_ACTIONS[action])
     .gte('at', new Date(Date.now() - JANELA_EVENTO_MS).toISOString())
     .lte('at', new Date(Date.now() + FOLGA_RELOGIO_MS).toISOString())
-  evQ = manobras ? evQ.is('duty_id', null) : evQ.eq('duty_id', dutyId)
+  evQ = manobras ? evQ.is('duty_id', null).eq('description', description) : evQ.eq('duty_id', dutyId)
   const { data: evs, error: eErr } = await evQ.order('at', { ascending: false }).limit(1)
   if (eErr) return erroDb('duty_events', eErr)
   const ev = evs?.[0]
@@ -312,11 +314,11 @@ async function avisoDuty(db: SupabaseClient, staffId: string, dutyId: string, ac
   // STARTED depois do DONE anterior — o mesmo que o localStorage guardava.
   if (manobras && action === 'FINISHED') {
     const { data: antes, error: aErr } = await db.from('duty_events').select('at')
-      .eq('staff_id', staffId).is('duty_id', null).eq('action', 'DONE').lt('at', ev.at)
+      .eq('staff_id', staffId).is('duty_id', null).eq('description', description).eq('action', 'DONE').lt('at', ev.at)
       .order('at', { ascending: false }).limit(1)
     if (aErr) return erroDb('duty_events', aErr)
     let iniQ = db.from('duty_events').select('at')
-      .eq('staff_id', staffId).is('duty_id', null).eq('action', 'STARTED').lte('at', ev.at)
+      .eq('staff_id', staffId).is('duty_id', null).eq('description', description).eq('action', 'STARTED').lte('at', ev.at)
     if (antes?.[0]?.at) iniQ = iniQ.gt('at', antes[0].at)
     const { data: ini, error: nErr } = await iniQ.order('at', { ascending: false }).limit(1)
     if (nErr) return erroDb('duty_events', nErr)
@@ -332,7 +334,7 @@ async function avisoDuty(db: SupabaseClient, staffId: string, dutyId: string, ac
     const desde = new Date(t - JANELA_AUTOPAUSA_MS).toISOString()
     const ate = new Date(t + JANELA_AUTOPAUSA_MS).toISOString()
     const nomes: string[] = []
-    const ids = [...new Set(autoPaused.filter(x => x !== 'MANOBRAS' && x !== dutyId))]
+    const ids = [...new Set(autoPaused.filter(x => !isGenericId(x) && x !== dutyId))]
     if (ids.length) {
       const [rowsRes, pausasRes] = await Promise.all([
         db.from('invoice_duties').select('id, description, created_at').eq('staff_id', staffId).in('id', ids).order('created_at', { ascending: true }),
@@ -343,11 +345,11 @@ async function avisoDuty(db: SupabaseClient, staffId: string, dutyId: string, ac
       const pausados = new Set((pausasRes.data || []).map(p => String(p.duty_id)))
       for (const r of rowsRes.data || []) if (pausados.has(String(r.id))) nomes.push(txt(r.description))
     }
-    if (!manobras && autoPaused.includes('MANOBRAS')) {
+    for (const g of [...new Set(autoPaused.filter(x => isGenericId(x) && x !== dutyId))]) {
       const { data: mp, error: mErr } = await db.from('duty_events').select('at')
-        .eq('staff_id', staffId).eq('action', 'PAUSED').is('duty_id', null).gte('at', desde).lte('at', ate).limit(1)
+        .eq('staff_id', staffId).eq('action', 'PAUSED').is('duty_id', null).eq('description', genericDesc(g)).gte('at', desde).lte('at', ate).limit(1)
       if (mErr) return erroDb('duty_events', mErr)
-      if (mp?.length) nomes.push('MANOBRAS')
+      if (mp?.length) nomes.push(genericShort(g))
     }
     if (nomes.length) extra = `⏸ auto-paused: ${nomes.join(', ')}`
   }
@@ -384,11 +386,11 @@ export async function POST(req: NextRequest) {
     const staffId = String(b.staffId || '')
     const dutyId = String(b.dutyId || '')
     const action = String(b.action || '') as DutyAction
-    if (!UUID.test(staffId) || (dutyId !== 'MANOBRAS' && !UUID.test(dutyId)) || !Object.prototype.hasOwnProperty.call(DUTY_ACTIONS, action)) {
+    if (!UUID.test(staffId) || (!isGenericId(dutyId) && !UUID.test(dutyId)) || !Object.prototype.hasOwnProperty.call(DUTY_ACTIONS, action)) {
       return NextResponse.json({ error: 'bad payload' }, { status: 400 })
     }
     const autoPaused = b.autoPaused == null ? [] : b.autoPaused
-    if (!Array.isArray(autoPaused) || autoPaused.length > 50 || autoPaused.some((x: unknown) => typeof x !== 'string' || (x !== 'MANOBRAS' && !UUID.test(x)))) {
+    if (!Array.isArray(autoPaused) || autoPaused.length > 50 || autoPaused.some((x: unknown) => typeof x !== 'string' || (!isGenericId(x) && !UUID.test(x)))) {
       return NextResponse.json({ error: 'bad payload' }, { status: 400 })
     }
     chave = `duty:${staffId}:${dutyId}:${action}`
