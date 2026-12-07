@@ -49,14 +49,14 @@ export async function runDutiesDoneReport(db: SupabaseClient, opts: { nowMs?: nu
       if (chat && waSelfBlockReason(chat)) { out.skipped.push(`${name}: own instance number`); continue }
       const { events, running } = await loadInputs(db, staffId, day)
       // duties que ESTA pessoa finalizou hoje (chave igual à do cronômetro: a duty, ou a descrição nas genéricas)
-      const doneKeys = new Set<string>()
+      const doneKeys = new Map<string, { at: number; label: string | null }>()   // chave → quando finalizou e o nome que a duty tinha ali
       for (const e of events) {
         if (e.action !== 'DONE' || e.staff_id !== staffId) continue
         const t = Date.parse(e.at)
-        if (t >= from && t <= nowMs) doneKeys.add(e.duty_id || `desc:${e.staff_id || ''}:${e.description || ''}`)
+        if (t >= from && t <= nowMs) doneKeys.set(e.duty_id || `desc:${e.staff_id || ''}:${e.description || ''}`, { at: t, label: e.description })
       }
       const u = unionByDuty(intervalsFrom(events, running, nowMs, staffId), from, nowMs)
-      const lines: DoneLine[] = u.duties.filter(d => doneKeys.has(d.key) && !d.running).map(d => ({ car: d.car_label && d.car_label.trim() && d.car_label.trim() !== '—' ? d.car_label.trim() : null, label: d.label, seconds: d.seconds }))
+      const lines: DoneLine[] = u.duties.filter(d => doneKeys.has(d.key) && !d.running).sort((a, b) => doneKeys.get(a.key)!.at - doneKeys.get(b.key)!.at).map(d => ({ car: d.car_label && d.car_label.trim() && d.car_label.trim() !== '—' ? d.car_label.trim() : null, label: doneKeys.get(d.key)!.label || d.label, seconds: d.seconds }))
       if (!lines.length) { out.skipped.push(`${name}: nothing with time today`); continue }
       const first = name.split(/\s+/)[0]
       const text = doneText(day, chat ? '@' + chat.replace(/\D/g, '') : `*${name}*`, first, lines)
