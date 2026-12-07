@@ -107,3 +107,17 @@ export function newHireDue(hr: { hire_date?: string | null; new_hire_reported_at
   const due = new Date(Date.parse(String(hr.hire_date).slice(0, 10) + 'T12:00:00Z') + NEW_HIRE_DAYS * 86400000).toISOString().slice(0, 10)
   return { due, level: today > due ? 'OVERDUE' : 'DUE' }
 }
+
+// ORIGINAIS VISTOS PELO EMPREGADOR (Márcio 07/12/2026): staff_hr.employer_docs = {slot: [{path, by, at}]}. A lista só cresce.
+export type EmployerDoc = { path: string; by: string; at: string }
+
+// I-9 SEÇÃO 2: o empregador examina os originais em até 3 DIAS ÚTEIS do primeiro dia de trabalho (hire_date). Conta só seg–sex;
+// feriado federal não é descontado (o prazo aqui fica, no máximo, um dia mais curto que o da lei — nunca mais longo).
+export const I9_BUSINESS_DAYS = 3
+export function i9Section2Due(hr: { hire_date?: string | null; i9_examined_at?: string | null } | null | undefined, today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })): { due: string; level: 'OVERDUE' | 'DUE' } | null {
+  if (!hr?.hire_date || hr.i9_examined_at) return null
+  let t = Date.parse(String(hr.hire_date).slice(0, 10) + 'T12:00:00Z'), left = I9_BUSINESS_DAYS
+  while (left > 0) { t += 86400000; const wd = new Date(t).getUTCDay(); if (wd !== 0 && wd !== 6) left-- }
+  const due = new Date(t).toISOString().slice(0, 10)
+  return { due, level: today > due ? 'OVERDUE' : 'DUE' }
+}

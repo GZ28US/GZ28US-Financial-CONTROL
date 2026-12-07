@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
-import { WORK_AUTH, DOC_SLOTS, hrExpirations, expiryLevel, newHireDue, NEW_HIRE_DAYS, type WorkAuth, type DocSlot } from '@/lib/staffHr'
+import { WORK_AUTH, DOC_SLOTS, hrExpirations, expiryLevel, newHireDue, NEW_HIRE_DAYS, i9Section2Due, I9_BUSINESS_DAYS, type WorkAuth, type DocSlot, type EmployerDoc } from '@/lib/staffHr'
 
 // FICHA DE CONTRATAÇÃO na tela do staff (Márcio 06/12/2026). O que o funcionário mandou pelo link, o que falta, as validades
 // (aviso 90/30 dias, EXPIRED em vermelho), os documentos (link assinado de 2 min) e SSN/conta MASCARADOS — REVEAL mostra um
@@ -17,6 +17,7 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
   const [masked, setMasked] = useState<Record<string, string>>({})
   const [shown, setShown] = useState<Record<string, string>>({})
   const [err, setErr] = useState(''), [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(''), [addSlot, setAddSlot] = useState('')
   const link = typeof window !== 'undefined' ? `${window.location.origin}${BASE_PATH}/staff/self/${staffId}` : ''
 
   async function load() {
@@ -34,11 +35,22 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
     setShown(p => ({ ...p, [field]: j.value || '—' }))
     setTimeout(() => setShown(p => { const n = { ...p }; delete n[field]; return n }), 30000)
   }
-  async function saveHire(patch: { hire_date?: string; new_hire_reported_at?: string }) {
+  async function saveHire(patch: { hire_date?: string; new_hire_reported_at?: string; i9_examined_at?: string }) {
     const r = await fetch(`${BASE_PATH}/api/staff-hr/admin`, { method: 'POST', headers: { ...(await sessionHeaders()), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: staffId, ...patch }) })
     const j = await r.json().catch(() => ({}))
     if (!r.ok) { alert(j.error || `Error ${r.status}`); return }
     load()
+  }
+  // ORIGINAL visto pelo empregador (Márcio 07/12/2026): entra AO LADO do que o funcionário mandou; nada é apagado.
+  async function attachOriginal(slot: string, file: File | null | undefined) {
+    if (!file) return
+    setBusy(slot)
+    const fd = new FormData(); fd.append('id', staffId); fd.append('slot', slot); fd.append('file', file)
+    const r = await fetch(`${BASE_PATH}/api/staff-hr/admin-upload`, { method: 'POST', headers: await sessionHeaders(), body: fd })
+    const j = await r.json().catch(() => ({}))
+    setBusy('')
+    if (!r.ok) { alert(j.error || `Error ${r.status}`); return }
+    setAddSlot(''); load()
   }
   async function openDoc(path: string) {
     const r = await fetch(`${BASE_PATH}/api/staff-doc?path=${encodeURIComponent(path)}`, { headers: await sessionHeaders() })
@@ -50,6 +62,17 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
   const stCls = status === 'COMPLETE' ? 'bg-emerald-700' : status === 'SUBMITTED' ? 'bg-amber-600 text-black' : 'bg-gray-700'
   const exps = hr ? hrExpirations(staff, hr) : []
   const docs = (hr?.docs || {}) as Record<string, string>
+  const originals = (hr?.employer_docs || {}) as Record<string, EmployerDoc[]>
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+  const docSlots = (Object.keys(DOC_SLOTS) as DocSlot[]).filter(k => docs[k] || originals[k]?.length)
+  const freeSlots = (Object.keys(DOC_SLOTS) as DocSlot[]).filter(k => !docSlots.includes(k))
+  const fmtAt = (iso: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso))
+  const FilePick = ({ slot, label }: { slot: string; label: string }) => (
+    <label className={`cursor-pointer px-3 py-1.5 rounded-xl text-xs font-bold ${busy === slot ? 'bg-gray-600' : 'bg-emerald-700 hover:bg-emerald-600'}`}>
+      {busy === slot ? 'UPLOADING…' : label}
+      <input type="file" accept="image/*,application/pdf" className="hidden" disabled={!!busy} onChange={e => { const fl = e.target.files?.[0]; e.target.value = ''; attachOriginal(slot, fl) }} />
+    </label>
+  )
   const Row = ({ k, v }: { k: string; v: React.ReactNode }) => <div className="flex justify-between gap-3 text-sm border-b border-gray-800 py-1"><span className="text-gray-400">{k}</span><span className="text-right">{v || '—'}</span></div>
   const Secret = ({ label, field, value }: { label: string; field: 'ssn' | 'itin' | 'bank'; value: string }) => (
     <div className="flex justify-between items-center gap-3 text-sm border-b border-gray-800 py-1">
@@ -124,11 +147,43 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
           </div>
         </div>
       )}
-      {Object.keys(docs).length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {Object.entries(docs).map(([slot, path]) => <button key={slot} onClick={() => openDoc(path)} className="bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-xl text-xs font-bold">📄 {DOC_SLOTS[slot as DocSlot] || slot}</button>)}
-        </div>
-      )}
+      {/* I-9 SEÇÃO 2 — o empregador examina os ORIGINAIS em até 3 dias úteis do 1º dia de trabalho */}
+      <div className="flex items-center gap-3 flex-wrap text-sm">
+        <span className="font-bold text-gray-400">ORIGINALS EXAMINED (I-9 Section 2):</span>
+        <input type="date" defaultValue={hr?.i9_examined_at || ''} key={'i9' + (hr?.i9_examined_at || '')} onBlur={e => { if (e.target.value !== (hr?.i9_examined_at || '')) saveHire({ i9_examined_at: e.target.value }) }} className="bg-black border border-gray-700 rounded-xl px-3 py-1.5" />
+        {hr?.i9_examined_at
+          ? <span className="text-emerald-400">✓ examined {fmtD(hr.i9_examined_at)}{hr.i9_examined_by ? ` by ${hr.i9_examined_by}` : ''} <button onClick={() => saveHire({ i9_examined_at: '' })} className="ml-1 text-xs text-gray-400 underline">undo</button></span>
+          : <button onClick={() => saveHire({ i9_examined_at: today })} className="bg-emerald-700 hover:bg-emerald-600 px-3 py-1 rounded-lg font-bold text-xs">MARK EXAMINED TODAY</button>}
+        {(() => { const d = i9Section2Due(hr); return d
+          ? <span className="flex items-center gap-2">due by <b>{fmtD(d.due)}</b> ({I9_BUSINESS_DAYS} business days from the hire date)<span className={`px-2 py-0.5 rounded-full text-xs font-bold ${LEVEL[d.level]}`}>{LEVEL_TXT[d.level]}</span></span>
+          : !hr?.hire_date && !hr?.i9_examined_at ? <span className="text-gray-500">set the hire date to see the deadline</span> : null })()}
+      </div>
+      {/* DOCUMENTOS — o que o funcionário mandou pelo link + a foto do ORIGINAL que o empregador viu. A lista de originais só cresce. */}
+      <div className="flex flex-col gap-1">
+        <p className="text-sm font-bold text-gray-400">DOCUMENTS</p>
+        {docSlots.map(slot => (
+          <div key={slot} className="flex items-center justify-between gap-2 flex-wrap border-b border-gray-800 py-1.5 text-sm">
+            <span>{DOC_SLOTS[slot]}</span>
+            <span className="flex items-center gap-2 flex-wrap justify-end">
+              {docs[slot] ? <button onClick={() => openDoc(docs[slot])} className="bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-xl text-xs font-bold" title="what the employee uploaded through the form link">📄 EMPLOYEE UPLOAD</button> : <span className="text-xs text-gray-500">no employee upload</span>}
+              {(originals[slot] || []).map((o, i, arr) => (
+                <button key={o.path} onClick={() => openDoc(o.path)} className={`px-3 py-1.5 rounded-xl text-xs font-bold ${i === arr.length - 1 ? 'bg-sky-800 hover:bg-sky-700' : 'bg-gray-800 hover:bg-gray-700 text-gray-400'}`} title={`original seen by the employer — attached by ${o.by}`}>🔎 ORIGINAL{arr.length > 1 ? ` ${i + 1}/${arr.length}` : ''} · {fmtAt(o.at)}</button>
+              ))}
+              <FilePick slot={slot} label={originals[slot]?.length ? '+ ANOTHER ORIGINAL' : '+ ATTACH ORIGINAL'} />
+            </span>
+          </div>
+        ))}
+        {freeSlots.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap pt-2 text-sm">
+            <select value={addSlot} onChange={e => setAddSlot(e.target.value)} className="bg-black border border-gray-700 rounded-xl px-3 py-1.5">
+              <option value="">attach an original for another document…</option>
+              {freeSlots.map(k => <option key={k} value={k}>{DOC_SLOTS[k]}</option>)}
+            </select>
+            {addSlot && <FilePick slot={addSlot} label="+ ATTACH ORIGINAL" />}
+          </div>
+        )}
+        <p className="text-xs text-gray-500">The original you attach is stored next to the employee&apos;s upload. Nothing is replaced or deleted.</p>
+      </div>
       {!hr && !err && <p className="text-gray-400 text-sm">Nothing filled in yet. Send the form link (📲 SEND on the staff list, or copy it above).</p>}
     </div>
   )

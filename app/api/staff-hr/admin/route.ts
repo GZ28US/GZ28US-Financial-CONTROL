@@ -1,15 +1,16 @@
 // /ca/api/staff-hr/admin — a ficha de contratação vista de DENTRO do app (Márcio 06/12/2026). Só login humano de staff.
 //   GET ?id=            → ficha + SSN/ITIN/conta MASCARADOS (últimos 4)
 //   GET ?id=&reveal=ssn|itin|bank → o valor inteiro de UM campo; cada revelação fica em staff_hr_access_log (quem, quando)
+//   POST {id, i9_examined_at?} → I-9 Seção 2: dia em que os originais foram examinados; quem gravou vira i9_examined_by
 //   POST {id, hire_date?, new_hire_reported_at?} → data de contratação e o Florida New Hire Report (20 dias). SÓ W-2: não há 1099.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaff, requireUserRole } from '@/lib/auth.server'
 import { serviceDb } from '@/lib/quoteDoc.server'
-import { mask, hrExpirations, expiryLevel, newHireDue } from '@/lib/staffHr'
+import { mask, hrExpirations, expiryLevel, newHireDue, i9Section2Due } from '@/lib/staffHr'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const YMD = /^d{4}-d{2}-d{2}$/
+const YMD = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 
 async function gate(req: NextRequest) {
   const who = await requireStaff(req)
@@ -34,6 +35,8 @@ export async function GET(req: NextRequest) {
       }
       const nh = newHireDue(r as any)
       if (nh) items.push({ staff_id: st.id, name: st.name, label: 'Florida New Hire Report due', date: nh.due, level: nh.level })
+      const i9 = i9Section2Due(r as any)
+      if (i9) items.push({ staff_id: st.id, name: st.name, label: 'I-9 Section 2 — examine the original documents', date: i9.due, level: i9.level })
     }
     items.sort((a, b) => a.date.localeCompare(b.date))
     return NextResponse.json({ items }, { headers: { 'Cache-Control': 'no-store' } })
@@ -62,11 +65,12 @@ export async function POST(req: NextRequest) {
   const id = String(b?.id || '')
   if (!UUID.test(id)) return NextResponse.json({ error: 'bad request' }, { status: 400 })
   const row: Record<string, string | null> = {}
-  for (const k of ['hire_date', 'new_hire_reported_at'] as const) {
+  for (const k of ['hire_date', 'new_hire_reported_at', 'i9_examined_at'] as const) {
     if (!(k in (b || {}))) continue
     const v = String(b[k] ?? '').trim()
     if (v && !YMD.test(v)) return NextResponse.json({ error: `bad ${k}` }, { status: 400 })
     row[k] = v || null
+    if (k === 'i9_examined_at') row.i9_examined_by = v ? who.email : null
   }
   if (!Object.keys(row).length) return NextResponse.json({ error: 'nothing to save' }, { status: 400 })
   const db = serviceDb()
