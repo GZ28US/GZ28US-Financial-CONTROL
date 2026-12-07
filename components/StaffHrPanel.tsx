@@ -46,7 +46,8 @@ export default function StaffHrPanel({ staffId, staff }: { staffId: string; staf
     if (!file) return
     setBusy(slot)
     const fd = new FormData(); fd.append('id', staffId); fd.append('slot', slot); fd.append('file', file)
-    const r = await fetch(`${BASE_PATH}/api/staff-hr/admin-upload`, { method: 'POST', headers: await sessionHeaders(), body: fd })
+    const { Authorization } = await sessionHeaders()   // sem Content-Type: o navegador põe o multipart com o boundary
+    const r = await fetch(`${BASE_PATH}/api/staff-hr/admin-upload`, { method: 'POST', headers: { Authorization }, body: fd })
     const j = await r.json().catch(() => ({}))
     setBusy('')
     if (!r.ok) { alert(j.error || `Error ${r.status}`); return }
