@@ -1,18 +1,28 @@
-// SERVER-ONLY — ALARME DAS 8 HORAS, reforço por WhatsApp (Márcio 07/12/2026: «sim, pode ligar o reforço por WhatsApp»).
-// A página /duties/self toca a sirene, mas só com a página aberta. Este robô manda os MESMOS dois avisos para o WhatsApp do
-// próprio colaborador, que toca com a página fechada:
-//   • meta − 20 min: «20 minutes to complete your 8 hours. Start wrapping up: put the tools away and clean your area before you leave.»
-//   • na meta:        «8 hours completed today. Pause your duty and clock out.»
-// Só season POR HORA ativa; meta = hours_per_day (8 se vazio). Tempo = a conta da folha por hora (lib/staffHours) + a duty
+// SERVER-ONLY — ALARME DAS 8 HORAS por WhatsApp + AVISO DE HORA EXTRA para o Márcio.
+//
+// 1) REFORÇO DO ALARME (Márcio 07/12/2026: «sim, pode ligar o reforço por WhatsApp»). A página /duties/self toca a sirene, mas só
+//    com a página aberta. Este robô manda os MESMOS dois avisos para o WhatsApp do próprio colaborador:
+//      • meta − 20 min: «20 minutes to complete your 8 hours. Start wrapping up: put the tools away and clean your area before you leave.»
+//      • na meta:        «8 hours completed today. Pause your duty and clock out.»
+// 2) SEM HORA EXTRA, POR ENQUANTO (Márcio 07/12/2026: «não quero que haja hora extra, pelo menos ainda» → escolheu «só avisar
+//    você»). O cronômetro NÃO é travado; o grupo REPORTS (onde o Márcio lê) recebe:
+//      • passou da meta do dia (meta + 10 min), uma vez por dia;
+//      • chegou a 36h na semana de pagamento (faltam 4h para as 40), uma vez por semana;
+//      • chegou a 40h na semana (daí em diante a FLSA manda pagar 1,5×; a folha já calcula), uma vez por semana.
+//
+// Só season POR HORA ativa; meta do dia = hours_per_day (8 se vazio). Tempo = a conta da folha por hora (lib/staffHours) + a duty
 // genérica que está rodando (o trecho aberto mora no celular; aqui ele sai do último STARTED/RESUMED sem PAUSED/DONE depois).
-// Um aviso de cada tipo por pessoa por dia (trilha em data_fixes, check_key 'eight-hour-alarm'). Sem telefone no cadastro: não
-// manda para ninguém (nada de grupo). Roda de 2 em 2 minutos; com cronômetro rodando adianta 1 min para acertar no meio.
+// Trilha em data_fixes (check_key 'eight-hour-alarm'), gravada ANTES do envio: se não gravar, não manda; envio que falha fica
+// FALHOU e não repete. Colaborador sem telefone: o aviso dele não vai para ninguém. Roda de 2 em 2 minutos.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadInputs } from './staffHourly.server'
-import { intervalsFrom, unionByDuty, todayET, etMidnightMs, HOURLY_CAP_SECONDS, type Interval } from './staffHours'
+import { intervalsFrom, unionByDuty, todayET, etMidnightMs, payDateFor, weekOf, fmtHours, dm, HOURLY_CAP_SECONDS, OVERTIME_AFTER_HOURS, type Interval } from './staffHours'
 import { sendWhats, phoneChat } from './staffDutyWatch.server'
+import { WA_REPORTS_US } from './waSelfGuard.server'
 
 export const WARN_BEFORE_SECONDS = 20 * 60
+export const DAY_OVER_GRACE_SECONDS = 10 * 60
+export const WEEK_NEAR_HOURS = OVERTIME_AFTER_HOURS - 4
 const hoursLabel = (target: number) => `${Math.round(target / 360) / 10} hours`
 export const alarmText = (kind: 'WARN' | 'DONE', target: number) => kind === 'WARN'
   ? `⏰ *20 minutes to complete your ${hoursLabel(target)}.*\nStart wrapping up: put the tools away and clean your area before you leave.`
@@ -21,13 +31,25 @@ export const alarmText = (kind: 'WARN' | 'DONE', target: number) => kind === 'WA
 export async function runEightHourAlarm(db: SupabaseClient, nowMs = Date.now()): Promise<{ checked: number; sent: string[]; errors: string[] }> {
   const out = { checked: 0, sent: [] as string[], errors: [] as string[] }
   const hoje = todayET(new Date(nowMs))
-  const { data: seasons } = await db.from('seasons').select('staff_id, hours_per_day, date_entry, date_conclusion').eq('pay_type', 'HOURLY')
+  const { data: seasons } = await db.from('seasons').select('staff_id, hours_per_day, pay_day, date_entry, date_conclusion').eq('pay_type', 'HOURLY')
   const ativos = (seasons || []).filter(s => (!s.date_entry || s.date_entry <= hoje) && (!s.date_conclusion || s.date_conclusion >= hoje))
+  // um aviso por chave: reserva na trilha, manda, marca FALHOU se o envio não sair
+  const notify = async (key: string, field: string, to: string, text: string, label: string): Promise<boolean> => {
+    const { data: prev } = await db.from('data_fixes').select('id').eq('check_key', 'eight-hour-alarm').eq('row_id', key).limit(1)
+    if (prev && prev.length) return false
+    const { data: res, error: rErr } = await db.from('data_fixes').insert({ check_key: 'eight-hour-alarm', table_name: 'seasons', row_id: key, field, old_value: null, new_value: 'AVISADO', label: label.slice(0, 200) }).select('id').maybeSingle()
+    if (rErr || !res) { out.errors.push(`${label}: log failed, not sent`); return false }
+    const err = await sendWhats(to, text)
+    if (err) { await db.from('data_fixes').update({ new_value: 'FALHOU', label: `${label} · send failed: ${err}`.slice(0, 200) }).eq('id', res.id); out.errors.push(`${label}: ${err}`); return false }
+    out.sent.push(label)
+    return true
+  }
   for (const s of ativos) {
     out.checked++
     try {
       const target = Math.round((Number(s.hours_per_day) || 8) * 3600)
-      const { events, running } = await loadInputs(db, s.staff_id, hoje)
+      const payDate = payDateFor(hoje, s.pay_day), wk = weekOf(payDate)
+      const { events, running, adjustments } = await loadInputs(db, s.staff_id, wk.from)
       const ivs = intervalsFrom(events, running, nowMs, s.staff_id)
       // genérica rodando: última ação daquela descrição (duty_id null, desta pessoa) é STARTED/RESUMED
       const last = new Map<string, { action: string; at: string }>()
@@ -41,23 +63,45 @@ export async function runEightHourAlarm(db: SupabaseClient, nowMs = Date.now()):
         ivs.push({ start, end: nowMs, key: 'gen:' + desc, label: desc, invoice_code: null, car_label: null, running: true, review: false } as Interval)
       }
       ivs.sort((a, b) => a.start - b.start)
-      const total = unionByDuty(ivs, etMidnightMs(hoje), nowMs).seconds + (running.length || genRunning ? 60 : 0)
-      const kind: 'WARN' | 'DONE' | null = total >= target ? 'DONE' : total >= target - WARN_BEFORE_SECONDS ? 'WARN' : null
-      if (!kind) continue
-      const key = `${s.staff_id}:${hoje}:${kind}`
-      const { data: prev } = await db.from('data_fixes').select('id').eq('check_key', 'eight-hour-alarm').eq('row_id', key).limit(1)
-      if (prev && prev.length) continue
+      const isRunning = running.length > 0 || genRunning
+      const day = unionByDuty(ivs, etMidnightMs(hoje), nowMs).seconds
+      const weekFrom = s.date_entry && s.date_entry > wk.from ? s.date_entry : wk.from
+      const week = Math.max(0, unionByDuty(ivs, etMidnightMs(weekFrom), nowMs).seconds + adjustments.filter(a => a.work_date >= wk.from && a.work_date <= wk.to).reduce((t, a) => t + (Number(a.seconds) || 0), 0))
       const { data: st } = await db.from('staff').select('name, phone').eq('id', s.staff_id).maybeSingle()
-      const to = phoneChat(st?.phone || null)
-      if (!to) { out.errors.push(`${st?.name || s.staff_id}: no phone on file`); continue }
-      // RESERVA ANTES DE MANDAR: se a trilha não gravar, o aviso NÃO sai (senão ele receberia a mesma mensagem a cada 2 min).
-      const { data: res, error: rErr } = await db.from('data_fixes').insert({ check_key: 'eight-hour-alarm', table_name: 'seasons', row_id: key, field: kind, old_value: null, new_value: 'AVISADO', label: `${st?.name} · ${kind} · ${(total / 3600).toFixed(2)}h of ${hoursLabel(target)}`.slice(0, 200) }).select('id').maybeSingle()
-      if (rErr || !res) { out.errors.push(`${st?.name}: log failed, not sent`); continue }
-      const err = await sendWhats(to, alarmText(kind, target))
-      if (err) { await db.from('data_fixes').update({ new_value: 'FALHOU', label: `${st?.name} · ${kind} · send failed: ${err}`.slice(0, 200) }).eq('id', res.id); out.errors.push(`${st?.name}: ${err}`); continue }
-      // passou direto da meta sem o aviso dos 20 min: o WARN não sai depois
-      if (kind === 'DONE') await db.from('data_fixes').insert({ check_key: 'eight-hour-alarm', table_name: 'seasons', row_id: `${s.staff_id}:${hoje}:WARN`, field: 'WARN', old_value: null, new_value: 'PULADO', label: `${st?.name} · WARN skipped (already at target)` }).then(() => undefined, () => undefined)
-      out.sent.push(`${st?.name} ${kind}`)
+      const name = st?.name || 'Staff'
+
+      // 1) alarme do colaborador (com cronômetro rodando adianta 1 min: o robô passa de 2 em 2)
+      const lead = day + (isRunning ? 60 : 0)
+      const kind: 'WARN' | 'DONE' | null = lead >= target ? 'DONE' : lead >= target - WARN_BEFORE_SECONDS ? 'WARN' : null
+      if (kind) {
+        const to = phoneChat(st?.phone || null)
+        if (!to) out.errors.push(`${name}: no phone on file`)
+        else {
+          // já na meta sem ter saído o aviso dos 20 min: o WARN não sai depois
+          if (kind === 'DONE') {
+            const { data: w } = await db.from('data_fixes').select('id').eq('check_key', 'eight-hour-alarm').eq('row_id', `${s.staff_id}:${hoje}:WARN`).limit(1)
+            if (!w || !w.length) await db.from('data_fixes').insert({ check_key: 'eight-hour-alarm', table_name: 'seasons', row_id: `${s.staff_id}:${hoje}:WARN`, field: 'WARN', old_value: null, new_value: 'PULADO', label: `${name} · WARN skipped (already at target)` }).then(() => undefined, () => undefined)
+          }
+          await notify(`${s.staff_id}:${hoje}:${kind}`, kind, to, alarmText(kind, target), `${name} · ${kind} · ${fmtHours(day)} of ${hoursLabel(target)}`)
+        }
+      }
+
+      // 2) hora extra: só avisa o Márcio (grupo REPORTS); nada é travado
+      const state = isRunning ? 'timer still running' : 'timer paused'
+      if (day >= target + DAY_OVER_GRACE_SECONDS) {
+        await notify(`${s.staff_id}:${hoje}:DAY_OVER`, 'DAY_OVER', WA_REPORTS_US,
+          `⚠️ *OVER ${hoursLabel(target).toUpperCase()} TODAY*\n👤 *${name}*\n⏱ ${fmtHours(day)} on the timer today — ${state}.\nWeek ${dm(wk.from)}–${dm(wk.to)} so far: ${fmtHours(week)} (overtime starts at ${OVERTIME_AFTER_HOURS}h).`,
+          `${name} · DAY_OVER · ${fmtHours(day)}`)
+      }
+      if (week >= OVERTIME_AFTER_HOURS * 3600) {
+        await notify(`${s.staff_id}:${payDate}:WEEK_OT`, 'WEEK_OT', WA_REPORTS_US,
+          `🚨 *${OVERTIME_AFTER_HOURS} HOURS REACHED THIS WEEK — OVERTIME STARTS NOW*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the pay week ${dm(wk.from)}–${dm(wk.to)} — ${state}.\nEvery hour from here is paid at 1.5× (FLSA).`,
+          `${name} · WEEK_OT · ${fmtHours(week)}`)
+      } else if (week >= WEEK_NEAR_HOURS * 3600) {
+        await notify(`${s.staff_id}:${payDate}:WEEK_NEAR`, 'WEEK_NEAR', WA_REPORTS_US,
+          `⚠️ *CLOSE TO ${OVERTIME_AFTER_HOURS} HOURS THIS WEEK*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the pay week ${dm(wk.from)}–${dm(wk.to)} — ${fmtHours(OVERTIME_AFTER_HOURS * 3600 - week)} left before overtime (1.5×).`,
+          `${name} · WEEK_NEAR · ${fmtHours(week)}`)
+      }
     } catch (e) { out.errors.push(String((e as Error).message || e).slice(0, 200)) }
   }
   return out
