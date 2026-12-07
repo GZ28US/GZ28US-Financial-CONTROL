@@ -111,7 +111,7 @@ export default function StaffDutySelfPage() {
   // arrumar tudo antes de ir embora… depois outro quando der as 8h.» Só season POR HORA (a meta é o hours_per_day dela).
   // O total de hoje vem do servidor (/api/duty-day, a mesma conta da folha) e anda sozinho entre uma consulta e outra enquanto
   // há cronômetro rodando. O som só toca com a página ABERTA e depois de UM toque na tela (regra do navegador).
-  type DayInfo = { target: number; seconds: number; carRunning: boolean; fetchedAt: number; dayStart: number; day: string }
+  type DayInfo = { target: number; seconds: number; carRunning: boolean; fetchedAt: number; dayStart: number; day: string; week: number; weekLimit: number }
   const [dayInfo, setDayInfo] = useState<DayInfo | null>(null)
   const [alarm, setAlarm] = useState<'WARN' | 'DONE' | null>(null)
   const [soundOn, setSoundOn] = useState(false)
@@ -122,7 +122,7 @@ export default function StaffDutySelfPage() {
       const r = await fetch(`${BASE_PATH}/api/duty-day?staffId=${staffId}`, { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok || !j.target_seconds) { setDayInfo(null); return }
-      setDayInfo({ target: Number(j.target_seconds), seconds: Number(j.seconds_today) || 0, carRunning: !!j.car_running, fetchedAt: Date.now(), dayStart: Date.parse(j.day_start), day: String(j.day) })
+      setDayInfo({ target: Number(j.target_seconds), seconds: Number(j.seconds_today) || 0, carRunning: !!j.car_running, fetchedAt: Date.now(), dayStart: Date.parse(j.day_start), day: String(j.day), week: Number(j.week_seconds) || 0, weekLimit: Number(j.week_limit_seconds) || 40 * 3600 })
     } catch {}
   }
   useEffect(() => { void loadDay(); const t = setInterval(() => void loadDay(), 3 * 60 * 1000); return () => clearInterval(t) }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -373,6 +373,12 @@ export default function StaffDutySelfPage() {
       {dayInfo && (
         <div className="bg-gray-900 border border-gray-700 rounded-2xl p-3 mb-3 text-sm">
           <p className="font-bold">⏱ TODAY: {fmtDur(todaySeconds())} of {targetLabel.toLowerCase()}</p>
+          {(() => {
+            // SEMANA: o que o servidor somou + o que andou hoje desde a consulta. Limite de 40h — não pode passar.
+            const wk = dayInfo.week + Math.max(0, todaySeconds() - dayInfo.seconds), left = dayInfo.weekLimit - wk
+            return <p className={`font-bold mt-1 ${left <= 0 ? 'text-red-400' : left <= 4 * 3600 ? 'text-amber-400' : 'text-gray-300'}`}>📅 THIS WEEK: {fmtDur(wk)} of {Math.round(dayInfo.weekLimit / 3600)} hours — {left > 0 ? `${fmtDur(left)} left` : 'LIMIT REACHED — stop and clock out'}</p>
+          })()}
+          <p className="text-xs text-gray-500 mt-1">The week cannot go over {Math.round(dayInfo.weekLimit / 3600)} hours. If you go over your hours one day, stop earlier on the next days.</p>
           {soundOn
             ? <p className="text-emerald-400 mt-1">🔔 Alarm ON — it rings 20 minutes before {targetLabel.toLowerCase()} and again at {targetLabel.toLowerCase()}. Keep this page open with the phone volume up.</p>
             : <button onClick={() => unlockSound(true)} className="mt-2 w-full bg-amber-600 hover:bg-amber-500 text-black px-4 py-3 rounded-xl font-black">🔔 TAP TO TURN THE ALARM SOUND ON</button>}

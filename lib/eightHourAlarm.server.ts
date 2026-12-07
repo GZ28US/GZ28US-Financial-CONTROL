@@ -9,6 +9,9 @@
 //      • passou da meta do dia (meta + 10 min), uma vez por dia;
 //      • chegou a 36h na semana de pagamento (faltam 4h para as 40), uma vez por semana;
 //      • chegou a 40h na semana (daí em diante a FLSA manda pagar 1,5×; a folha já calcula), uma vez por semana.
+//    O COLABORADOR TAMBÉM É AVISADO (Márcio 07/12/2026: «avise ele também, pra que nos dias seguintes da semana, ele pare antes,
+//    a ideia é que não haja possibilidade dele trabalhar mais que 40h por semana»): nos mesmos três momentos ele recebe no
+//    WhatsApp quanto já somou na semana e quanto falta para as 40h, com a instrução de parar mais cedo nos dias seguintes.
 //
 // Só season POR HORA ativa; meta do dia = hours_per_day (8 se vazio). Tempo = a conta da folha por hora (lib/staffHours) + a duty
 // genérica que está rodando (o trecho aberto mora no celular; aqui ele sai do último STARTED/RESUMED sem PAUSED/DONE depois).
@@ -86,21 +89,32 @@ export async function runEightHourAlarm(db: SupabaseClient, nowMs = Date.now()):
         }
       }
 
-      // 2) hora extra: só avisa o Márcio (grupo REPORTS); nada é travado
+      // 2) hora extra: avisa o Márcio (grupo REPORTS) e o próprio colaborador; nada é travado
       const state = isRunning ? 'timer still running' : 'timer paused'
+      const me = phoneChat(st?.phone || null)
+      const left = Math.max(0, OVERTIME_AFTER_HOURS * 3600 - week)
       if (day >= target + DAY_OVER_GRACE_SECONDS) {
         await notify(`${s.staff_id}:${hoje}:DAY_OVER`, 'DAY_OVER', WA_REPORTS_US,
           `⚠️ *OVER ${hoursLabel(target).toUpperCase()} TODAY*\n👤 *${name}*\n⏱ ${fmtHours(day)} on the timer today — ${state}.\nWeek ${dm(wk.from)}–${dm(wk.to)} so far: ${fmtHours(week)} (overtime starts at ${OVERTIME_AFTER_HOURS}h).`,
           `${name} · DAY_OVER · ${fmtHours(day)}`)
+        if (me) await notify(`${s.staff_id}:${hoje}:DAY_OVER_SELF`, 'DAY_OVER_SELF', me,
+          `⚠️ *You are over your ${hoursLabel(target)} today* (${fmtHours(day)} on the timer).\nPause your duty and clock out now.\nThis week so far: ${fmtHours(week)} of ${OVERTIME_AFTER_HOURS}h — ${fmtHours(left)} left. The week cannot go over ${OVERTIME_AFTER_HOURS} hours, so stop earlier on the next days to make up for today.`,
+          `${name} · DAY_OVER_SELF · ${fmtHours(day)}`)
       }
       if (week >= OVERTIME_AFTER_HOURS * 3600) {
         await notify(`${s.staff_id}:${payDate}:WEEK_OT`, 'WEEK_OT', WA_REPORTS_US,
           `🚨 *${OVERTIME_AFTER_HOURS} HOURS REACHED THIS WEEK — OVERTIME STARTS NOW*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the pay week ${dm(wk.from)}–${dm(wk.to)} — ${state}.\nEvery hour from here is paid at 1.5× (FLSA).`,
           `${name} · WEEK_OT · ${fmtHours(week)}`)
+        if (me) await notify(`${s.staff_id}:${payDate}:WEEK_OT_SELF`, 'WEEK_OT_SELF', me,
+          `🚨 *You reached ${OVERTIME_AFTER_HOURS} hours this week.*\nPause your duty and clock out now. No more hours this week (${dm(wk.from)}–${dm(wk.to)}) unless Márcio tells you otherwise.`,
+          `${name} · WEEK_OT_SELF · ${fmtHours(week)}`)
       } else if (week >= WEEK_NEAR_HOURS * 3600) {
         await notify(`${s.staff_id}:${payDate}:WEEK_NEAR`, 'WEEK_NEAR', WA_REPORTS_US,
           `⚠️ *CLOSE TO ${OVERTIME_AFTER_HOURS} HOURS THIS WEEK*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the pay week ${dm(wk.from)}–${dm(wk.to)} — ${fmtHours(OVERTIME_AFTER_HOURS * 3600 - week)} left before overtime (1.5×).`,
           `${name} · WEEK_NEAR · ${fmtHours(week)}`)
+        if (me) await notify(`${s.staff_id}:${payDate}:WEEK_NEAR_SELF`, 'WEEK_NEAR_SELF', me,
+          `⚠️ *You are close to ${OVERTIME_AFTER_HOURS} hours this week:* ${fmtHours(week)} so far, only ${fmtHours(left)} left until the end of the week (${dm(wk.to)}).\nPlan the rest of your week so you stop before ${OVERTIME_AFTER_HOURS} hours.`,
+          `${name} · WEEK_NEAR_SELF · ${fmtHours(week)}`)
       }
     } catch (e) { out.errors.push(String((e as Error).message || e).slice(0, 200)) }
   }
