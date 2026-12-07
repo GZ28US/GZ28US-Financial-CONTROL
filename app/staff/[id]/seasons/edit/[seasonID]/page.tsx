@@ -172,7 +172,7 @@ export default function EditSeasonPage() {
             </select>
             {payType === 'HOURLY' && (
               <p className="mt-2 text-sm text-amber-300">
-                The week&apos;s pay = hours recorded on this person&apos;s duty timer × the rate. Nothing outside the timer counts. Week = the 7 days before payday (Orlando); it closes at midnight before payday and the line freezes. Over 40 h in a week pays 1.5×. A timer left open more than 10 h counts 10 h and is flagged REVIEW TIME. Manual adjustments: on the season&apos;s expenses screen, with a reason.
+                The week&apos;s pay = hours recorded on this person&apos;s duty timer × the rate. Nothing outside the timer counts. Week = Monday to Sunday (Orlando); it closes at midnight Sunday night, the line freezes, and it is paid on the next payday. Over 40 h in a week pays 1.5×. A timer left open more than 10 h counts 10 h and is flagged REVIEW TIME. Manual adjustments: on the season&apos;s expenses screen, with a reason.
               </p>
             )}
           </div>

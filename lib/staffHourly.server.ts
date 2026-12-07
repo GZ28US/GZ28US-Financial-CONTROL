@@ -61,7 +61,20 @@ export async function syncHourlySeason(db: SupabaseClient, s: HSeason, nowMs = D
   if (rate <= 0) return { weeks: [], log }
   const hoje = todayET(new Date(nowMs))
   const atual = payDateFor(hoje, s.pay_day)
-  const { data: lines } = await db.from('staff_expenses').select('id, amount, expense_date, payment_date, hours_frozen_at').eq('season_id', s.id).eq('type', 'HOURLY')
+  const { data: lines } = await db.from('staff_expenses').select('id, amount, expense_date, payment_date, hours_frozen_at, hours_detail').eq('season_id', s.id).eq('type', 'HOURLY')
+  // TROCA DE SEMANA (07/12/2026, sexta–quinta → segunda–domingo): linha ABERTA (não paga, não congelada) nascida na semana antiga
+  // muda para o dia de pagamento da semana nova que contém o trabalho dela — a MESMA linha, nada é apagado nem duplicado.
+  for (const l of (lines || []) as any[]) {
+    if (l.payment_date || l.hours_frozen_at || !l.hours_detail?.from) continue
+    if (l.hours_detail.from === weekOf(String(l.expense_date)).from) continue
+    const worked = (Array.isArray(l.hours_detail.days) ? l.hours_detail.days : []).filter((d: any) => Number(d.seconds) > 0).map((d: any) => String(d.date)).sort()
+    const base = worked[0] || (s.date_entry && s.date_entry > l.hours_detail.from ? s.date_entry : l.hours_detail.from)
+    const novo = payDateFor(base, s.pay_day)
+    if (novo === String(l.expense_date) || (lines || []).some((x: any) => x.id !== l.id && String(x.expense_date) === novo)) continue
+    const { error } = await db.from('staff_expenses').update({ expense_date: novo }).eq('id', l.id).is('payment_date', null)
+    if (error) log.push(`${s.season_code} troca de semana erro: ${error.message}`)
+    else { log.push(`${s.season_code} linha ${l.expense_date} → ${novo} (semana segunda–domingo)`); l.expense_date = novo }
+  }
   const byDate = new Map<string, any>((lines || []).map((l: any) => [String(l.expense_date), l]))
   const datas = new Set<string>([atual, addDays(atual, -7)])
   for (const l of lines || []) if (!l.payment_date && !l.hours_frozen_at) datas.add(String(l.expense_date))

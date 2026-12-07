@@ -2,9 +2,9 @@
 // tempo de duties vai somar… ele só vai receber pelo que ele registrou nas duties. Sempre que o formato de recebimento do funcionário
 // for por hora, será assim.»). Funções PURAS (servidor e tela usam as mesmas).
 //
-//   SEMANA DE PAGAMENTO: o dia de pagamento P é o pay_day da season (padrão sexta). A semana paga em P é a dos 7 dias ANTES dele,
-//   em Orlando: [P−7, P−1] (sexta a quinta, pagando na sexta). Ela FECHA à meia-noite de P−1→P e o valor congela — o pagamento de
-//   sexta é sempre de um número fechado.
+//   SEMANA DE TRABALHO: SEGUNDA A DOMINGO, em Orlando (Márcio 07/12/2026). Ela FECHA na virada de domingo para segunda e o valor
+//   congela; é paga no primeiro pay_day da season (padrão sexta) depois desse domingo — sempre um número fechado.
+//   (Até 07/12/2026 a semana era os 7 dias antes do dia de pagamento, sexta a quinta.)
 //   TEMPO = o que o cronômetro BANCOU (a mesma conta do relatório das 4h e do gráfico de horas): a cada PAUSED/DONE de uma duty,
 //   o seconds_banked subiu X → um trecho de X segundos que terminou naquele instante. Não depende do evento de START (há START
 //   que não foi gravado) nem do de PAUSE perdido. Duty rodando agora: invoice_duties.time_started_at até agora. TRIMMED (o
@@ -54,14 +54,26 @@ export function etMidnightMs(ymd: string): number {
 }
 export const etDay = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ })
 
-// Dia de pagamento da semana que contém `day`: o primeiro dia DEPOIS dele que cai no pay_day.
+// SEMANA DE TRABALHO = SEGUNDA A DOMINGO (Márcio 07/12/2026: «mude a semana pra segunda a domingo»). Antes era os 7 dias antes do
+// dia de pagamento (sexta a quinta). É a semana fixa da FLSA para as 40h. Ela fecha na virada de domingo para segunda e é paga
+// no primeiro pay_day DEPOIS do domingo (padrão sexta: a semana de 07–13/12 é paga na sexta 18/12).
+export const WEEK_START = 1                       // 1 = segunda
+const WEEK_END = (WEEK_START + 6) % 7             // 0 = domingo
+// O domingo que fecha a semana de `day` (o próprio dia, se ele for domingo).
+export function weekEndFor(day: string): string { let d = day; while (weekdayOf(d) !== WEEK_END) d = addDays(d, 1); return d }
+// Dia de pagamento da semana que contém `day`: o primeiro pay_day depois do domingo dela.
 export function payDateFor(day: string, payDay: number | null | undefined): string {
   const pd = payDay == null ? 5 : payDay
-  let d = addDays(day, 1)
+  let d = addDays(weekEndFor(day), 1)
   while (weekdayOf(d) !== pd) d = addDays(d, 1)
   return d
 }
-export const weekOf = (payDate: string) => ({ from: addDays(payDate, -7), to: addDays(payDate, -1) })
+// A semana paga em `payDate`: a última segunda-a-domingo inteira antes dele.
+export function weekOf(payDate: string): { from: string; to: string } {
+  let to = addDays(payDate, -1)
+  while (weekdayOf(to) !== WEEK_END) to = addDays(to, -1)
+  return { from: addDays(to, -6), to }
+}
 
 // ── cronômetro → trechos ─────────────────────────────────────────────────────
 // Eventos de UMA pessoa, em ordem de `at` (TODA a história dela: o seconds_banked é acumulado por duty, o anterior é a base).
@@ -153,7 +165,7 @@ export function computeWeek(o: { payDate: string; rate: number; staffId?: string
     pay_date: o.payDate, from, to, rate: o.rate, timer_seconds: u.seconds, adj_seconds: adj, seconds, ...p, days,
     duties: u.duties, adjustments: adjs,
     review: u.review.map(r => ({ label: r.label, start: new Date(r.start).toISOString(), end: new Date(r.end).toISOString(), running: r.running })),
-    closed: todayET(new Date(o.nowMs)) >= o.payDate,
+    closed: todayET(new Date(o.nowMs)) > to,   // fecha na virada de domingo para segunda (não espera o dia de pagamento)
   }
 }
 

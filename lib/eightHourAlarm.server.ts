@@ -7,7 +7,7 @@
 // 2) SEM HORA EXTRA, POR ENQUANTO (Márcio 07/12/2026: «não quero que haja hora extra, pelo menos ainda» → escolheu «só avisar
 //    você»). O cronômetro NÃO é travado; o grupo REPORTS (onde o Márcio lê) recebe:
 //      • passou da meta do dia (meta + 10 min), uma vez por dia;
-//      • chegou a 36h na semana de pagamento (faltam 4h para as 40), uma vez por semana;
+//      • chegou a 36h na semana de trabalho, segunda a domingo (faltam 4h para as 40), uma vez por semana;
 //      • chegou a 40h na semana (daí em diante a FLSA manda pagar 1,5×; a folha já calcula), uma vez por semana.
 //    O COLABORADOR TAMBÉM É AVISADO (Márcio 07/12/2026: «avise ele também, pra que nos dias seguintes da semana, ele pare antes,
 //    a ideia é que não haja possibilidade dele trabalhar mais que 40h por semana»): nos mesmos três momentos ele recebe no
@@ -103,14 +103,14 @@ export async function runEightHourAlarm(db: SupabaseClient, nowMs = Date.now()):
       }
       if (week >= OVERTIME_AFTER_HOURS * 3600) {
         await notify(`${s.staff_id}:${payDate}:WEEK_OT`, 'WEEK_OT', WA_REPORTS_US,
-          `🚨 *${OVERTIME_AFTER_HOURS} HOURS REACHED THIS WEEK — OVERTIME STARTS NOW*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the pay week ${dm(wk.from)}–${dm(wk.to)} — ${state}.\nEvery hour from here is paid at 1.5× (FLSA).`,
+          `🚨 *${OVERTIME_AFTER_HOURS} HOURS REACHED THIS WEEK — OVERTIME STARTS NOW*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the week ${dm(wk.from)}–${dm(wk.to)} — ${state}.\nEvery hour from here is paid at 1.5× (FLSA).`,
           `${name} · WEEK_OT · ${fmtHours(week)}`)
         if (me) await notify(`${s.staff_id}:${payDate}:WEEK_OT_SELF`, 'WEEK_OT_SELF', me,
           `🚨 *You reached ${OVERTIME_AFTER_HOURS} hours this week.*\nPause your duty and clock out now. No more hours this week (${dm(wk.from)}–${dm(wk.to)}) unless Márcio tells you otherwise.`,
           `${name} · WEEK_OT_SELF · ${fmtHours(week)}`)
       } else if (week >= WEEK_NEAR_HOURS * 3600) {
         await notify(`${s.staff_id}:${payDate}:WEEK_NEAR`, 'WEEK_NEAR', WA_REPORTS_US,
-          `⚠️ *CLOSE TO ${OVERTIME_AFTER_HOURS} HOURS THIS WEEK*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the pay week ${dm(wk.from)}–${dm(wk.to)} — ${fmtHours(OVERTIME_AFTER_HOURS * 3600 - week)} left before overtime (1.5×).`,
+          `⚠️ *CLOSE TO ${OVERTIME_AFTER_HOURS} HOURS THIS WEEK*\n👤 *${name}*\n⏱ ${fmtHours(week)} in the week ${dm(wk.from)}–${dm(wk.to)} — ${fmtHours(OVERTIME_AFTER_HOURS * 3600 - week)} left before overtime (1.5×).`,
           `${name} · WEEK_NEAR · ${fmtHours(week)}`)
         if (me) await notify(`${s.staff_id}:${payDate}:WEEK_NEAR_SELF`, 'WEEK_NEAR_SELF', me,
           `⚠️ *You are close to ${OVERTIME_AFTER_HOURS} hours this week:* ${fmtHours(week)} so far, only ${fmtHours(left)} left until the end of the week (${dm(wk.to)}).\nPlan the rest of your week so you stop before ${OVERTIME_AFTER_HOURS} hours.`,

@@ -85,7 +85,7 @@ export default function HourlyWeekPanel({ seasonId, staffId, payDay }: { seasonI
     <div className="bg-gray-900 border border-amber-800 rounded-3xl p-6 max-w-3xl mb-8 flex flex-col gap-4">
       <div>
         <h2 className="text-2xl font-bold">⏱ HOURLY — paid from the duty timer</h2>
-        <p className="text-sm text-gray-400 mt-1">Only time recorded on the duties counts. Week = 7 days before payday ({WD[payDay ?? 5]}), Orlando time; it closes at midnight before payday and the amount freezes. Over 40 h in a week = 1.5×. A timer open more than 10 h counts 10 h and is flagged REVIEW TIME.</p>
+        <p className="text-sm text-gray-400 mt-1">Only time recorded on the duties counts. Week = Monday to Sunday, Orlando time; it closes at midnight Sunday night, the amount freezes, and it is paid on the next {WD[payDay ?? 5]}. Over 40 h in a week = 1.5×. A timer open more than 10 h counts 10 h and is flagged REVIEW TIME.</p>
       </div>
       {err && <p className="text-red-400">{err}</p>}
 
