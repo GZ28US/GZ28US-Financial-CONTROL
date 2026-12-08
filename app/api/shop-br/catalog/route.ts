@@ -16,7 +16,11 @@ export async function GET(req: NextRequest) {
   const headers = { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' }
   if (!slug) return NextResponse.json({ cars: shopBrCars() }, { headers })
   try {
-    const internal = readKeyOk(req)
+    // ?internal=1 é OUTRO endereço para o cache da Vercel: sem isso o pedido com chave recebia a cópia pública guardada (sem o
+    // detalhamento) e o checkout da loja recusava toda peça como «sob consulta» (visto em 08/12/2026). Sem chave válida = 401.
+    const wantsInternal = req.nextUrl.searchParams.get('internal') === '1'
+    if (wantsInternal && !readKeyOk(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    const internal = wantsInternal
     const cat = await shopBrCatalog(serviceDb(), slug, { internal })
     if (!cat) return NextResponse.json({ error: 'unknown car' }, { status: 404 })
     return NextResponse.json(cat, { headers: internal ? { 'Cache-Control': 'no-store' } : headers })
