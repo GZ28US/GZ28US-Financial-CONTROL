@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   try {
     const r = await fetch(src, { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*' }, redirect: 'follow', signal: AbortSignal.timeout(12000) })
     const type = r.headers.get('content-type') || ''
-    if (!r.ok || !/^image/(jpeg|png|webp|gif|avif)/i.test(type)) return new NextResponse(null, { status: 404 })
+    if (!r.ok || !['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(type.split(';')[0].trim().toLowerCase())) return new NextResponse(null, { status: 404 })
     const buf = await r.arrayBuffer()
     if (buf.byteLength > MAX) return new NextResponse(null, { status: 404 })
     return new NextResponse(buf, { headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400, s-maxage=2592000, immutable', 'X-Content-Type-Options': 'nosniff' } })

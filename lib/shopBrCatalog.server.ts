@@ -59,7 +59,7 @@ export async function shopBrCatalog(db: SupabaseClient, slug: string, opts: { in
       ? { min: Number(sup.lead_days_min) + impMin, max: Number(sup.lead_days_max) + impMax } : null
     const it: ShopBrItem = {
       id: String(p.id), name: String(p.alias || p.item || '').trim(), part_number: (p.part_number as string) || null, category: (p.category as string) || null,
-      image_url: /^https:///i.test(String(p.image_url || '')) ? IMG + String(p.id) : null, is_kit: !!p.is_kit, price_brl: price ? price.brl : null,
+      image_url: String(p.image_url || '').toLowerCase().startsWith('https://') ? IMG + String(p.id) : null, is_kit: !!p.is_kit, price_brl: price ? price.brl : null,
       gain_hp: partGainHp(p.est_gain_hp, p.est_gain_by_car, car.version), years, all_years: years.length === car.years.length, lead_days: lead,
     }
     if (opts.internal) { it.breakdown = price; it.supplier = sup?.name || null }
