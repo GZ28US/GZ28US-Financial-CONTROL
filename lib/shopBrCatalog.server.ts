@@ -13,7 +13,7 @@ import { SHOP_BR_CARS, shopBrCar, partFitsCar, partYearsForCar, shopBrPrice, par
 
 // A foto sai pelo NOSSO endereço (/api/shop-br/img): o link cru do Parts DB é do site do fornecedor.
 const IMG = 'https://www.gz28us.com/ca/api/shop-br/img?id='
-const COLS = 'id, item, alias, part_number, category, image_url, is_kit, kit_items, weight_lbs, unit_price, tax, shipping, handling, extra, quantity, supplier_id, fitment, est_gain_hp, est_gain_by_car, shop_locked'
+const COLS = 'id, item, alias, shop_name_pt, part_number, category, image_url, is_kit, kit_items, weight_lbs, unit_price, tax, shipping, handling, extra, quantity, supplier_id, fitment, est_gain_hp, est_gain_by_car, shop_locked'
 export type ShopBrItem = {
   id: string; name: string; part_number: string | null; category: string | null; image_url: string | null; is_kit: boolean
   price_brl: number | null; gain_hp: number | null; years: number[]; all_years: boolean
@@ -58,7 +58,7 @@ export async function shopBrCatalog(db: SupabaseClient, slug: string, opts: { in
     const lead = sup && sup.lead_days_min != null && sup.lead_days_max != null && impMin != null && impMax != null
       ? { min: Number(sup.lead_days_min) + impMin, max: Number(sup.lead_days_max) + impMax } : null
     const it: ShopBrItem = {
-      id: String(p.id), name: String(p.alias || p.item || '').trim(), part_number: (p.part_number as string) || null, category: (p.category as string) || null,
+      id: String(p.id), name: String(p.shop_name_pt || p.alias || p.item || '').trim(), part_number: (p.part_number as string) || null, category: (p.category as string) || null,
       image_url: String(p.image_url || '').toLowerCase().startsWith('https://') ? IMG + String(p.id) : null, is_kit: !!p.is_kit, price_brl: price ? price.brl : null,
       gain_hp: partGainHp(p.est_gain_hp, p.est_gain_by_car, car.version), years, all_years: years.length === car.years.length, lead_days: lead,
     }
