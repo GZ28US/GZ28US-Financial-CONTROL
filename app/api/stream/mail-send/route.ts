@@ -44,7 +44,7 @@ function asHtml(body: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>')
 }
 
-async function gmailSend(auth: any, b: any, to: string[], cc: string[]): Promise<NextResponse> {
+async function gmailSend(auth: any, b: any, to: string[], cc: string[], extraHeaders: string[] = []): Promise<NextResponse> {
   const clientId = process.env.GOOGLE_CLIENT_ID, clientSecret = process.env.GOOGLE_CLIENT_SECRET
   if (!clientId || !clientSecret) return NextResponse.json({ error: 'GOOGLE_CLIENT_ID/SECRET not configured' }, { status: 503 })
   if (!auth.refresh_token) return NextResponse.json({ error: 'gmail not connected (run /api/stream/gmail-auth)' }, { status: 404 })
@@ -81,6 +81,7 @@ async function gmailSend(auth: any, b: any, to: string[], cc: string[]): Promise
     ...(cc.length ? [`Cc: ${cc.join(', ')}`] : []),
     `Subject: ${encSubject}`,
     ...replyHeaders,
+    ...extraHeaders,
     'MIME-Version: 1.0',
   ]
   const htmlPart = ['Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', Buffer.from(asHtml(b.body), 'utf8').toString('base64')].join('\r\n')
@@ -110,6 +111,39 @@ async function gmailSend(auth: any, b: any, to: string[], cc: string[]): Promise
   const all = !failed.length || everyone.every(x => failed.includes(x))
   if (all) return NextResponse.json({ error: 'bounced — nobody received it: ' + w.bounce.reason, ...base, bounce_checked: true, bounced: [w.bounce] }, { status: 502 })
   return NextResponse.json({ ok: true, ...base, bounce_checked: true, bounced: [w.bounce], warning: 'delivery failed for: ' + w.bounce.failed.join(', ') + ' — ' + w.bounce.reason })
+}
+
+// DESVIO PELO GMAIL (09/12/2026, Márcio via Email ROUND: «fix it for good»). Medido nas caixas desde 01/11: caixa 1 = 16 devoluções
+// «5.7.501 Spam abuse detected from IP range» (10 envios que ficaram), caixa 7 = 4 de 7, todas geradas pelo servidor da PRÓPRIA caixa
+// (filtro de saída da Microsoft) e em rajada — 4 tentativas no mesmo minuto voltam as 4. Repetir pela mesma caixa não resolve.
+// Então, quando a caixa Hotmail devolve duas vezes para todos, a MESMA mensagem sai pela caixa Google padrão (NEW_MAIL_SLOT), com
+// `Reply-To:` da caixa original (a resposta do destinatário volta para a thread de lá) e, se era resposta, com In-Reply-To/References
+// e a mensagem original citada embaixo. A resposta da rota diz `fallback:true` e por qual caixa saiu. `fallback:false` no corpo desliga.
+const semQuebra = (s: string) => String(s || '').split('\r').join(' ').split('\n').join(' ').trim()
+async function gmailFallback(db: any, token: string, auth: any, b: any, to: string[], cc: string[], bounced: unknown[]): Promise<NextResponse> {
+  const motivo = 'bounced twice on ' + auth.account + ' (Microsoft outbound block 5.7.501)'
+  const gAuth = await getMailAuth(db, NEW_MAIL_SLOT)
+  if (!gAuth || mailProvider(gAuth) !== 'gmail') return NextResponse.json({ error: motivo + ' and the Gmail fallback box is not connected — nobody received it', bounce_checked: true, resent: true, bounced }, { status: 502 })
+  let subject = semQuebra(b.subject), body = asHtml(b.body)
+  const extra = [`Reply-To: ${semQuebra(auth.account)}`]
+  if (b.replyTo) {
+    const m = await (await fetch(`${G}/me/messages/${encodeURIComponent(b.replyTo)}?$select=subject,from,sentDateTime,internetMessageId,body`, { headers: gh(token) })).json().catch(() => null)
+    if (m?.id) {
+      const orig = semQuebra(m.subject)
+      if (orig) subject = orig.toLowerCase().startsWith('re:') ? orig : `Re: ${orig}`
+      const mid = semQuebra(m.internetMessageId)
+      if (mid) extra.push(`In-Reply-To: ${mid}`, `References: ${mid}`)
+      const quando = m.sentDateTime ? new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(m.sentDateTime)) : ''
+      const quem = [semQuebra(m.from?.emailAddress?.name), m.from?.emailAddress?.address ? `&lt;${semQuebra(m.from.emailAddress.address)}&gt;` : ''].filter(Boolean).join(' ')
+      const antigo = String(m.body?.contentType || '').toLowerCase() === 'html' ? String(m.body?.content || '') : asHtml(String(m.body?.content || ''))
+      body += `<br><br><div>On ${quando}, ${quem} wrote:</div><blockquote style="margin:0 0 0 8px;padding-left:10px;border-left:2px solid #ccc">${antigo}</blockquote>`
+    }
+  }
+  const r = await gmailSend(gAuth, { ...b, replyTo: undefined, subject, body }, to, cc, extra)
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok || !j?.ok) return NextResponse.json({ ...j, error: motivo + ' and the Gmail fallback also failed: ' + (j?.error || r.status), fallback: true, original_account: auth.account, resent: true, bounced }, { status: 502 })
+  return NextResponse.json({ ...j, fallback: true, original_account: auth.account, reply_to: auth.account, resent: true, bounced,
+    warning: `${auth.account} was refused twice by Microsoft's outbound filter (5.7.501); delivered from ${gAuth.account} with Reply-To ${auth.account}` + (j?.warning ? ' · ' + j.warning : '') })
 }
 
 export async function POST(req: NextRequest) {
@@ -232,6 +266,7 @@ export async function POST(req: NextRequest) {
   if (!w2.checked) return NextResponse.json({ ok: true, ...base, bounce_checked: false, resent: true, first_bounce: pub(b1), warning: 'resent after a bounce, but the second bounce check could not read the mailbox: ' + w2.error })
   const b2 = w2.bounce
   if (!b2) return NextResponse.json({ ok: true, ...base, bounce_checked: true, resent: true, first_bounce: pub(b1) })
+  if (b2.all && isOutboundSpamBlock(b2) && b.fallback !== false) return gmailFallback(db, token, auth, b, to, cc, [pub(b1), pub(b2)])
   if (b2.all) return NextResponse.json({ error: 'bounced twice — nobody received it: ' + b2.reason, ...base, bounce_checked: true, resent: true, bounced: [pub(b1), pub(b2)] }, { status: 502 })
   return NextResponse.json({ ok: true, ...base, bounce_checked: true, resent: true, bounced: [pub(b2)], first_bounce: pub(b1), warning: 'delivery failed for: ' + b2.failed.join(', ') + ' — ' + b2.reason })
 }
