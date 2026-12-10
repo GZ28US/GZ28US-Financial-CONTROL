@@ -8,14 +8,12 @@
 //
 // Esta tela lê a rota GET /api/intercompany/ledger (lib/intercompanyLedger.server.ts): cada fato mora UMA vez, no app dele —
 // despesa com PAID BY, renda com RECEIVED BY — mais as TRANSFERÊNCIAS (intercompany_transfers). O saldo é a soma, nunca uma cópia.
-// As shopping invoices 006.N/085.N do modelo antigo são histórico; o bloco «LEGACY CHECK» (rota /api/intercompany/reconcile) mostra,
-// linha a linha, a diferença entre a conta nova e o espelho velho enquanto ele existir.
+// As cópias do espelho velho (006.N no US, 085.N no BR) foram extintas em 09/12/2026 (MODELO ÚNICO): cada fato mora uma vez, no livro dele.
 import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import type { Ledger, LedgerEntry, Transfer, LeftOut } from '@/lib/intercompanyLedger.server'
-import type { Reconcile } from '@/lib/intercompanyReconcile.server'
 
 const usd = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(v)
 const brl = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
@@ -106,7 +104,6 @@ function Body({ data, reload }: { data: Ledger; reload: () => void }) {
       <Transfers transfers={data.transfers} reload={reload} />
       <Entries entries={data.entries} />
       <LeftOutBlock items={data.leftOut} />
-      <LegacyCheck />
     </div>
   )
 }
@@ -266,37 +263,6 @@ function LeftOutBlock({ items }: { items: LeftOut[] }) {
       {open && <div className="mt-3 space-y-3 text-xs">{groups.map(([reason, list]) => (
         <div key={reason}><p className="font-bold text-gray-300">{list.length} · {reason}</p><ul className="pl-4 text-gray-400 space-y-0.5">{list.slice(0, 40).map(x => <li key={x.key}><span className={`font-bold mr-1 ${x.app === 'US' ? 'text-blue-300' : 'text-green-300'}`}>{x.app}</span>{x.href ? <a href={x.external ? x.href : `${BASE_PATH}${x.href}`} target={x.external ? '_blank' : undefined} rel="noopener noreferrer" className="hover:text-blue-400 hover:underline">{x.code || x.table}</a> : (x.code || x.table)} · {x.label}{x.usd != null ? ` · ${usd(x.usd)}` : ''}{x.brl != null ? ` · ${brl(x.brl)}` : ''}</li>)}{list.length > 40 && <li>… +{list.length - 40}</li>}</ul></div>
       ))}</div>}
-    </section>
-  )
-}
-
-function LegacyCheck() {
-  const [s, setS] = useState<{ state: 'idle' } | { state: 'loading' } | { state: 'error'; error: string } | { state: 'ok'; data: Reconcile }>({ state: 'idle' })
-  async function run() {
-    setS({ state: 'loading' })
-    try {
-      const r = await fetch(`${BASE_PATH}/api/intercompany/reconcile`, { headers: await sessionHeaders(), cache: 'no-store' })
-      const j = await r.json().catch(() => ({}))
-      if (r.ok && j.ok) setS({ state: 'ok', data: j as Reconcile }); else setS({ state: 'error', error: String(j.error || `HTTP ${r.status}`) })
-    } catch (e) { setS({ state: 'error', error: String((e as Error)?.message || e) }) }
-  }
-  return (
-    <section className="mb-8 border border-gray-800 rounded-2xl p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-xl font-bold text-gray-300">Legacy check · this account × the old mirror (006.N / 085.N)</h2>
-        <button onClick={run} disabled={s.state === 'loading'} className="bg-gray-800 hover:bg-gray-700 disabled:opacity-50 rounded-xl px-3 py-1.5 text-sm">{s.state === 'loading' ? 'Comparing…' : 'COMPARE NOW'}</button>
-      </div>
-      <p className="text-xs text-gray-500 mt-1">The mirror invoices are read-only history now. This compares the two numbers line by line and names every cent of difference. It is slow (reads both databases twice).</p>
-      {s.state === 'error' && <p className="text-sm text-red-300 mt-2">{s.error}</p>}
-      {s.state === 'ok' && (
-        <div className="mt-3 text-sm tabular-nums">
-          <p>This account: <span className={`font-bold ${moneyColor(s.data.ledger.brOwesUs)}`}>{usd(s.data.ledger.brOwesUs)}</span> · old mirror: <span className="font-bold">{usd(s.data.engine.brOwesUs)}</span> · difference (mirror − account): <span className="font-bold">{usd(s.data.difference)}</span></p>
-          <ul className="mt-2 space-y-1 text-xs">{s.data.buckets.map(b => <li key={b.name}><span className="font-bold text-gray-200">{usd(b.usd)}</span> · {b.name} <span className="text-gray-500">— {b.note}</span></li>)}</ul>
-          <details className="mt-3 text-xs"><summary className="cursor-pointer text-gray-300">Lines with a different value in the mirror ({s.data.pairsOff.length})</summary><ul className="pl-4 mt-1 space-y-0.5 text-gray-400">{s.data.pairsOff.map(p => <li key={p.key}>{p.code || '—'} · {p.label.slice(0, 70)} · account {usd(p.ledgerUsd)} vs mirror {usd(p.mirrorUsd)} ({p.where}) → <span className="text-amber-300">{usd(p.diff)}</span></li>)}</ul></details>
-          <details className="mt-2 text-xs"><summary className="cursor-pointer text-gray-300">Account lines with no mirror ({s.data.noMirror.length})</summary><ul className="pl-4 mt-1 space-y-0.5 text-gray-400">{s.data.noMirror.map(p => <li key={p.key}>{p.code || '—'} · {p.label.slice(0, 70)} · {usd(p.ledgerUsd)}</li>)}</ul></details>
-          <details className="mt-2 text-xs"><summary className="cursor-pointer text-gray-300">Mirror lines with no account line ({s.data.orphans.length})</summary><ul className="pl-4 mt-1 space-y-0.5 text-gray-400">{s.data.orphans.map(o => <li key={o.table + o.id}>{o.side} {o.code} · {o.table} · {o.label.slice(0, 60)} · {usd(o.usd)} — {o.why}</li>)}</ul></details>
-        </div>
-      )}
     </section>
   )
 }
