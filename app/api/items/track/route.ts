@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { itemsDb, refreshItemTracking } from '@/lib/itemTracking.server'
 import { cronOk, readKeyOk } from '@/lib/apiAuth.server'
+import { detectChanges } from '@/lib/purchaseFollowup.server'
 
 // ── RASTREIO DOS ITENS, NA ORIGEM (Márcio, 29/ago/2026) ─────────────────────
 //   "Tem rastreio, o app deve rastrear e atualizar o badge do item na pagina
@@ -40,6 +41,8 @@ export async function GET(req: NextRequest) {
   const t0 = Date.now()
   try {
     const r = await refreshItemTracking(itemsDb())
+    // FOLLOW-UP (Márcio 10/12/2026): mudou o status de uma compra → pergunta no REPORTS se manda pro cliente (rascunho, nunca envio).
+    const followup = r.error ? null : await detectChanges(itemsDb()).catch(e => ({ error: String(e) }))
     // ── 200 COM ok:false É UM ERRO QUE NINGUÉM VÊ (09/set/2026) ────────────
     // O comentário no topo desta rota prometia "erro visível, nunca
     // silencioso" — e devolvia HTTP 200. O cron da Vercel conta 200 como
@@ -51,7 +54,7 @@ export async function GET(req: NextRequest) {
     // Agora o status HTTP conta a verdade. É a diferença entre um robô que
     // não achou nada para fazer (200, tudo em dia) e um robô que NÃO PÔDE
     // fazer nada (500, alguém precisa saber).
-    return NextResponse.json({ ok: !r.error, ms: Date.now() - t0, ...r }, { status: r.error ? 500 : 200 })
+    return NextResponse.json({ ok: !r.error, ms: Date.now() - t0, ...r, followup }, { status: r.error ? 500 : 200 })
   } catch (e) {
     console.error('[items/track]', e)
     return NextResponse.json({ ok: false, error: String(e) }, { status: 500 })

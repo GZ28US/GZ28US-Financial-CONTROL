@@ -91,6 +91,10 @@
     {
       "path": "/ca/api/cron/parcel-locker",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/ca/api/cron/purchase-followup",
+      "schedule": "0 14 * * *"
     }
   ]
 }
