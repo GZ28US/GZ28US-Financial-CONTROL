@@ -142,7 +142,10 @@ async function gmailFallback(db: any, token: string, auth: any, b: any, to: stri
   const r = await gmailSend(gAuth, { ...b, replyTo: undefined, subject, body }, to, cc, extra)
   const j = await r.json().catch(() => ({}))
   if (!r.ok || !j?.ok) return NextResponse.json({ ...j, error: motivo + ' and the Gmail fallback also failed: ' + (j?.error || r.status), fallback: true, original_account: auth.account, resent: true, bounced }, { status: 502 })
-  return NextResponse.json({ ...j, fallback: true, original_account: auth.account, reply_to: auth.account, resent: true, bounced,
+  // `threaded` do gmailSend fala da thread do GMAIL (sempre nova aqui). O que interessa a quem chamou é se a resposta foi amarrada
+  // à mensagem original pelo cabeçalho — é isso que faz o destinatário ver na mesma conversa (Email ROUND, 09/12/2026).
+  const inReplyTo = (extra.find(h => h.startsWith('In-Reply-To: ')) || '').slice(13) || null
+  return NextResponse.json({ ...j, threaded: !!inReplyTo, in_reply_to: inReplyTo, quoted_original: body.includes('<blockquote'), fallback: true, original_account: auth.account, reply_to: auth.account, resent: true, bounced,
     warning: `${auth.account} was refused twice by Microsoft's outbound filter (5.7.501); delivered from ${gAuth.account} with Reply-To ${auth.account}` + (j?.warning ? ' · ' + j.warning : '') })
 }
 
