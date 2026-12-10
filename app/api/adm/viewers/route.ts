@@ -51,7 +51,9 @@ export async function POST(req: NextRequest) {
     const id = await userIdOf(db, email)
     if (id) return bad('this e-mail already has an account in the app')
     const token = newToken()
-    const { error } = await db.from('app_viewer_invites').insert({ token_hash: hashToken(token), email, label: String(b.label || email).slice(0, 80) })
+    // noExpiry (09/12/2026, Márcio — Isadora/Drummond: «sem expirar nunca»): the link stays good until it is used or revoked.
+    // Still tied to this one e-mail and single use. Default stays 7 days (the column's default).
+    const { error } = await db.from('app_viewer_invites').insert({ token_hash: hashToken(token), email, label: String(b.label || email).slice(0, 80), ...(b.noExpiry === true ? { expires_at: '9999-12-31T00:00:00Z' } : {}) })
     if (error) return bad(error.message, 500)
     return NextResponse.json({ ok: true, link: `${APP_URL}/join/${token}`, login: APP_URL })
   }
