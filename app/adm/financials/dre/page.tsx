@@ -71,7 +71,7 @@ export default function DrePage() {
       }
       if (inv.live_status === 'CLOSED' && !recognitionDate(d, inv)) missingConclusion++
       if (ours) fleetCost += t.cost                                    // frota OWN/TOOL dentro do CPV as-booked
-      else if (inv.live_status !== 'CLOSED' && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) wipOpen += t.cost   // job aberto e carro ainda aqui (EXPORTED = entregue)
+      else if (inv.live_status === 'INCOMPLETE' && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) wipOpen += t.cost   // job aberto (só INCOMPLETE; ONLINE é concluída) e carro ainda aqui (EXPORTED = entregue)
     }
     const brutaTotal = parts + flTax + services
     const liquida = brutaTotal - discount - flTax
@@ -232,7 +232,7 @@ export default function DrePage() {
       const rscope2 = rideScope(d, inv)
       if (rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT') continue
       const rd = recognitionDate(d, inv)
-      if (!rd) { if (inv.live_status === 'CLOSED' || inv.live_status === 'REALTIME') noDate++; else openJobs++; continue }   // ONLINE conta como CLOSED (Márcio 10/12/2026); INCOMPLETE = WIP, fora
+      if (!rd) { if (inv.live_status === 'CLOSED' || inv.live_status === 'REALTIME') noDate++; else openJobs++; continue }   // ONLINE = concluída como CLOSED (Márcio 10/12/2026); só INCOMPLETE é WIP, fora
       const t = invoiceTotals(d, inv)
       const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null
       const carP = off ? d.invParts.filter((p: any) => p.invoice_id === inv.id && isCarLine(p.description, (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), nick)).reduce((s3: number, p: any) => s3 + (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), 0) : 0
@@ -310,7 +310,7 @@ export default function DrePage() {
       ],
       tables: [{ head: ['', 'ACUMULADO'], rows }],
       notes: [
-        `As-booked: ${usd(m.wipOpen)} de custo de jobs ABERTOS pesa no resultado — sob a decisão D2 (reconhecimento na entrega) migra para o Balanço como WIP.`,
+        `As-booked: ${usd(m.wipOpen)} de custo de jobs ABERTOS (INCOMPLETE) pesa no resultado — sob a decisão D2 (reconhecimento na entrega) migra para o Balanço como WIP.`,
         `O CPV inclui ${usd(m.fleetCost)} da frota própria (rides OWN/TOOL) — sai do custo quando D2/D3 fecharem.`,
         `G1 destravado: o mês do resultado de invoice FECHADO deriva do último recebimento quando falta conclusion_date (explícita vale mais). Fechadas sem data derivável: ${m.missingConclusion}. Colunas por período entram com D1/D2.`,
         'Margem deprimida porque o valor bruto dos carros de clientes passa pela receita e pelo custo (tratamento agência pendente — D2/D3).',
@@ -379,7 +379,7 @@ export default function DrePage() {
         {mode !== 'ACUMULADA' && mode !== 'ANO' && pd && pd.years.map(y2 => (
           <button key={y2} onClick={() => setPYear(y2)} className={`px-3 py-1.5 rounded-xl font-bold border text-sm ${pYear === y2 ? 'bg-gray-200 text-black border-gray-200' : 'bg-gray-900 border-gray-700 hover:bg-gray-700'}`}>{y2}</button>
         ))}
-        {mode !== 'ACUMULADA' && <span className="text-xs text-gray-500">reconhecimento na CONCLUSÃO (G1) · {pd ? `${pd.openJobs} jobs abertos = WIP, fora` : ''}{pd && pd.noDate ? ` · ${pd.noDate} fechadas sem data` : ''} · depreciação só na ACUMULADA · PDF imprime a ACUMULADA</span>}
+        {mode !== 'ACUMULADA' && <span className="text-xs text-gray-500">reconhecimento na CONCLUSÃO (G1) · {pd ? `${pd.openJobs} INCOMPLETE = WIP, fora (ONLINE conta)` : ''}{pd && pd.noDate ? ` · ${pd.noDate} CLOSED/ONLINE sem data` : ''} · depreciação só na ACUMULADA · PDF imprime a ACUMULADA</span>}
       </div>
 
       {mode !== 'ACUMULADA' && pd && (() => {
@@ -479,7 +479,7 @@ export default function DrePage() {
         <div className="bg-amber-950/60 border border-amber-800 rounded-2xl p-4 mb-6 text-sm text-amber-200 space-y-1">
           <p className="font-bold">G1 DESTRAVADO — datas deriváveis (insight do João, 20/ago)</p>
           <p>CLOSED exige todo income datado e recebido — então o mês do resultado de invoice fechado DERIVA do último recebimento quando falta conclusion_date explícita (que continua valendo mais: é a verdade do trabalho, não do caixa). Fechadas sem data derivável: {m.missingConclusion}. Colunas por período entram junto com as decisões D1/D2.</p>
-          <p className="pt-1">E o custo de jobs ABERTOS ({usd(m.wipOpen)}) ainda pesa aqui como despesa — sob a decisão D2 (reconhecer na entrega) ele migra pro Balanço como WIP e este resultado sobe.</p>
+          <p className="pt-1">E o custo de jobs ABERTOS — só INCOMPLETE; ONLINE é projeto concluído ({usd(m.wipOpen)}) ainda pesa aqui como despesa — sob a decisão D2 (reconhecer na entrega) ele migra pro Balanço como WIP e este resultado sobe.</p>
         </div>
 
         <div className="border border-gray-800 rounded-2xl overflow-hidden">

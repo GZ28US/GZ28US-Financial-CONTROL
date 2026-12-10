@@ -3,9 +3,10 @@
 // Quando as demonstrações merecerem, troca FIN_STAGE para 'BETA' aqui e o
 // selo muda em todas as telas e relatórios de uma vez.
 export const FIN_STAGE: 'ALPHA' | 'BETA' | 'STABLE' = 'ALPHA'
-export const FIN_VERSION = '0.21.1'
+export const FIN_VERSION = '0.21.2'
 
 export const FIN_CHANGELOG: { version: string; date: string; notes: string }[] = [
+  { version: '0.21.2', date: '2026-12-10', notes: 'ONLINE NÃO É JOB ABERTO (Márcio, 10/12: «the online doesn\'t mean it\'s open, it only means the incomes may not have a date»): ONLINE e CLOSED têm a mesma data de resultado (conclusão > entrega > último income datado), sem cair na data da invoice; ONLINE sem data vai pro balde «sem data». WIP (colunas e custo de job aberto) = só INCOMPLETE.' },
   { version: '0.21.1', date: '2026-12-10', notes: 'DRE POR PERÍODO conta invoice ONLINE (Márcio, 10/12: «invoice online tem que contar também»): REALTIME entra nas colunas de mês/trimestre/ano como a CLOSED (conclusão > entrega > último income > data da invoice). Fora continuam INCOMPLETE (WIP), quote e carro nosso (OWN/TOOL/DONOR/PART_OUT).' },
   { version: '0.21.0', date: '2026-12-05', notes: 'PORTEIRO ANTI-DUPLICADO (Márcio, 05/12: «never write anything before checking if it is already there»): trigger no banco em toda tabela de dinheiro (7 de gasto + invoice_incomes) recusa a linha que já existe, para QUALQUER escritor — tela, Bank Link, AutoBook, robôs. Na tela aparece a linha que já está lá e a pessoa decide; robô nunca passa por cima.' },
   { version: '0.20.7', date: '2026-12-04', notes: 'LIVRO C2B (Márcio, 04/12: «Crie mais um livro, C2B, e separe C2B de Beto»): C2B Agency LLC entra em lib/partners como livro sem staff (PAID BY / PAID TO C2B nos 2 apps; extrato em /staff/book/C2B, link na conta do Beto). Galpão, caução, obra Ovation e o empréstimo (wires) passam do BETO para o C2B; no Beto fica só o kit Hellion.' },
