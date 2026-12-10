@@ -18,6 +18,7 @@ import { supabase } from '@/lib/supabase'
 import { BASE_PATH, formatShortDate } from '@/lib/utils'
 import { BL_STAGE, BL_VERSION } from '@/lib/blVersion'
 import { postComConfirmacao } from '@/lib/bankUndoConfirm'
+import CrossBookPicker from '@/components/CrossBookPicker'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 // Nível do candidato (BL 1.5.0): PAR = valor + perto + nome ou tipo de compra; LONGE = valor + nome, longe; COINCIDENCIA = só valor.
@@ -95,6 +96,7 @@ export default function BankReconcileCard({ mode = 'questions', onCount }: { mod
   const [shown, setShown] = useState(80)
   const [inspect, setInspect] = useState<Set<string>>(new Set())   // linhas com o CONFERIR aberto
   const [coins, setCoins] = useState<Set<string>>(new Set())       // linhas com as coincidências de valor abertas
+  const [brOpen, setBrOpen] = useState<string | null>(null)          // linha com o LIVRO BR aberto (modelo único, 09/12/2026)
   const [pick, setPick] = useState<Record<string, string>>({})     // line id → "table:id"
   const [explain, setExplain] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState<Set<string>>(new Set())
@@ -422,12 +424,14 @@ export default function BankReconcileCard({ mode = 'questions', onCount }: { mod
             </select>
           ) : <span className="text-xs text-gray-600">nenhum registro do app bate com o nome ou o tipo de compra</span>}
           <button disabled={!cand || dis || l.pending} onClick={() => cand && act(l, 'match', { table: cand.table, row_id: cand.id })} className="bg-green-700 hover:bg-green-600 disabled:opacity-40 px-3 py-1.5 rounded-xl font-bold text-xs">{busy.has(l.id) ? '…' : 'MATCH'}</button>
+          <button disabled={dis || l.pending} title="casar com o fato do livro BR/LEGACY: despesa paga pelo US, renda recebida pelo US, estorno ou remessa" onClick={() => setBrOpen(o => o === l.id ? null : l.id)} className="bg-amber-800 hover:bg-amber-700 disabled:opacity-40 px-3 py-1.5 rounded-xl font-bold text-xs">LIVRO BR</button>
           <button disabled={dis} onClick={() => act(l, 'transfer')} className="bg-blue-800 hover:bg-blue-700 disabled:opacity-40 px-3 py-1.5 rounded-xl font-bold text-xs">TRANSFER</button>
           <button disabled={dis} onClick={() => { if (confirm('Ignorar esta linha do banco?')) act(l, 'ignore') }} className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 px-3 py-1.5 rounded-xl font-bold text-xs">IGNORE</button>
           <input value={explain[l.id] || ''} onChange={e => setExplain({ ...explain, [l.id]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter' && (explain[l.id] || '').trim() && !dis) { e.preventDefault(); act(l, 'explain', { note: explain[l.id] }) } }} placeholder="o que foi? (EXPLAIN)" className="bg-gray-900 border border-gray-700 rounded-xl px-3 py-1.5 text-xs w-56" />
           <button disabled={!(explain[l.id] || '').trim() || dis} onClick={() => act(l, 'explain', { note: explain[l.id] })} className="bg-fuchsia-800 hover:bg-fuchsia-700 disabled:opacity-40 px-3 py-1.5 rounded-xl font-bold text-xs">EXPLAIN</button>
           {others.length > 0 && <button onClick={() => setCoins(s => { const n = new Set(s); if (n.has(l.id)) n.delete(l.id); else n.add(l.id); return n })} className="text-[11px] text-gray-500 hover:text-gray-300 underline">{coins.has(l.id) ? 'esconder os outros com o mesmo valor' : `+${others.length} outro(s) com o mesmo valor`}</button>}
         </div>
+        {brOpen === l.id && <CrossBookPicker line={{ id: l.id, amount: l.amount, date: l.date }} post={post} onClose={() => setBrOpen(null)} onDone={() => { setBrOpen(null); load() }} />}
         {coins.has(l.id) && others.length > 0 && (
           <div className="mt-1 ml-7 space-y-1">
             {others.map(c => (

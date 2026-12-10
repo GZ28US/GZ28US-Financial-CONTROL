@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { previewUnmatchDeletes, type UnmatchVictim } from '@/lib/bankReconcile.server'
-import { matchCrossBook, crossBookCandidates, releaseCrossBook, autoCrossBook, BrMatchError, CROSS_TABLES } from '@/lib/bankBrMatch.server'
+import { matchCrossBook, crossBookCandidates, releaseCrossBook, autoCrossBook, crossPart, claimTransfers, BrMatchError, CROSS_TABLES } from '@/lib/bankBrMatch.server'
+import { CROSS_KINDS, crossMembersOf } from '@/lib/bankReconcile.server'
 import { pedeConfirmacao, mesmaLista, chavesDe } from '@/lib/bankUndoGate.server'
 import { bankDb } from '@/lib/plaid.server'
 import { requireUser } from '@/lib/auth.server'
@@ -240,6 +241,7 @@ export async function GET(req: NextRequest) {
             if (!ms.length || gone.length) deadPointers.push({ bank_id: l.id, table: MIXED_GROUP, id: l.matched_id, label: (l.merchant || l.name || '') + ' · misto: ' + (ms.length ? gone.map(m => m.table).join(', ') + ' sumiu' : 'sem membros gravados'), amount: Math.abs(num(l.amount)) })
             // A soma é COM SINAL (BL 1.6.1, mixedNet — a régua do match_mixed): o registro do lado oposto da linha desconta (o repasse
             // da Stripe = créditos das credenciais − a tarifa). Soma crua em valor absoluto chamava o casamento líquido certo de VALOR MUDOU.
+            else if (crossMembersOf(l).length) { /* misto com o livro BR: a parte BR é conferida pelo valor gravado na conta corrente (lib/bankBrMatch) */ }
             else { const mn = mixedNet(num(l.amount), ms.map(m => ({ table: m.table, id: m.id, amount: amts.get(m.table + ':' + m.id) || 0 }))); if (!mn.ok) amountDrift.push({ bank_id: l.id, row_id: ms[0].id, bank_amount: Math.abs(num(l.amount)), row_amount: mn.net, label: (l.merchant || l.name || '') + ' · misto ×' + ms.length }) }
             continue
           }
@@ -758,7 +760,18 @@ export async function POST(req: NextRequest) {
       if (Math.abs(amt0) < 0.005) return NextResponse.json({ error: 'linha do banco de valor zero não casa' }, { status: 409 })
       const inflow = amt0 < 0
       if (raw.length < 2 || raw.length > 10) return NextResponse.json({ error: 'casamento misto pede de 2 a 10 registros' }, { status: 400 })
-      const members = raw.map((m: any) => ({ table: tabelaAtual(String(m?.table || '')), id: String(m?.id || '') }))
+      // MODELO ÚNICO (09/12/2026): membro do LIVRO BR ({ table: 'br_expense' | 'br_income' | 'transfer', id }) entra junto com os do US.
+      // A parte BR é validada pela conta corrente (crossPart) e o seu US$ com sinal sai da linha antes da conta dos membros do US.
+      const crossRaw = raw.filter((m: any) => CROSS_KINDS.has(String(m?.table || '')))
+      let cross: { members: any[]; net: number; labels: string[] } = { members: [], net: 0, labels: [] }
+      if (crossRaw.length) {
+        try { cross = await crossPart(db, String(line.id), crossRaw.map((m: any) => String(m.table) + ':' + String(m.id))) }
+        catch (e) { return NextResponse.json({ error: String((e as Error).message || e).slice(0, 300) }, { status: e instanceof BrMatchError ? e.status : 500 }) }
+        if (crossRaw.length === raw.length) return NextResponse.json({ error: 'só fatos do livro BR: use match_br' }, { status: 400 })
+      }
+      const usAmt = Math.round((amt0 - cross.net) * 100) / 100
+      if (crossRaw.length && Math.abs(usAmt) < 0.005) return NextResponse.json({ error: 'a parte BR já dá o valor inteiro da linha — use match_br' }, { status: 400 })
+      const members = raw.filter((m: any) => !CROSS_KINDS.has(String(m?.table || ''))).map((m: any) => ({ table: tabelaAtual(String(m?.table || '')), id: String(m?.id || '') }))
       if (members.some(m => !m.table || !m.id)) return NextResponse.json({ error: 'membro sem table/id' }, { status: 400 })
       const keys = members.map(m => m.table + ':' + m.id)
       if (new Set(keys).size !== keys.length) return NextResponse.json({ error: 'registro repetido na lista de membros' }, { status: 400 })
@@ -768,11 +781,11 @@ export async function POST(req: NextRequest) {
       // misto), não paga pela GZ28BR (renda: não caída na GZ28BR), não espelho de despesa, não datada no futuro, valor não zero, estoque
       // só PURCHASED, invoice só real (não orçamento). O valor sai do pool (absoluto) — nunca do pedido.
       const pool = await candidatePool(db)
-      const found = mixedFromPool(pool, amt0, members)
+      const found = mixedFromPool(pool, crossRaw.length ? usAmt : amt0, members)
       if (found.missing.length) return NextResponse.json({ error: 'registro não é candidato livre (já casado — inclusive como membro de outro misto —, pago pela GZ28BR ou renda caída na GZ28BR, espelho de despesa, datado no futuro, valor zero, estoque não comprado ou invoice orçamento) — recarregue: ' + found.missing.join(', ') }, { status: 409 })
       if (found.both.length) return NextResponse.json({ error: 'registro aparece nos dois lados do pool (entrada e saída) — recarregue: ' + found.both.join(', ') }, { status: 409 })
       const cands = found.cands, mn = found.net
-      const bank = Math.round(Math.abs(amt0) * 100) / 100
+      const bank = Math.round(Math.abs(crossRaw.length ? usAmt : amt0) * 100) / 100
       const dirTxt = inflow ? 'ENTRADA ($' + bank.toFixed(2) + ' que entrou)' : 'SAÍDA ($' + bank.toFixed(2) + ' que saiu)'
       if (!mn.onSide || !(mn.plus > 0.005)) return NextResponse.json({ error: 'a linha do banco é ' + dirTxt + ' e nenhum registro está do lado dela — todos são ' + (inflow ? 'SAÍDA (gasto, ou estorno de renda)' : 'ENTRADA (renda, ou crédito/estorno de gasto)') + '; o lado oposto só desconta, então o misto precisa de pelo menos um registro que ' + (inflow ? 'entrou' : 'saiu') }, { status: 409 })
       if (Math.abs(mn.net - bank) >= 0.011) return NextResponse.json({ error: 'os registros dão, com sinal, +$' + mn.plus.toFixed(2) + (mn.minus ? ' −$' + mn.minus.toFixed(2) : '') + ' = $' + mn.net.toFixed(2) + ' e o banco ' + (inflow ? 'recebeu' : 'cobrou') + ' $' + bank.toFixed(2) + ' — o líquido tem que bater exatamente com o valor da linha' }, { status: 409 })
@@ -821,7 +834,9 @@ export async function POST(req: NextRequest) {
       const short = (c: any, sign: number) => { const seg = String(c.label || '').split(' · '); return (sign < 0 ? '−' : '+') + seg[0] + (seg[1] ? ' ' + seg[1].slice(0, 22) : '') + ' $' + num(c.amount).toFixed(2) }
       const note = (String(body.note || '').trim() || ('MISTO · ' + members.length + ' registros · +' + brl(mn.plus) + (mn.minus ? ' −' + brl(mn.minus) : '') + ' · ' + cands.map((c: any, i: number) => short(c, mn.parts[i].sign)).join(' '))).slice(0, 150)
       const cnd = { table: MIXED_GROUP, id: String(line.id), members }
-      try { await writeMatch(db, line, cnd, { matched_members: members, matched_note: note, match_engine: null, match_batch: null, match_rule: null, reviewed_at: new Date().toISOString() }, pre) }
+      const allMembers = [...members, ...cross.members]
+      const note2 = cross.members.length ? (note + ' · LIVRO BR ' + cross.net.toFixed(2) + ' (' + cross.labels.join(' + ') + ')').slice(0, 300) : note
+      try { await writeMatch(db, line, cnd, { matched_members: allMembers, matched_note: note2, match_engine: null, match_batch: null, match_rule: null, reviewed_at: new Date().toISOString() }, pre) }
       catch (e) {
         // Só devolve o elo se o casamento NÃO pegou (relê a linha); releitura que falha não prova nada — nada é revertido às cegas.
         const { data: now0, error: rErr } = await db.from('bank_transactions').select('match_status, matched_table, matched_id, matched_members').eq('id', line.id).maybeSingle()
@@ -833,6 +848,11 @@ export async function POST(req: NextRequest) {
         if (!landed) await rollback()
         const msg = String((e as Error).message || e)
         return NextResponse.json({ error: msg.slice(0, 200), needs_migration: MIGRATION_RE.test(msg) }, { status: 409 })
+      }
+      if (!(await claimTransfers(db, String(line.id), cross.members.filter((m: any) => m.table === 'transfer').map((m: any) => m.id)))) {
+        await writeUnmatch(db, { ...line, match_status: 'MATCHED', matched_table: MIXED_GROUP, matched_id: line.id, matched_members: allMembers }, [], { refuse: false, approved: [] }).catch(() => undefined)
+        await rollback()
+        return NextResponse.json({ error: 'remessa já presa a outra linha do banco — nada foi casado' }, { status: 409 })
       }
       const parts = mn.parts.map((p, i) => (i ? (p.sign > 0 ? ' + ' : ' − ') : (p.sign > 0 ? '' : '−')) + p.table + ' $' + p.amount.toFixed(2)).join('')
       await db.from('data_fixes').insert({ check_key: 'bank-reconcile', table_name: 'bank_transactions', row_id: line.id, field: 'match_status', old_value: String(line.match_status), new_value: 'MATCHED', label: ('MISTO · ' + line.date + ' · ' + (line.merchant || line.name || '') + ' · $' + bank.toFixed(2) + ' = ' + parts).slice(0, 200) }).then(() => undefined, () => undefined)
@@ -1549,7 +1569,7 @@ export async function POST(req: NextRequest) {
       if (victims.length && !mesmaLista(body.confirm_delete, victims)) return pedeConfirmacao(victims, chavesDe(victims))
       await writeUnmatch(db, line, changed, { unlearn: true, refuse: true, approved: victims }); status = 'NEW'
       // Casamento entre livros / remessa: a remessa que esta linha provava volta a ARRIVED (lib/bankBrMatch.server.ts)
-      if ([...CROSS_TABLES, 'intercompany_transfers'].includes(String(line.matched_table))) await releaseCrossBook(db, String(line.id))
+      if ([...CROSS_TABLES, 'intercompany_transfers', MIXED_GROUP].includes(String(line.matched_table))) await releaseCrossBook(db, String(line.id))
       await logMatchEvent(db, line, 'UNMATCH', {})
     } else if (action === 'rematch') {
       // TROCAR (Data Checker · DUPLA): desfaz o lançamento do motor e casa a linha

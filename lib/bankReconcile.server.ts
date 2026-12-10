@@ -79,9 +79,17 @@ export const MIXED_IN_TABLES = new Set(['invoice_incomes', INVENTORY_SALES])
 // match_mixed e do RESTAURAR DIÁRIO: a direção da linha não escolhe mais a tabela, só o SINAL de cada membro (mixedNet).
 export const mixable = (t: string) => MIXED_TABLES.has(t) || MIXED_IN_TABLES.has(t)
 // Os membros de uma linha mista, com o nome de tabela de HOJE (JSON gravado — mesma cautela do backfill; ver lib/tableRenames).
+// MODELO ÚNICO (09/12/2026): a linha mista pode levar também FATOS DO LIVRO BR (lib/bankBrMatch.server.ts) — 'br_expense' | 'br_income' |
+// 'transfer'. Eles não são registros deste banco: mixedMembers devolve só os do app US (todo leitor que vai ao banco US continua igual) e
+// crossMembersOf devolve os do livro BR, com o US$ com sinal gravado no casamento.
+export const CROSS_KINDS = new Set(['br_expense', 'br_income', 'transfer'])
+export function crossMembersOf(line: any): { table: string; id: string; usd: number }[] {
+  if (!line || !Array.isArray(line.matched_members)) return []
+  return line.matched_members.filter((m: any) => m && CROSS_KINDS.has(String(m.table)) && m.id).map((m: any) => ({ table: String(m.table), id: String(m.id), usd: num(m.usd) }))
+}
 export function mixedMembers(line: any): Member[] {
   if (!line || line.matched_table !== MIXED_GROUP || !Array.isArray(line.matched_members)) return []
-  return line.matched_members.filter((m: any) => m && m.table && m.id).map((m: any) => ({ table: tabelaAtual(String(m.table)), id: String(m.id) }))
+  return line.matched_members.filter((m: any) => m && m.table && m.id && !CROSS_KINDS.has(String(m.table))).map((m: any) => ({ table: tabelaAtual(String(m.table)), id: String(m.id) }))
 }
 // 'tabela:id' que a linha aponta: o ponteiro e, na linha mista, cada membro. Quem monta `taken`/`pointed` usa isto.
 export function pointerKeys(line: any): string[] {

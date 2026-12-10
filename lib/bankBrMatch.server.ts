@@ -25,7 +25,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { intercompanyLedger, type Ledger, type LedgerEntry } from '@/lib/intercompanyLedger.server'
 import { crossingDbs } from '@/lib/crossingBalance.server'
-import { fetchBankLines, logMatchEvent } from '@/lib/bankReconcile.server'
+import { fetchBankLines, logMatchEvent, MIXED_GROUP, crossMembersOf } from '@/lib/bankReconcile.server'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export const BR_EXPENSE = 'br_expense'
@@ -65,12 +65,13 @@ function candidatesOf(ledger: Ledger): Map<string, CrossCandidate> {
 
 // Membros já presos a uma linha viva do banco (os dois formatos gravados) + remessas já casadas pelo robô.
 async function busyKeys(db: SupabaseClient, ledger: Ledger, exceptBankId?: string): Promise<Set<string>> {
-  const taken = await fetchBankLines(db as any, 'id, matched_table, matched_id', (q: any) => q.in('matched_table', [...CROSS_TABLES, 'intercompany_transfers']).neq('match_status', 'REMOVED'))
+  const taken = await fetchBankLines(db as any, 'id, matched_table, matched_id', (q: any) => q.in('matched_table', [...CROSS_TABLES, 'intercompany_transfers', MIXED_GROUP]).neq('match_status', 'REMOVED'))
   const busy = new Set<string>()
   for (const t of taken) {
     if (exceptBankId && String(t.id) === exceptBankId) continue
     if (t.matched_table === BR_EXPENSE) busy.add('br_expense:' + t.matched_id)
     else if (t.matched_table === 'intercompany_transfers') busy.add('transfer:' + t.matched_id)
+    else if (t.matched_table === MIXED_GROUP) for (const m of crossMembersOf(t)) busy.add(m.table + ':' + m.id)
     else for (const m of (Array.isArray(t.matched_members) ? t.matched_members : [])) busy.add(String(m?.table || BR_EXPENSE) + ':' + String(m?.id || ''))
   }
   for (const tr of ledger.transfers) if (tr.bank_transaction_id && tr.bank_transaction_id !== exceptBankId) busy.add('transfer:' + tr.id)
@@ -140,6 +141,29 @@ export async function matchCrossBook(db: SupabaseClient, bankId: string, rawKeys
     label: (`CASOU ENTRE LIVROS${opts.engine ? ' (robô)' : ''} · ${line.date} ${line.merchant || line.name || ''} US$ ${amt.toFixed(2)} → ` + picked.map(c => c.label).join(' + ')).slice(0, 200) }).then(() => undefined, () => undefined)
   return { ok: true, status: 'MATCHED', matched_table: patch.matched_table, matched_id: patch.matched_id, members }
 }
+// MISTO COM O LIVRO BR (09/12/2026): a parte BR de uma cobrança que também leva linha do app US. Valida os fatos (conta corrente, livres)
+// e devolve os membros com o US$ COM SINAL; a rota soma com os membros do US no match_mixed. Nada é gravado aqui.
+export async function crossPart(db: SupabaseClient, bankId: string, rawKeys: unknown[]) {
+  const keys = [...new Set((rawKeys || []).map(toKey).filter(Boolean))]
+  if (!keys.length) return { members: [] as CrossMember[], net: 0, labels: [] as string[] }
+  const ledger = await intercompanyLedger(crossingDbs())
+  const cands = candidatesOf(ledger)
+  const missing = keys.filter(k => !cands.has(k))
+  if (missing.length) throw new BrMatchError(`fora da conta corrente BR↔US: ${missing.join(', ')}`)
+  const busy = await busyKeys(db, ledger, bankId)
+  const dup = keys.filter(k => busy.has(k))
+  if (dup.length) throw new BrMatchError(`já casada com outra linha do banco: ${dup.join(', ')}`)
+  const picked = keys.map(k => cands.get(k)!)
+  return { members: picked.map(c => ({ table: c.table, id: c.id, usd: c.usd, src: c.src })), net: r2(picked.reduce((s, c) => s + c.usd, 0)), labels: picked.map(c => c.label) }
+}
+// Remessa dentro de casamento (simples ou misto): a marca do robô de remessas. Devolve false se alguma já estava presa a outra linha.
+export async function claimTransfers(db: SupabaseClient, bankId: string, ids: string[]): Promise<boolean> {
+  if (!ids.length) return true
+  const { data, error } = await db.from('intercompany_transfers').update({ bank_transaction_id: bankId, status: 'RECONCILED', updated_at: new Date().toISOString() }).in('id', ids).is('bank_transaction_id', null).select('id')
+  if (error || (data || []).length !== ids.length) { await releaseCrossBook(db, bankId); return false }
+  return true
+}
+
 // O nome de 03/12 continua valendo (a rota e as outras sessões o chamam).
 export const matchBrExpenses = matchCrossBook
 
@@ -171,6 +195,39 @@ export async function autoCrossBook(db: SupabaseClient, opts: { gravar?: boolean
     }
     free.splice(free.indexOf(c), 1)
     out.casadas.push({ bank_id: String(l.id), key: c.key, usd: c.usd, label: c.label })
+  }
+  return out
+}
+
+// ── SAÚDE DOS ELOS (09/12/2026): casamento entre livros apontando para fato que sumiu do livro BR, saiu da conta corrente (estornado,
+// virou PAID BY outro) ou mudou de valor. A conta é refeita do zero contra o livro; nada é escrito — o DESFAZER é decisão de gente.
+export async function crossBookHealth(db: SupabaseClient, opts: { ledger?: Ledger } = {}) {
+  const ledger = opts.ledger || await intercompanyLedger(crossingDbs())
+  const cands = candidatesOf(ledger)
+  const lines = await fetchBankLines(db as any, 'id, date, amount, name, merchant, matched_table, matched_id', (q: any) => q.eq('match_status', 'MATCHED').in('matched_table', [...CROSS_TABLES, MIXED_GROUP]))
+  const broken: { bank_id: string; date: string; amount: number; name: string; key: string; why: string; recorded: number | null; now: number | null }[] = []
+  for (const l of lines) {
+    const mem: { table: string; id: string; usd: number | null }[] = l.matched_table === BR_EXPENSE ? [{ table: BR_EXPENSE, id: String(l.matched_id), usd: null }] : crossMembersOf(l).map(m => ({ ...m, usd: m.usd }))
+    for (const m of mem) {
+      const key = m.table + ':' + m.id, c = cands.get(key)
+      const base = { bank_id: String(l.id), date: String(l.date), amount: num(l.amount), name: String(l.merchant || l.name || ''), key, recorded: m.usd }
+      if (!c) broken.push({ ...base, why: 'o fato não está mais na conta corrente (apagado, estornado ou mudou de pagador)', now: null })
+      else if (m.usd != null && Math.abs(c.usd - m.usd) >= 0.011) broken.push({ ...base, why: 'o valor no livro BR mudou', now: c.usd })
+      else if (m.usd == null && Math.abs(c.usd - num(l.amount)) >= 0.011) broken.push({ ...base, why: 'o valor no livro BR não bate mais com a linha', now: c.usd })
+    }
+  }
+  return { checked: lines.length, broken }
+}
+
+// ── O OUTRO LADO VÊ (09/12/2026, «casados nos 2 apps»): para cada fato do livro BR, a linha da Regions que o casou. Lido pelo app BR.
+export async function crossBookLinks(db: SupabaseClient) {
+  const lines = await fetchBankLines(db as any, 'id, date, amount, name, merchant, matched_table, matched_id, reviewed_at', (q: any) => q.eq('match_status', 'MATCHED').in('matched_table', [...CROSS_TABLES, MIXED_GROUP, 'intercompany_transfers']))
+  const out: Record<string, { bank_id: string; date: string; amount: number; name: string; matched_at: string | null; usd: number | null }> = {}
+  for (const l of lines) {
+    const info = { bank_id: String(l.id), date: String(l.date), amount: num(l.amount), name: String(l.merchant || l.name || ''), matched_at: l.reviewed_at || null }
+    if (l.matched_table === BR_EXPENSE) out[String(l.matched_id)] = { ...info, usd: num(l.amount) }
+    else if (l.matched_table === 'intercompany_transfers') out['transfer:' + l.matched_id] = { ...info, usd: null }
+    else for (const m of crossMembersOf(l)) out[m.table === 'transfer' ? 'transfer:' + m.id : m.id] = { ...info, usd: m.usd }
   }
   return out
 }
