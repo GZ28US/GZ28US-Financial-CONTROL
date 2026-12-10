@@ -736,16 +736,20 @@ export function ledgerTotals(d: FinData) {
 // é uma data de conclusão DERIVÁVEL. Hierarquia: conclusion_date explícita
 // (verdade do trabalho, capturada pela trava do fechamento) > delivery_date >
 // último income. Invoice aberto não tem data mesmo: é WIP sob D2.
+// ONLINE (REALTIME) conta também (Márcio, 10/12/2026: «invoice online tem que contar também»): mesma hierarquia da CLOSED;
+// sem conclusão, entrega nem income, cai na data da própria invoice (contratação > entrada). INCOMPLETE continua sem data (fica fora).
 export function recognitionDate(d: FinData, inv: any): string | null {
+  if (inv.live_status !== 'CLOSED' && inv.live_status !== 'REALTIME') return null
   if (inv.conclusion_date) return inv.conclusion_date
   if (inv.delivery_date) return inv.delivery_date
-  if (inv.live_status !== 'CLOSED') return null
   let last = ''
   for (const p of d.payments) if (p.invoice_id === inv.id) {
     const dt = p.paid_at ? String(p.paid_at).slice(0, 10) : (p.payment_date || '')
     if (dt && dt > last) last = dt
   }
-  return last || null
+  if (last) return last
+  if (inv.live_status === 'REALTIME') return String(inv.hiring_date || inv.entry_date || '').slice(0, 10) || null
+  return null
 }
 
 // Sem data de pagamento = ainda devido (vira Fornecedores a Pagar no Balanço).

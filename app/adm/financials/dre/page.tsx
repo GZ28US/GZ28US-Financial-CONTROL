@@ -232,8 +232,7 @@ export default function DrePage() {
       const rscope2 = rideScope(d, inv)
       if (rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT') continue
       const rd = recognitionDate(d, inv)
-      if (!rd) { if (inv.live_status === 'CLOSED') noDate++; else openJobs++; continue }
-      if (inv.live_status !== 'CLOSED') { openJobs++; continue }
+      if (!rd) { if (inv.live_status === 'CLOSED' || inv.live_status === 'REALTIME') noDate++; else openJobs++; continue }   // ONLINE conta como CLOSED (Márcio 10/12/2026); INCOMPLETE = WIP, fora
       const t = invoiceTotals(d, inv)
       const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null
       const carP = off ? d.invParts.filter((p: any) => p.invoice_id === inv.id && isCarLine(p.description, (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), nick)).reduce((s3: number, p: any) => s3 + (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), 0) : 0
