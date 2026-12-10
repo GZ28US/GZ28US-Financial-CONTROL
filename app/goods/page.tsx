@@ -330,9 +330,10 @@ export default function GoodsPage() {
         spec: [r.year, r.brand || r.manufacturer, r.model, r.version].filter(Boolean).join(' '),
         vin: r.vin || null, plate: r.plate || null,
         scope: r.title_scope, titleTransferred: !!r.title_transferred, titleNotes: r.title_notes || null,
+        soldAt: r.sold_at || null, soldTo: r.sold_to || null,
         expenses: ex, total: ex.reduce((s, e) => s + fleetLine(e), 0),
       }
-    }).sort((a: FleetCar, b: FleetCar) => b.total - a.total)
+    }).sort((a: FleetCar, b: FleetCar) => (Number(!!(a as any).soldAt) - Number(!!(b as any).soldAt)) || (b.total - a.total))   // vendido vai pro fim
     setFleet(cars)
     return cars
   }
@@ -1091,6 +1092,7 @@ export default function GoodsPage() {
                       <h2 className="text-2xl font-bold">{car.name || car.code}</h2>
                       <span className="px-3 py-1 rounded-full text-xs font-bold bg-gray-700 text-gray-200">{car.code}{(car as any).pinned ? ' 📌' : ''}</span>
                       <span className={`px-3 py-1 rounded-full text-xs font-bold ${car.scope === 'OWN' ? 'bg-blue-900 text-blue-200' : 'bg-teal-900 text-teal-200'}`}>{carDestiny(car.scope)?.badge || car.scope}</span>
+                      {(car as any).soldAt && <span className="px-3 py-1 rounded-full text-xs font-bold bg-red-900 text-red-200">SOLD {String((car as any).soldAt).split('-').reverse().join('/')}{(car as any).soldTo ? ` → ${(car as any).soldTo}` : ''}</span>}
                       {car.titleTransferred
                         ? <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-900 text-green-200">TÍTULO OK</span>
                         : <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-900 text-amber-200">TÍTULO PENDENTE</span>}

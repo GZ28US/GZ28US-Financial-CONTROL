@@ -1,3 +1,4 @@
+import { isTradeIncome, isTradeExpense } from '@/lib/trade'
 import { NextRequest, NextResponse } from 'next/server'
 import { streamDb, sendStreamWhatsApp } from '@/lib/stream.server'
 import { cronOk, readKeyOk } from '@/lib/apiAuth.server'
@@ -57,9 +58,9 @@ export async function GET(req: NextRequest) {
   const testInv = new Set(((testLinks || []) as any[]).map(l => l.invoice_id))
   const isTest = (e: any) => testInv.has(e.invoice_id)
   const { data: payRaw } = await db.from('invoice_incomes')
-    .select('amount, paid_at, mirror_expense_id, invoice_id, invoices(invoice_code, is_quote)')
+    .select('amount, paid_at, source, mirror_expense_id, invoice_id, invoices(invoice_code, is_quote)')
     .gte('paid_at', since)
-  const pay = ((payRaw || []) as any[]).filter((p) => p.paid_at && !p.mirror_expense_id && !isQuote(p) && !isTest(p))
+  const pay = ((payRaw || []) as any[]).filter((p) => p.paid_at && !p.mirror_expense_id && !isTradeIncome(p) && !isQuote(p) && !isTest(p))
   const inTotal = pay.reduce((s, p: any) => s + (Number(p.amount) || 0), 0)
 
   // ── MONEY OUT — everything PAID in the window (by payment date).
@@ -69,9 +70,9 @@ export async function GET(req: NextRequest) {
   // ninguém ler o balde como custo de carro.
   const isBucket = (e: any) => e.invoices?.origin === 'BUCKET'
   const { data: paidExpRaw } = await db.from('invoice_expenses')
-    .select('item, price, invoices(invoice_code, origin, is_quote)')
+    .select('item, price, trade_income_id, invoices(invoice_code, origin, is_quote)')
     .gte('payment_date', sinceDay)
-  const paidExp = ((paidExpRaw || []) as any[]).filter((e) => !isQuote(e))
+  const paidExp = ((paidExpRaw || []) as any[]).filter((e) => !isQuote(e) && !isTradeExpense(e))   // troca não é caixa (lib/trade.ts)
   const { data: paidFix } = await db.from('fixed_cost_expenses')
     .select('amount, fixed_cost_suppliers(description, cost_type)')
     .gte('payment_date', sinceDay)

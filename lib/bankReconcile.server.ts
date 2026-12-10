@@ -1,3 +1,4 @@
+import { isTradeIncome, isTradeExpense } from './trade'
 import { classifyInput } from './inputsCategory'
 import { tabelaAtual, nomesHistoricos } from './tableRenames'
 // PAID TO escondido (onda 10, 14/set/2026): toda linha que o motor CRIA nasce com ele GZ28US
@@ -274,7 +275,7 @@ export async function candidatePool(db: any): Promise<Pool> {
   const [invExp, fixed, suppliers, expenses, goods, goodExp, inputs, inventory, payments, invoices, rides, clients, capital, finEv, financing, matched, invSales] = await Promise.all([
     // sempre o último do Promise.all (lido pelo nome na desestruturação): a venda avulsa do estoque, as duas pernas
 
-    fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, payment_date, expense_date, purchase_group, paid_from'),
+    fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, payment_date, expense_date, purchase_group, paid_from, trade_income_id'),
     fetchAll(db, 'fixed_cost_expenses', 'id, supplier_id, description, amount, payment_date, expense_date, paid_from, bank_transaction_id'),
     fetchAll(db, 'fixed_cost_suppliers', 'id, company, description, cost_type'),
     expensesRows(db),
@@ -335,7 +336,7 @@ const brPaid = (r: any) => ['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(S
   const memberFree = (r: any) => !(r.purchase_group && takenGroups.has(r.purchase_group))
   const grp = (r: any) => (r.purchase_group as string) || null
 
-  for (const e of invExp) { if (!realInvoice(e.invoice_id) || brPaid(e) || !memberFree(e)) continue
+  for (const e of invExp) { if (!realInvoice(e.invoice_id) || brPaid(e) || !memberFree(e) || isTradeExpense(e)) continue   // troca: paga com carro, nunca passa no banco
     // Fricção do Márcio (26/ago): era a ÚNICA origem sem selo — começava direto
     // no código da invoice e virava adivinhação. EXPENSE, espelho do INCOME.
     push(out, { table: 'invoice_expenses', id: e.id, group: grp(e), label: `EXPENSE · ${invLabel(e.invoice_id)} · ${e.item || ''}${e.supplier ? ' · ' + e.supplier : ''}`, date: e.payment_date || e.expense_date || null, amount: num(e.price) * (num(e.quantity) || 1) + num(e.tax) + num(e.extra), undated: !okDate(e.payment_date), href: invHref(e.invoice_id), detail: `DESPESA da invoice ${invLabel(e.invoice_id)} · ${num(e.price)}×${num(e.quantity) || 1}${num(e.tax) ? ' + tax ' + num(e.tax) : ''}${num(e.extra) ? ' + extra ' + num(e.extra) : ''} · ${dts(e.payment_date, e.expense_date, 'lançada')}` }) }
@@ -381,7 +382,7 @@ const brPaid = (r: any) => ['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(S
   // Renda sai da fila só pelo PAID TO (caiu na GZ28BR): renda não tem PAID FROM, e a coluna sai do banco na onda 9.
   // Era brPaid(p), que olha paid_from também — mas o select acima nunca trouxe paid_from de renda, então a leitura
   // já era só do paid_to; agora o código diz o que faz.
-  for (const p of payments) { if (!realInvoice(p.invoice_id) || isBR(p.paid_to) || p.mirror_expense_id) continue
+  for (const p of payments) { if (!realInvoice(p.invoice_id) || isBR(p.paid_to) || p.mirror_expense_id || isTradeIncome(p)) continue
     push(inn, { table: 'invoice_incomes', id: p.id, label: `INCOME · ${invLabel(p.invoice_id)}${invClient(p.invoice_id) ? ' · ' + invClient(p.invoice_id) : ''}${p.description ? ' · ' + p.description : ''}${p.source ? ' · ' + p.source : ''}`, date: p.paid_at ? String(p.paid_at).slice(0, 10) : (p.payment_date || null), amount: num(p.amount), undated: !p.paid_at, href: invHref(p.invoice_id), detail: `RECEBIMENTO da invoice ${invLabel(p.invoice_id)} · cliente ${invClient(p.invoice_id) || '—'} · ${p.paid_at ? 'baixado ' + String(p.paid_at).slice(0, 10) : 'previsto ' + (p.payment_date || '—') + ' · SEM baixa'}${p.source ? ' · via ' + p.source : ''}` }) }
   // PART CUSTO / KIT CUSTO SAÍRAM DO POOL (BL 1.5.0, 10/set/2026). invoice_items.base_cost é campo de EXIBIÇÃO (lib/financials:
   // «fonte de custo é SEMPRE invoice_expenses»): o banco paga a despesa, nunca a peça vendida. Como candidato, o custo da peça

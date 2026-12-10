@@ -81,6 +81,9 @@ export default function EditRidePage() {
   // EXPORTED = embarcou, fim do ciclo. Num GZ28 EXPORT o carro sai do nome
   // da GZ28US e vira ride da GZ28BR; o custo do job sai do WIP do Balanço.
   const [exported, setExported] = useState(false)
+  // SOLD (09/12/2026): carro DA CASA vendido ou entregue em troca. Sai da frota ativa; a história fica (lei: nada se apaga).
+  const [soldAt, setSoldAt] = useState('')
+  const [soldTo, setSoldTo] = useState('')
   const [insCompany, setInsCompany] = useState('')
   const [insPolicy, setInsPolicy] = useState('')
   const [insExpiry, setInsExpiry] = useState('')
@@ -135,6 +138,8 @@ export default function EditRidePage() {
     setTitleScope(r.title_scope || '')
     setAdmissionMileage(r.admission_mileage != null ? String(r.admission_mileage) : '')
     setExported(!!r.exported)
+    setSoldAt(r.sold_at || '')
+    setSoldTo(r.sold_to || '')
     setTitleTransferred(!!r.title_transferred)
     setInsCompany(r.insurance_company || '')
     setInsPolicy(r.insurance_policy || '')
@@ -348,6 +353,8 @@ export default function EditRidePage() {
       title_notes: titleNotes || null,
       admission_mileage: admissionMileage !== '' ? (parseFloat(admissionMileage) || 0) : null,
       exported,
+      sold_at: (titleScope === 'OWN' || titleScope === 'TOOL') && soldAt ? soldAt : null,
+      sold_to: (titleScope === 'OWN' || titleScope === 'TOOL') && soldAt ? (soldTo.trim() || null) : null,
     }).eq('id', rideId)
 
     if (error) { setSaving(false); alert(error.message); return }
@@ -574,6 +581,17 @@ export default function EditRidePage() {
               {exported && titleScope === 'CLIENT' && (
                 <p className="mt-2 text-sky-300">Embarcado pela exportadora terceira — ciclo na GZ28US encerrado.</p>
               )}
+            </div>
+          )}
+
+          {(titleScope === 'OWN' || titleScope === 'TOOL') && (
+            <div className="mt-4">
+              <div className="text-lg font-bold">SOLD — este carro da casa foi vendido ou entregue em troca</div>
+              <div className="flex flex-wrap gap-3 mt-2">
+                <input type="date" value={soldAt} onChange={(e) => setSoldAt(e.target.value)} className="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2" />
+                <input value={soldTo} onChange={(e) => setSoldTo(e.target.value)} placeholder="Sold to (buyer / dealer)" className="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 flex-1 min-w-[220px]" />
+              </div>
+              {soldAt && <p className="mt-2 text-sky-300">Fora da frota ativa desde {soldAt.split('-').reverse().join('/')}. A história e as invoices do carro continuam aqui.</p>}
             </div>
           )}
 

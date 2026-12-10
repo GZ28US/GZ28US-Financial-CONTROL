@@ -7,6 +7,7 @@
 //
 // Fonte de custo é SEMPRE invoice_expenses — invoice_items.base_cost é campo de
 // exibição (espelha o preço de venda nos car deals) e não entra em conta nenhuma.
+import { isTradeIncome, isTradeExpense } from './trade'
 import { supabase } from '@/lib/supabase'
 import { docMoneyFor, primeApproved } from '@/lib/money'
 import { foraDoDinheiro } from '@/lib/estorno'
@@ -126,7 +127,7 @@ export async function loadFinancials(opts: { withFixes?: boolean } = {}): Promis
     // a derruba no banco. Está preenchida em 0 de 220 linhas (medido) — o corte
     // abaixo continua de pé só pra nenhuma linha teimosa virar caixa.
     fetchAll('invoice_incomes', 'id, invoice_id, amount, payment_date, paid_at, source, paid_to, description, mirror_expense_id'),
-    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status'),
+    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status, trade_income_id'),
     // base_tributavel é a base do imposto e do desconto (coluna GERADA, o Postgres
     // calcula). O paid_from do ITEM sai do select: ele só existia pra zerar a linha
     // do cliente, e sem CLIENT no app US a coluna é vazia nas 804 linhas (medido) —
@@ -435,6 +436,8 @@ export function buildCashEvents(d: FinData): CashEvent[] {
     // enquanto a coluna existir no banco, porque uma linha teimosa virando caixa
     // seria receita inventada. A marca sempre foi o ELO, nunca `paid_from`.
     if (p.mirror_expense_id) continue
+    // TROCA NÃO É CAIXA (09/12/2026): renda recebida em carro (source TRADE) — lib/trade.ts.
+    if (isTradeIncome(p)) continue
     const m = invoiceMeta(d, p.invoice_id)
     // Data do caixa é o RECEBIMENTO (paid_at); payment_date é só o agendado.
     const cashDate = String(p.paid_at).slice(0, 10)
@@ -465,6 +468,8 @@ export function buildCashEvents(d: FinData): CashEvent[] {
   }
   // Fornecedores de projeto (inclui compra de carro — separação é papo do DRE/D3).
   for (const e of d.invExpenses) {
+    // TROCA NÃO É CAIXA (09/12/2026): despesa paga com carro (elo trade_income_id) — lib/trade.ts.
+    if (isTradeExpense(e)) continue
     const m = invoiceMeta(d, e.invoice_id)
     const car = isCarLine(e.item, expLine(e), invNickname(d, e.invoice_id))
     push(e.payment_date, 'OPER', car ? 'CAR_BUY' : 'JOB_COST', -expLine(e), m.code,

@@ -19,6 +19,7 @@
 //     do ELO SOLTO / PONTEIRO MORTO do AUTO-LINK, não deste card (na mesma medição: 0 elos mortos — bank_transaction_id do custo fixo e da folha, order_number bank: dos 159 insumos).
 // Quem filtra orçamento e o balde A ATRIBUIR é o loader (lib/financials: invExpenses e payments só de invoice real).
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { isTradeIncome, isTradeExpense } from './trade'
 import { PAYER_RULE, HOUSE_PAYER } from './payerRule'
 import { isBR } from '@/lib/books'
 import { isPartnerCode } from '@/lib/partners'
@@ -96,6 +97,8 @@ export function paidNoBank(inp: PnbInput): PnbRow[] {
     if (income && !inp.inLines) continue
     for (const r of inp.rows[table] || []) {
       if (income ? (!r.paid_at || r.mirror_expense_id) : !r.payment_date) continue
+      // TROCA (09/12/2026): paga/recebida em carro — nunca vai ter linha no banco (lib/trade.ts)
+      if (income ? isTradeIncome(r) : isTradeExpense(r)) continue
       if (table === 'inventory' && r.source_type !== 'PURCHASED') continue   // estoque DOADO não foi comprado
       const date = income ? orlandoDay(r.paid_at) : String(r.payment_date).slice(0, 10)
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < inp.from || date > inp.until) continue
