@@ -88,7 +88,11 @@ export default function BalancePage() {
         else if (bal > 0) ar += bal; else advances += -bal
         if (t.flTax > 0 && !inv.fl_tax_expense_date) flPayable += t.flTax
       }
-      if (scope === 'OWN') fleetOwn += t.cost
+      // VENDIDO (09/12/2026, rides.sold_at): o carro saiu do Imobilizado — o custo dele não conta mais aqui (o resultado da venda
+      // está no DRE). Continua sem gerar A/R nem WIP.
+      const sold = !!(inv.ride_id && (d.rides.get(inv.ride_id) as any)?.sold_at) && (scope === 'OWN' || scope === 'TOOL')
+      if (sold) { /* fora do ativo */ }
+      else if (scope === 'OWN') fleetOwn += t.cost
       else if (scope === 'TOOL') fleetTool += t.cost
       else if (scope === 'PART_OUT') donorCost += t.cost
       // Carro EXPORTED embarcou: trabalho entregue, custo não é mais obra
@@ -103,7 +107,7 @@ export default function BalancePage() {
     // G4 (25/ago): a frota entra LÍQUIDA de depreciação — o bruto virou custo
     // consumido; MONUMENTO e RESERVA seguem ao custo (a classe decide no motor).
     const fdep = fleetDepreciation(d)
-    const depOwn = fdep?.own || 0, depTool = fdep?.tool || 0
+    const depOwn = (fdep?.own || 0) - (fdep?.soldOwn || 0), depTool = (fdep?.tool || 0) - (fdep?.soldTool || 0)   // sem a depreciação dos vendidos
     fleetOwn = Math.max(0, fleetOwn - depOwn)
     fleetTool = Math.max(0, fleetTool - depTool)
 

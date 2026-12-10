@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
+import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, fleetSales, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
@@ -123,6 +123,9 @@ export default function DrePage() {
   // da oficina nas duas visões. COMPLETO = como sempre foi.
   // G4: depreciação viva da frota (null até a migration rodar).
   const dep = useMemo(() => (d ? fleetDepreciation(d) : null), [d])
+  // VENDA DE CARRO DA FROTA (09/12/2026): o que entrou pela venda − o valor de livro. lib/financials fleetSales.
+  const sales = useMemo(() => (d ? fleetSales(d) : []), [d])
+  const saleGain = sales.reduce((s, x) => s + x.gain, 0)
 
   const v = useMemo(() => {
     if (!m) return null
@@ -138,9 +141,9 @@ export default function DrePage() {
     const liquida = brutaTotal - discount - flTax
     const lucroBruto = liquida - cost - m.bucket   // compras a atribuir descontam aqui (ebitda/resultado seguem)
     const ebitda = lucroBruto - m.opex
-    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0)
+    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) + saleGain
     return { parts, flTax, discount, cost, brutaTotal, liquida, lucroBruto, ebitda, resultado, margemPct: liquida ? (lucroBruto / liquida * 100).toFixed(1) + '%' : '—' }
-  }, [m, scope, dep])
+  }, [m, scope, dep, saleGain])
 
   // DRILL (João, 26/ago): o que compõe cada linha, com valor por somador.
   const comp = useMemo((): Record<string, { label: string; amount: number; href?: string }[]> => {
@@ -257,6 +260,8 @@ export default function DrePage() {
     for (const g of d.goods) if (qtyLine(g) < CAP_FLOOR) add('TOOLS', g.purchase_date || g.payment_date, qtyLine(g))
     for (const g of d.goodExpenses) if ((parseFloat(g.amount) || 0) < CAP_FLOOR) add('TOOLS', g.expense_date || g.payment_date, parseFloat(g.amount) || 0)
     for (const e of (d.financingEvents || [])) if (e.kind === 'INTEREST') add('JUROS', e.event_date, parseFloat(e.amount) || 0)
+    // Venda de carro da frota, no período da venda. Esta visão é EX-depreciação: aqui entra venda − CUSTO.
+    for (const s of fleetSales(d)) add('FLEETSALE', s.soldAt, s.proceeds - s.cost)
     const periods = mode === 'ANO'
       ? Object.values(acc).flatMap(o => Object.keys(o)).filter((v2, i, a2) => a2.indexOf(v2) === i).sort()
       : mode === 'MES' ? Array.from({ length: 12 }, (_, i) => pYear + '-' + String(i + 1).padStart(2, '0'))
@@ -290,6 +295,7 @@ export default function DrePage() {
       { cells: ['EBITDA', usd(v.ebitda)], bold: true },
       { cells: ['(−) Depreciação da frota', dep === null ? 'rode MIGRATION_g4_fleet.sql' : usd(-dep.accum)] },
       { cells: ['(−) Resultado financeiro (juros)', m.juros === null ? 'sem lançamento (LEDGERS)' : usd(-m.juros)] },
+      ...(sales.length ? [{ cells: ['(±) Venda de carro da frota (venda − valor de livro)', usd(saleGain)] }] : []),
       { cells: ['RESULTADO ACUMULADO', usd(v.resultado)], bold: true },
     ]
     if (scope === 'OFICINA') rows.push({ cells: ['FORA DESTA VISÃO — carros (export): faturado', usd(m.carRev) + ' · custo ' + usd(m.carCost)] })
@@ -398,7 +404,8 @@ export default function DrePage() {
           { label: '(−) Não classificado', get: p2 => -val('UNCLASS', p2), neg: true },
           { label: 'EBITDA', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0), bold: true },
           { label: '(−) Juros', get: p2 => -val('JUROS', p2), neg: true },
-          { label: 'RESULTADO (ex-depreciação)', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0) - val('JUROS', p2), bold: true },
+          { label: '(±) Venda de carro da frota (venda − custo)', get: p2 => val('FLEETSALE', p2) },
+          { label: 'RESULTADO (ex-depreciação)', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0) - val('JUROS', p2) + val('FLEETSALE', p2), bold: true },
         ]
         const lbl = (p2: string) => mode === 'MES' ? ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'][Number(p2.slice(5, 7)) - 1] : p2
         return (
@@ -503,6 +510,8 @@ export default function DrePage() {
           <Row label="(−) Depreciação da frota" value={dep === null ? null : -dep.accum} sub k="dep"
             note={dep === null ? 'rode MIGRATION_g4_fleet.sql e classifique a frota' : 'linear por linha de custo, da data de cada gasto · DESENVOLVIMENTO + TRABALHO depreciam · MONUMENTO e RESERVA ao custo (G4 vivo, 25/ago)'} />
           <Row label="(−) Resultado financeiro (juros)" value={m.juros === null ? null : -m.juros} sub k="juros" note={m.juros === null ? 'lance os empréstimos no livro LEDGERS' : 'juros pagos, do livro de empréstimos'} />
+          {sales.length > 0 && <Row label="(±) Venda de carro da frota" value={saleGain} sub k="fleetsale"
+            note={sales.map(s => `${s.code} ${s.name}: vendido ${s.soldAt.split('-').reverse().join('/')}${s.soldTo ? ' → ' + s.soldTo : ''} por ${usd(s.proceeds)} − valor de livro ${usd(s.book)} (custo ${usd(s.cost)} − depreciação ${usd(s.depAtSale)})`).join(' · ')} />}
           <Row label="RESULTADO ACUMULADO" value={v.resultado} />
         </div>
 

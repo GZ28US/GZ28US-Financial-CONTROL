@@ -357,20 +357,24 @@ export const invNickname = (d: FinData, invoiceId: string): string | null => {
 // vida útil da classe (padrão 60 meses). DESENVOLVIMENTO e TRABALHO depreciam;
 // MONUMENTO (a alma) e RESERVA (ativo em carteira) ficam ao custo. Retorna null
 // enquanto a MIGRATION_g4_fleet.sql não rodou (coluna ausente = sem alarme).
-export function fleetDepreciation(d: FinData): { own: number; tool: number; accum: number } | null {
+// VENDIDO (09/12/2026, rides.sold_at): a depreciação do carro PARA no mês da venda. `own`/`tool`/`accum` seguem sendo a despesa
+// reconhecida (inclui o que o carro vendido depreciou até sair); `soldOwn`/`soldTool` é a parte dos vendidos — o Balanço a tira,
+// porque o carro e a depreciação dele saíram do Imobilizado juntos.
+const ymOf = (dt: string) => Number(dt.slice(0, 4)) * 12 + Number(dt.slice(5, 7))
+export function fleetDepreciation(d: FinData): { own: number; tool: number; accum: number; soldOwn: number; soldTool: number } | null {
   const today = new Date()
   const ym = today.getFullYear() * 12 + today.getMonth() + 1
-  let any = false, own = 0, tool = 0
+  let any = false, own = 0, tool = 0, soldOwn = 0, soldTool = 0
   // COLECIONÁVEL (João, 25/ago — caso Devil170, Demon 170 de produção única): o
   // CHASSI não deprecia (valorização provável fica FORA dos livros até realizar
   // — conservadorismo; vira ganho na venda); os EXPERIMENTOS gastos nele sim.
   // isCarLine separa chassi de mod, linha a linha — o mesmo detector validado.
-  const cls = new Map<string, { scope: string; life: number; dep: boolean; col: boolean; nick: string | null }>()
+  const cls = new Map<string, { scope: string; life: number; dep: boolean; col: boolean; nick: string | null; soldYm: number | null }>()
   for (const r of d.rides.values()) {
     const c = (r as any).asset_class
     if (c !== undefined) any = true
     if (r.title_scope !== 'OWN' && r.title_scope !== 'TOOL') continue
-    cls.set(r.id, { scope: r.title_scope, life: num((r as any).asset_life_months) || 60, dep: c === 'DESENVOLVIMENTO' || c === 'TRABALHO' || c === 'COLECIONAVEL', col: c === 'COLECIONAVEL', nick: r.project_name || null })
+    cls.set(r.id, { scope: r.title_scope, life: num((r as any).asset_life_months) || 60, dep: c === 'DESENVOLVIMENTO' || c === 'TRABALHO' || c === 'COLECIONAVEL', col: c === 'COLECIONAVEL', nick: r.project_name || null, soldYm: okDate((r as any).sold_at) ? ymOf(String((r as any).sold_at)) : null })
   }
   if (!any) return null
   for (const e of d.invExpenses) {
@@ -381,12 +385,49 @@ export function fleetDepreciation(d: FinData): { own: number; tool: number; accu
     if (k.col && isCarLine(e.item, base, k.nick)) continue   // chassi colecionável: ao custo
     const dt = String(e.payment_date || e.expense_date || '')
     if (!okDate(dt) || !base) continue
-    const months = Math.max(0, ym - (Number(dt.slice(0, 4)) * 12 + Number(dt.slice(5, 7))))
+    const months = Math.max(0, Math.min(ym, k.soldYm ?? ym) - ymOf(dt))
     const dep = base * Math.min(months / k.life, 1)
     if (k.scope === 'OWN') own += dep; else tool += dep
+    if (k.soldYm !== null) { if (k.scope === 'OWN') soldOwn += dep; else soldTool += dep }
   }
   const r2 = (v: number) => Math.round(v * 100) / 100
-  return { own: r2(own), tool: r2(tool), accum: r2(own + tool) }
+  return { own: r2(own), tool: r2(tool), accum: r2(own + tool), soldOwn: r2(soldOwn), soldTool: r2(soldTool) }
+}
+
+// VENDA DE CARRO DA FROTA (Márcio, 09/12/2026: «quando compra, aparece no resultado… quando vende, tem que aparecer também» — caso
+// Devil170, entregue em troca no GT500). O carro da casa é ATIVO: a compra vai para o Imobilizado e só chega ao resultado pela
+// depreciação. Na venda ele sai do Imobilizado e o resultado recebe a DIFERENÇA: o que entrou pela venda − o valor de livro
+// (custo − depreciação até o mês da venda). Era a promessa do G4 («vira ganho na venda»).
+//   proceeds = rendas RECEBIDAS nas invoices do carro (carro da casa não tem outra renda; troca conta — não é caixa, é resultado)
+//   cost     = o mesmo custo que o Balanço carregava (invoiceTotals.cost das invoices do carro)
+export type FleetSale = { rideId: string; code: string; name: string; scope: string; soldAt: string; soldTo: string; proceeds: number; cost: number; depAtSale: number; book: number; gain: number }
+export function fleetSales(d: FinData): FleetSale[] {
+  const out: FleetSale[] = []
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  for (const r of d.rides.values()) {
+    const x = r as any
+    if ((r.title_scope !== 'OWN' && r.title_scope !== 'TOOL') || !okDate(x.sold_at)) continue
+    const soldAt = String(x.sold_at).slice(0, 10), soldYm = ymOf(soldAt)
+    const invs = d.invoices.filter((i: any) => i.ride_id === r.id)
+    const ids = new Set(invs.map((i: any) => i.id))
+    const cost = invs.reduce((s: number, i: any) => s + invoiceTotals(d, i).cost, 0)
+    const c = x.asset_class
+    const depClass = c === 'DESENVOLVIMENTO' || c === 'TRABALHO' || c === 'COLECIONAVEL'
+    const life = num(x.asset_life_months) || 60
+    let depAtSale = 0
+    if (depClass) for (const e of d.invExpenses) {
+      if (!ids.has(e.invoice_id)) continue
+      const base = expLine(e)
+      if (c === 'COLECIONAVEL' && isCarLine(e.item, base, r.project_name || null)) continue
+      const dt = String(e.payment_date || e.expense_date || '')
+      if (!okDate(dt) || !base) continue
+      depAtSale += base * Math.min(Math.max(0, soldYm - ymOf(dt)) / life, 1)
+    }
+    const proceeds = d.payments.filter((p: any) => ids.has(p.invoice_id) && p.paid_at && !p.mirror_expense_id).reduce((s: number, p: any) => s + num(p.amount), 0)
+    const book = cost - depAtSale
+    out.push({ rideId: r.id, code: String(x.project_code || ''), name: String(r.project_name || ''), scope: r.title_scope, soldAt, soldTo: String(x.sold_to || ''), proceeds: r2(proceeds), cost: r2(cost), depAtSale: r2(depAtSale), book: r2(book), gain: r2(proceeds - book) })
+  }
+  return out.sort((a, b) => a.soldAt.localeCompare(b.soldAt))
 }
 
 export function buildCashEvents(d: FinData): CashEvent[] {
