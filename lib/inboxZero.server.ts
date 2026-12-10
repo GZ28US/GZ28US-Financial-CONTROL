@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { barrado } from './mailProtected.server'
 import { enviaUltra } from './waSend.server'
 import { semMarcacao } from './waMentions'
+import { isBulk } from './mailWatch.server'
 
 const G = 'https://graph.microsoft.com/v1.0'
 const gh = (t: string) => ({ Authorization: `Bearer ${t}` })
@@ -72,15 +73,35 @@ export async function alertVipMail(db: SupabaseClient): Promise<{ alerted: strin
   // Cursor = ISO do último run; primeira execução olha só os últimos 15 min.
   const cursor = data?.[0]?.last_message_id || new Date(Date.now() - 15 * 60_000).toISOString()
   const alerted: string[] = []
+  const vistos = new Set<string>()
   for (const account of ['gz28us@hotmail.com', 'galpaoz28@hotmail.com']) {
     const token = await msToken(db, account)
     if (!token) continue
-    const url = `${G}/me/messages?$filter=receivedDateTime gt ${cursor}&$top=25&$select=subject,from,receivedDateTime`
+    const url = `${G}/me/messages?$filter=receivedDateTime gt ${cursor}&$top=25&$select=subject,from,receivedDateTime,internetMessageHeaders`
     const res = await fetch(url, { headers: gh(token) }).then(r => r.json()).catch(() => null)
     for (const m of res?.value || []) {
       const from = m.from?.emailAddress?.address || ''
       if (!VIP_FROM.test(from)) continue
-      await alertOne(from, String(m.subject || '(sem assunto)').slice(0, 120), account)
+      // RUÍDO FORA (Márcio 10/12/2026, auditoria dos reports: «os alertas perdem credibilidade»). Em 4 dias: 14 alertas de UM
+      // pedido Montway, newsletter da Titan/High Horse/Luma, «Automatic reply» da High Horse e o mesmo e-mail nas duas caixas.
+      const subject = String(m.subject || '(sem assunto)')
+      const hdrs = (m.internetMessageHeaders || []) as { name: string; value: string }[]
+      const header = (n: string) => n === 'subject' ? subject : (hdrs.find(h => h.name.toLowerCase() === n)?.value || '')
+      if (isBulk(header)) continue                                                     // newsletter / promoção
+      if (/^(automatic reply|auto(matic)?[- ]?reply|out of office|resposta autom|ausente)/i.test(subject) ||
+          /^auto-(replied|generated)/i.test(header('auto-submitted'))) continue        // resposta automática
+      const chave = `${from.toLowerCase()}|${subject.toLowerCase().replace(/^(re|fw|fwd):\s*/g, '')}`
+      if (vistos.has(chave)) continue                                                  // o mesmo e-mail na outra caixa
+      vistos.add(chave)
+      // Pedido já avisado nas últimas 24h (o mesmo nº de pedido, do mesmo domínio): o resto da esteira do pedido é do STREAM.
+      const pedido = subject.match(/#?\s?(\d{6,})/)?.[1]
+      const dominio = from.split('@')[1]?.toLowerCase() || ''
+      if (pedido && dominio) {
+        const { data: ja } = await db.from('whatsapp_messages').select('id').eq('app', 'US').like('body', '%VIP MAIL%')
+          .like('body', `%${dominio}%`).like('body', `%${pedido}%`).gte('sent_at', new Date(Date.now() - 24 * 3600e3).toISOString()).limit(1)
+        if (ja?.length) continue
+      }
+      await alertOne(from, subject.slice(0, 120), account)
       alerted.push(`${account}: ${from}`)
     }
   }

@@ -55,6 +55,19 @@ const clean = (h: string) => String(h || '').replace(/<style[\s\S]*?<\/style>/gi
   .replace(/&lt;|&#60;/g, '<').replace(/&gt;|&#62;/g, '>').replace(/\s+/g, ' ').trim()
 const has = (hay: string, needle: string | null) => !needle || String(hay || '').toLowerCase().includes(needle.toLowerCase())
 
+// MALA DIRETA NÃO É RESPOSTA (Márcio 10/12/2026, «veja os erros» dos reports): o vigia casa pelo DOMÍNIO do remetente, então
+// toda newsletter da empresa vigiada virava «📬 RESPOSTA» no grupo — HP Tuners «November Highlights» como resposta do pedido RTD,
+// Valvetronic «Winter Sale» como resposta da RMA, Duke «December Newsletter», Luma «Hot Cocoa Bar» (88 avisos). Envio em massa se
+// identifica sozinho pelos cabeçalhos que a lei anti-spam obriga: List-Unsubscribe / List-Id / Precedence bulk|list|junk.
+// Aviso transacional de loja (pedido, reembolso, entrega) também traz List-Unsubscribe — Temu «Your Temu order delivered» — e é
+// justamente o que alguns vigias esperam; por isso o assunto com cara de transação passa mesmo com o cabeçalho de lista.
+const TRANSACAO = /\b(order|pedido|refund|reembolso|estorno|return|devolu|rma|invoice|fatura|receipt|recibo|payment|pagamento|ship|deliver|entreg|tracking|rastreio|track)\w*|#\s?\d{3,}/i
+export function isBulk(header: (name: string) => string): boolean {
+  if (/^(bulk|list|junk)$/i.test(header('precedence').trim())) return true
+  if (!header('list-unsubscribe') && !header('list-id')) return false
+  return !TRANSACAO.test(header('subject'))
+}
+
 export function matches(w: MailWatch, fromAddr: string, subject: string): boolean {
   if (!w.from_pattern && !w.subject_pattern) return false // regra vazia nunca casa com tudo
   return has(fromAddr, w.from_pattern) && has(subject, w.subject_pattern)
@@ -82,7 +95,13 @@ async function saveCursor(db: SupabaseClient, slot: number, until: string): Prom
 // menção de verdade (lib/waMentions) — sem `semMarcacao` nos três pedaços, quem
 // escreve o e-mail escolheria quem o app marca no grupo. O molde (`w.label`, os
 // emojis) continua livre.
+// O mesmo e-mail chegando em dobro (duas cópias na caixa, 08/12/2026 16:06:51 e :53) avisava duas vezes: um aviso por vigia +
+// remetente + assunto por passada.
+const avisados = new Set<string>()
 async function fire(db: SupabaseClient, w: MailWatch, fromAddr: string, subject: string, preview: string, when: string, alerts: string[]): Promise<void> {
+  const chave = `${w.id}|${fromAddr}|${subject.trim().toLowerCase()}`
+  if (avisados.has(chave)) return
+  avisados.add(chave)
   await wa(w.notify_to, `📬 *RESPOSTA — ${w.label}*\nDe: ${semMarcacao(fromAddr)}\nAssunto: ${semMarcacao(subject)}\n\n${semMarcacao(preview)}${preview.length >= 400 ? '…' : ''}`)
   await db.from('mail_watches').update({ hits: (w.hits || 0) + 1, last_hit_at: when }).eq('id', w.id)
   w.hits = (w.hits || 0) + 1
@@ -151,7 +170,7 @@ async function gmailWatch(db: SupabaseClient, auth: MailAuth, slotWatches: MailW
   stubs.reverse()
   let seguro = cursor
   for (const stub of stubs) {
-    const r = await fetch(`${GM}/messages/${stub.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`, { headers: H })
+    const r = await fetch(`${GM}/messages/${stub.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Id&metadataHeaders=Precedence`, { headers: H })
     const m = await r.json().catch(() => null)
     // Falha pontual numa mensagem: para aqui e deixa o cursor onde está, senão
     // essa mensagem nunca mais cairia em janela nenhuma.
@@ -163,7 +182,7 @@ async function gmailWatch(db: SupabaseClient, auth: MailAuth, slotWatches: MailW
     const when = whenMs ? new Date(whenMs).toISOString() : runStart
     // O recuo de 1s do `after:` reapresenta o que já foi avisado — corta aqui.
     if (whenMs && whenMs <= cursorMs) { seguro = when > seguro ? when : seguro; continue }
-    if (fromAddr && fromAddr !== self) { // o que NÓS mandamos não é resposta
+    if (fromAddr && fromAddr !== self && !isBulk(hv)) { // o que NÓS mandamos não é resposta; mala direta também não
       const subject = hv('subject')
       for (const w of slotWatches) {
         if (!matches(w, fromAddr, subject)) continue
@@ -177,6 +196,7 @@ async function gmailWatch(db: SupabaseClient, auth: MailAuth, slotWatches: MailW
 
 export async function runMailWatch(db: SupabaseClient): Promise<{ alerts: string[] }> {
   const alerts: string[] = []
+  avisados.clear()
 
   const { data: rows } = await db.from('mail_watches').select('*').eq('active', true)
   const watches = (rows || []) as MailWatch[]
@@ -198,7 +218,7 @@ export async function runMailWatch(db: SupabaseClient): Promise<{ alerts: string
       const cursor = await readCursor(db, slot)
 
       // Caixa inteira, não só a inbox.
-      const url = `${G}/me/messages?$filter=receivedDateTime gt ${cursor}&$top=100&$select=subject,from,receivedDateTime,body&$orderby=receivedDateTime desc`
+      const url = `${G}/me/messages?$filter=receivedDateTime gt ${cursor}&$top=100&$select=subject,from,receivedDateTime,body,internetMessageHeaders&$orderby=receivedDateTime desc`
       const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
       const res = await r.json().catch(() => null)
       // Mesma lei do cursor: erro do Graph não pode virar "janela vazia".
@@ -208,6 +228,8 @@ export async function runMailWatch(db: SupabaseClient): Promise<{ alerts: string
         const fromAddr = String(m.from?.emailAddress?.address || '').toLowerCase()
         if (!fromAddr || fromAddr === self) continue // o que NÓS mandamos não é resposta
         const subject = String(m.subject || '')
+        const hdrs = (m.internetMessageHeaders || []) as { name?: string; value?: string }[]
+        if (isBulk(n => n === 'subject' ? subject : String(hdrs.find(h => String(h.name || '').toLowerCase() === n)?.value || ''))) continue // mala direta não é resposta
 
         for (const w of slotWatches) {
           if (!matches(w, fromAddr, subject)) continue

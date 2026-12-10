@@ -19,10 +19,23 @@ import { enviaUltra } from '@/lib/waSend.server'
 import { semMarcacao } from '@/lib/waMentions'
 import { fillHiddenPayers } from '@/lib/payerRule'
 import { claimReport } from '@/lib/reportedAt'
+import { isTradeExpense, isTradeIncome } from '@/lib/trade'
 
 // Só linhas criadas após a entrada da rede — histórico não é re-reportado.
 const EPOCH = '2026-07-26T16:00:00Z'
 const usd = (n: number) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+// Auditoria dos reports (Márcio 10/12/2026, «os alertas perdem credibilidade»): o corte seco no caractere 60/160 mudava o
+// sentido — «taxas do Joker cobradas e não us», «Earth MotorCars (Trevor Lewis, 321». Agora corta na última palavra
+// inteira e marca com «…».
+export function corta(t: unknown, n: number): string {
+  const s = String(t || '').replace(/\s+/g, ' ').trim()
+  if (s.length <= n) return s
+  const c = s.slice(0, n), sp = c.lastIndexOf(' ')
+  return (sp > n * 0.6 ? c.slice(0, sp) : c).replace(/[\s,;:—–(-]+$/, '') + '…'
+}
+// Dinheiro que VOLTOU numa linha de gasto (devolução/estorno = preço negativo) é ENTRADA: «*EXPENSE PAID* … $-17.50» na
+// devolução Kramer do Joker (09/12) contava income como despesa. O balão diz o que aconteceu e mostra o valor positivo.
+const headGasto = (total: number) => total < 0 ? '*REFUND RECEIVED*' : '*EXPENSE PAID*'
 const SIGNATURE = 'Sent by GZ28US Control App®'
 
 // LEITURA PAGINADA (AUTO-BOOK fase B, 4/set/2026). O supabase-js corta em 1.000
@@ -231,9 +244,15 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
   // últimos dias = movimento real → reporta; data antiga = registro de
   // histórico → data em silêncio e cala.
   const RECENT_DAYS = 3
+  // DINHEIRO QUE AINDA NÃO SE MEXEU NÃO TEM REPORT (Márcio 10/12/2026: «não pode ter report de $ que não entrou nem saiu ainda,
+  // é só quando entra ou sai»). A conta `agora − data < 3 dias` dava NEGATIVO para data no FUTURO e passava: pagamento
+  // agendado saía no grupo como pago. Data depois de hoje (dia de Orlando) é previsão, nunca report.
+  const hojeOrl = diaOrlando(new Date().toISOString())
   const isRecentMoney = (d: string | null | undefined) => {
     if (!d) return false
-    const t = new Date(String(d).slice(0, 10) + 'T00:00:00Z').getTime()
+    const dia = String(d).slice(0, 10)
+    if (dia > hojeOrl) return false
+    const t = new Date(dia + 'T00:00:00Z').getTime()
     return Number.isFinite(t) && Date.now() - t < RECENT_DAYS * 86400e3
   }
 
@@ -259,7 +278,7 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
   // qualquer linha — reporta se o dinheiro é recente, senão cala e data.
   // Leitura paginada (ver pageAll); a ordem por id desempata o created_at.
   const ie = await pageAll(() => db.from('invoice_expenses')
-    .select('id, invoice_id, item, price, quantity, tax, extra, supplier, order_number, payment_date, created_at, invoices(invoice_code, is_quote, origin, rides(project_name, project_code), clients(name))')
+    .select('id, invoice_id, item, price, quantity, tax, extra, supplier, order_number, payment_date, created_at, trade_income_id, invoices(invoice_code, is_quote, origin, rides(project_name, project_code), clients(name))')
     .gte('updated_at', EPOCH).is('reported_at', null).not('payment_date', 'is', null).order('created_at').order('id'))
   const groups = new Map<string, any[]>()
   for (const e of ie as any[]) {
@@ -276,18 +295,20 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
     const e0 = rows[0]
     const total = rows.reduce((s, e) => s + lineTotal(e), 0)
     const owner = ownerOf(e0.invoices)
-    const head = `*EXPENSE PAID* ${e0.invoices?.invoice_code || '—'}${owner ? ` — ${owner}` : ''}`
+    const head = `${headGasto(total)} ${e0.invoices?.invoice_code || '—'}${owner ? ` — ${owner}` : ''}`
     const label = `EXPENSE ${e0.invoices?.invoice_code || '—'} ${usd(total)} (${rows.length} itens)`
     // Dinheiro que o banco já anunciou (ZELLE ENVIADO) não sai de novo: cala se TODA linha do balão já saiu por lá.
     const anunciadas = rows.filter((e) => jaAnunciado(anuncios, 'OUT', lineTotal(e), e.payment_date)).length
-    if (!alreadySent(total) && anunciadas < rows.length && rows.some((e) => isRecentMoney(e.payment_date))) {
+    // TROCA NÃO É CAIXA (lib/trade.ts): linha paga com carro (trade_income_id) não teve dinheiro saindo — reserva em silêncio.
+    const soTroca = rows.every((e) => isTradeExpense(e))
+    if (!soTroca && !alreadySent(total) && anunciadas < rows.length && rows.some((e) => isRecentMoney(e.payment_date))) {
       // item, fornecedor e pedido vieram do e-mail da loja: peneirados DEPOIS do
       // corte, que é o texto que de fato vai pro grupo (ver semMarcacao).
-      const names = rows.map((e) => semMarcacao(String(e.item || '').slice(0, 60)))
+      const names = rows.map((e) => semMarcacao(corta(e.item, rows.length === 1 ? 160 : 60)))
       const itemsLine = rows.length === 1 ? names[0]
         : `${rows.length} itens: ${names.slice(0, 3).join(' · ')}${rows.length > 3 ? ` +${rows.length - 3}` : ''}`
       const srcLine = [semMarcacao(e0.supplier), e0.order_number ? `pedido ${semMarcacao(e0.order_number)}` : ''].filter(Boolean).join(' — ')
-      await sendReport([head, `${e0.payment_date || ''} — *${usd(total)}*`, srcLine, itemsLine].filter(Boolean).join('\n'))
+      await sendReport([head, `${e0.payment_date || ''} — *${usd(Math.abs(total))}*`, srcLine, itemsLine].filter(Boolean).join('\n'))
       out.push(label)
     }
   }
@@ -296,7 +317,7 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
   // ATENÇÃO ao modelo (incidente QuickSilver 31/jul): em incomes, payment_date é
   // a data PREVISTA — quem marca "recebido" é paid_at. Previsões nunca reportam.
   const ip = await pageAll(() => db.from('invoice_incomes')
-    .select('id, amount, payment_date, paid_at, description, created_at, invoices(invoice_code, is_quote, rides(project_name, project_code), clients(name), quote_links(is_test))')
+    .select('id, amount, payment_date, paid_at, description, source, created_at, invoices(invoice_code, is_quote, rides(project_name, project_code), clients(name), quote_links(is_test))')
     .gte('updated_at', EPOCH).is('reported_at', null).not('paid_at', 'is', null).order('created_at').order('id'))
   for (const p of ip as any[]) {
     if (p.invoices?.is_quote) continue
@@ -306,10 +327,13 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
     const label = `INCOME ${p.invoices?.invoice_code || '—'} ${usd(p.amount)}`
     // Dia de Orlando da baixa (lei O RELÓGIO): paid_at é timestamptz.
     const paidOn = (p.paid_at ? diaOrlando(p.paid_at) : '') || p.payment_date || ''
-    if (!alreadySent(Number(p.amount)) && !jaAnunciado(anuncios, 'IN', Number(p.amount), paidOn) && isRecentMoney(paidOn)) {
+    // Renda recebida EM TROCA (source TRADE — Devil170, 08/12/2026, carro de US$ 120.000 «sem dinheiro») não é dinheiro entrando:
+    // saía «INCOME PAID $120,000.00» no grupo. Reserva em silêncio.
+    const troca = isTradeIncome(p)
+    if (!troca && !alreadySent(Number(p.amount)) && !jaAnunciado(anuncios, 'IN', Number(p.amount), paidOn) && isRecentMoney(paidOn)) {
       // `description` de invoice_incomes é onde o MEMO de quem mandou o dinheiro
       // (Zelle) é gravado: texto de terceiro, peneirado antes de ir pro grupo.
-      await sendReport([`*${Number(p.amount) < 0 ? 'REFUND / CHARGEBACK' : 'INCOME PAID'}* ${p.invoices?.invoice_code || '—'}${owner ? ` — ${owner}` : ''}`, `${paidOn} — *${usd(p.amount)}*`, semMarcacao(String(p.description || '').slice(0, 160))].join('\n'))
+      await sendReport([`*${Number(p.amount) < 0 ? 'REFUND / CHARGEBACK' : 'INCOME PAID'}* ${p.invoices?.invoice_code || '—'}${owner ? ` — ${owner}` : ''}`, `${paidOn} — *${usd(p.amount)}*`, semMarcacao(corta(p.description, 200))].join('\n'))
       out.push(label)
     }
   }
@@ -324,7 +348,7 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
     const label = `EXPENSE STAFF ${s.seasons?.season_code || ''} ${usd(s.amount)}`
     if (!alreadySent(Number(s.amount)) && !jaAnunciado(anuncios, 'OUT', Number(s.amount), s.payment_date) && isRecentMoney(s.payment_date)) {
       // A `description` da season é digitada por gente; peneirada como as outras.
-      await sendReport([`*EXPENSE PAID — STAFF* ${s.seasons?.season_code || '—'} — ${who}`, `${s.payment_date || ''} — *${usd(s.amount)}*`, semMarcacao(String(s.description || '').slice(0, 160))].join('\n'))
+      await sendReport([`*EXPENSE PAID — STAFF* ${s.seasons?.season_code || '—'} — ${who}`, `${s.payment_date || ''} — *${usd(s.amount)}*`, semMarcacao(corta(s.description, 200))].join('\n'))
       out.push(label)
     }
   }
@@ -386,13 +410,13 @@ export async function reportAttributedExpense(db: SupabaseClient, { invoice, row
   const total = lineTotal(row)
   const code = invoice?.invoice_code || '—'
   const owner = invoice?.owner || ownerOf(invoice)
-  const head = `*EXPENSE PAID* ${code}${owner ? ` — ${owner}` : ''}`
+  const head = `${headGasto(total)} ${code}${owner ? ` — ${owner}` : ''}`
   const date = String(row.payment_date || line?.date || '').slice(0, 10)
   // Mesmo balão da rede acima, mesma peneira: fornecedor, pedido e item vieram do
   // e-mail da loja e o destino é grupo (ver semMarcacao em lib/waMentions).
   const srcLine = [semMarcacao(row.supplier), row.order_number ? `pedido ${semMarcacao(row.order_number)}` : ''].filter(Boolean).join(' — ')
-  const itemLine = semMarcacao(String(row.item || '').slice(0, 60))
-  const reported = await sendReport([head, `${date} — *${usd(total)}*`, srcLine, itemLine].filter(Boolean).join('\n'))
+  const itemLine = semMarcacao(corta(row.item, 160))
+  const reported = await sendReport([head, `${date} — *${usd(Math.abs(total))}*`, srcLine, itemLine].filter(Boolean).join('\n'))
   return { reported }
 }
 
