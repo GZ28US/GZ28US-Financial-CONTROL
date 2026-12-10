@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { previewUnmatchDeletes, type UnmatchVictim } from '@/lib/bankReconcile.server'
-import { matchBrExpenses, BrMatchError } from '@/lib/bankBrMatch.server'
+import { matchCrossBook, crossBookCandidates, releaseCrossBook, autoCrossBook, BrMatchError, CROSS_TABLES } from '@/lib/bankBrMatch.server'
 import { pedeConfirmacao, mesmaLista, chavesDe } from '@/lib/bankUndoGate.server'
 import { bankDb } from '@/lib/plaid.server'
 import { requireUser } from '@/lib/auth.server'
@@ -841,8 +841,15 @@ export async function POST(req: NextRequest) {
     }
     // CASAR ENTRE LIVROS (03/12/2026, sessão US): saída da Regions = despesa(s) do app BR/LEGACY com PAID BY GZ28US.
     // POST { action: 'match_br', bank_id, br_ids: [id da linha BR, ...], note? } — regras em lib/bankBrMatch.server.ts. DESFAZER = unmatch.
+    // MODELO ÚNICO (09/12/2026): br_ids aceita o id cru de uma despesa BR ou chaves 'br_expense:<id>' | 'br_income:<id>' | 'transfer:<id>'
+    // (saída +, entrada −; a soma líquida tem de bater com a linha). { action: 'br_candidates', amount? } lista o que ainda não tem linha da
+    // Regions; { action: 'auto_br', dry? } roda o robô (o mesmo do cron de hora em hora).
+    if (action === 'br_candidates' || action === 'auto_br') {
+      try { return NextResponse.json(action === 'auto_br' ? { ok: true, ...(await autoCrossBook(db, { gravar: body.dry !== true })) } : await crossBookCandidates(db, { amount: body.amount != null && body.amount !== '' ? Number(body.amount) : null })) }
+      catch (e) { return NextResponse.json({ error: String((e as Error).message || e).slice(0, 300) }, { status: e instanceof BrMatchError ? e.status : 500 }) }
+    }
     if (action === 'match_br') {
-      try { return NextResponse.json(await matchBrExpenses(db, String(body.bank_id || ''), Array.isArray(body.br_ids) ? body.br_ids : [], body.note ? String(body.note) : null)) }
+      try { return NextResponse.json(await matchCrossBook(db, String(body.bank_id || ''), Array.isArray(body.br_ids) ? body.br_ids : [], body.note ? String(body.note) : null)) }
       catch (e) { return NextResponse.json({ error: String((e as Error).message || e).slice(0, 300) }, { status: e instanceof BrMatchError ? e.status : 500 }) }
     }
     // SOLTAR (Data Checker · ELO SOLTO): a passagem diz que casou, a linha do banco não a aponta — só limpa o elo.
@@ -1541,6 +1548,8 @@ export async function POST(req: NextRequest) {
       const victims = (await previewUnmatchDeletes(db, [line])).get(String(line.id)) || []
       if (victims.length && !mesmaLista(body.confirm_delete, victims)) return pedeConfirmacao(victims, chavesDe(victims))
       await writeUnmatch(db, line, changed, { unlearn: true, refuse: true, approved: victims }); status = 'NEW'
+      // Casamento entre livros / remessa: a remessa que esta linha provava volta a ARRIVED (lib/bankBrMatch.server.ts)
+      if ([...CROSS_TABLES, 'intercompany_transfers'].includes(String(line.matched_table))) await releaseCrossBook(db, String(line.id))
       await logMatchEvent(db, line, 'UNMATCH', {})
     } else if (action === 'rematch') {
       // TROCAR (Data Checker · DUPLA): desfaz o lançamento do motor e casa a linha
