@@ -133,6 +133,9 @@ export async function applyReading(db: SupabaseClient, rd: StoreReading): Promis
   // data inventada. Loja que diz entregue e não diz quando → PROBLEM, e gente vê.
   if (rd.state === 'DELIVERED' && !rd.delivered_on) return { ...out, ok: false, error: 'DELIVERED needs delivered_on (the date the store shows)' }
   if (rd.eta && !DAY.test(rd.eta)) return { ...out, ok: false, error: 'eta must be YYYY-MM-DD' }
+  // UNREADABLE SEM MOTIVO NÃO CARIMBA (10/12/2026, 1º teste do PC #3): 5 pedidos da Amazon ficaram «lidos hoje» sem ninguém ter
+  // lido nada — a extensão bloqueou o site e a leitura veio sem status_text. Sem o porquê, a fila mente «olhado»; recusa.
+  if (rd.state === 'UNREADABLE' && !String(rd.status_text || '').trim()) return { ...out, ok: false, error: 'UNREADABLE needs status_text saying why (login wall, site blocked, order not found…)' }
 
   const { orders, error } = await listBlind(db)
   if (error) return { ...out, ok: false, error }
