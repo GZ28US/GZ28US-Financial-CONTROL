@@ -204,9 +204,16 @@ export async function POST(req: NextRequest) {
     const textoLongo = !!(imageUrl || documentUrl) && String(body || '').length > 1024
     const legenda = textoLongo ? String(body).split('\n')[0].slice(0, 1024) : body
 
-    if (imageUrl) {
+    // FOTO VAI COMO FOTO (11/12/2026): o print do dyno (dyno-chart.jpeg) ia como DOCUMENTO e o WhatsApp do iPhone
+    // respondia «Couldn't download document». Documento que é imagem (jpg/png/webp pelo nome, pelo link ou data:image)
+    // sai pelo /messages/image: aparece na conversa e baixa sempre. PDF e o resto continuam documento.
+    const IMG_EXT = /\.(jpe?g|png|webp)(\?|$)/i
+    const docEhImagem = !!documentUrl && (IMG_EXT.test(filename) || IMG_EXT.test(String(documentUrl).slice(0, 2000)) || /^data:image\//i.test(String(documentUrl)))
+    const imagemFinal = imageUrl || (docEhImagem ? documentUrl : undefined)
+
+    if (imagemFinal) {
       endpoint = `${base}/messages/image`
-      fields = { token, to, image: imageUrl, caption: legenda, body: legenda }
+      fields = { token, to, image: imagemFinal, caption: legenda, body: legenda }
     } else if (documentUrl) {
       endpoint = `${base}/messages/document`
       fields = { token, to, document: documentUrl, filename, caption: legenda, body: legenda }
