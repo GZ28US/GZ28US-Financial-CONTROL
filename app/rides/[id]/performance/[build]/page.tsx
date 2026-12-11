@@ -1911,7 +1911,12 @@ function BuildSheetSection({ rideCode, rideName, rideTitle, carLine, tuneBase, b
           const modded = f.kind !== 'text' && v !== '—' && v !== stockVal
           return `${f.label}: ${modded ? `*${v}*` : v}`
         }),
-        ...(savedIn.length ? ['', ...savedIn.map((p) => (tuneExisting.length ? `📁 *BoneStock TUNE* and *BuildSheet in PDF* saved in folder: ${hbTuning(p)}` : `📁 *BuildSheet in PDF* saved in folder: ${p}`))] : []),
+        // EACH FILE IN ITS OWN FOLDER (11/12/2026, Márcio on Tcal: the text said only «…\\HB Tuning», but the tune lives in «00 - BoneStock»
+        // and the sheet in «NN - <pack>»). One line per file, with the real subfolder.
+        ...(savedIn.length ? ['', ...savedIn.flatMap((p) => [
+          ...(tuneExisting.length ? [`📁 *BoneStock TUNE* saved in folder: ${hbTuning(p)}\\00 - BoneStock`] : []),
+          `📁 *BuildSheet in PDF* saved in folder: ${p}`,
+        ])] : []),
       ]
       const res = await fetch(`${BASE_PATH}/api/whatsapp`, { method: 'POST', headers: await sessionHeaders(), body: JSON.stringify({ toGroupName: group, body: lines.join('\n'), documentUrl: urlData.publicUrl, filename }) })
       const data = await res.json().catch(() => ({}))
