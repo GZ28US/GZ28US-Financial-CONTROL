@@ -78,3 +78,22 @@ POST https://www.gz28us.com/ca/api/items/store-check      header x-read-key, JSO
   enquanto ninguém leu) e a última leitura embaixo do fornecedor.
 
 Código: `lib/deliverStatus.ts` (isBlindTracking, blindStore, storeOrderUrl) · `lib/storeCheck.server.ts` · `app/api/items/store-check/route.ts` · `app/stream/page.tsx`.
+
+## RONDA DOS FORNECEDORES — todas as lojas (10/12/2026, PC #3)
+
+Márcio, 10/12/2026: «Lá ele loga nos fornecedores todos os dias e verifica os status, independente de recebermos emails ou não, checa
+os trackings e atualiza as posições de tudo.»
+
+Além de `queue` (Amazon/eBay/Temu), a mesma resposta do GET traz `other_stores`: pedido pago, sem rastreio e sem entrega, de QUALQUER
+outro fornecedor (HP Tuners, Titan, HHP, JEGS, Summit, RockAuto, TexasSpeed, MMX…). Cada um tem `supplier`, `order_number` e `lines`.
+
+Para cada pedido de `other_stores`:
+1. No Chrome do PC #3, abrir o site do fornecedor e o histórico de pedidos da conta (logada pelo Márcio). Procurar o número do pedido.
+2. Ler o status como nas outras lojas e gravar pelo MESMO POST, com `"store": "OTHER"` e `"supplier"` (o nome como veio na fila):
+   `{ "store": "OTHER", "supplier": "Titan Motorsports", "order_number": "014905998", "state": "MOVING", "status_text": "Shipped 12/08 UPS", "tracking_number": "1Z…", "carrier": "UPS" }`
+   Com rastreio gravado, o 17TRACK assume o pedido de hora em hora.
+3. Site sem login / pedido não achado / loja sem área de pedidos → `UNREADABLE` com `status_text` dizendo POR QUÊ (obrigatório; sem
+   o porquê a rota recusa). Login pedido → anotar o fornecedor no report para o Márcio logar.
+4. Linha que não é coisa que viaja (crédito/licença HP Tuners, taxa, passagem, pedágio, serviço): `UNREADABLE` com status_text
+   «não é envio: crédito digital» — e listar no report para a AutoBook marcar a natureza (nature) da linha. O robô não muda nature.
+5. Mesmas travas de sempre: só leitura nas lojas, nada de mensagem, senha, CAPTCHA ou clique que mude pedido.

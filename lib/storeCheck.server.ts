@@ -104,7 +104,11 @@ export async function listBlind(db: SupabaseClient): Promise<{ orders: BlindOrde
 //   UNREADABLE → a página não abriu / pedido não achado / não está logado
 //                (só carimba store_checked_at: o caso foi OLHADO, não abandonado)
 export type StoreReading = {
-  store: BlindStore
+  // AMAZON | EBAY | TEMU, ou OTHER para qualquer outro fornecedor (RONDA DOS FORNECEDORES do PC #3, Márcio 10/12/2026: «Lá ele
+  // loga nos fornecedores todos os dias e verifica os status»). Com OTHER, o pedido é achado em other_stores pelo número; se o
+  // mesmo número existir em dois fornecedores, `supplier` desempata.
+  store: BlindStore | 'OTHER'
+  supplier?: string | null
   order_number: string
   state: 'DELIVERED' | 'MOVING' | 'WAITING' | 'PROBLEM' | 'UNREADABLE'
   status_text: string            // o que a loja escreve, curto: "Delivered October 14", "Arriving Thursday"
@@ -125,7 +129,7 @@ const noonOrlando = (d: string) => `${d}T12:00:00-04:00`
 
 export async function applyReading(db: SupabaseClient, rd: StoreReading): Promise<{ ok: boolean; updated: string[]; delivered: number; skipped: string[]; dataFixesLogged: boolean; error?: string }> {
   const out = { ok: true, updated: [] as string[], delivered: 0, skipped: [] as string[], dataFixesLogged: true }
-  if (!BLIND_OK.has(rd.store)) return { ...out, ok: false, error: `store must be one of ${[...BLIND_OK].join(', ')}` }
+  if (!BLIND_OK.has(rd.store) && rd.store !== 'OTHER') return { ...out, ok: false, error: `store must be one of ${[...BLIND_OK].join(', ')}, OTHER` }
   if (!String(rd.order_number || '').trim()) return { ...out, ok: false, error: 'order_number missing' }
   if (!STATES.has(rd.state)) return { ...out, ok: false, error: `state must be one of ${[...STATES].join(', ')}` }
   if (rd.delivered_on && !DAY.test(rd.delivered_on)) return { ...out, ok: false, error: 'delivered_on must be YYYY-MM-DD' }
@@ -139,14 +143,22 @@ export async function applyReading(db: SupabaseClient, rd: StoreReading): Promis
 
   const { orders, error } = await listBlind(db)
   if (error) return { ...out, ok: false, error }
-  const order = orders.find(o => o.store === rd.store && o.order_number === rd.order_number.trim())
+  const num = rd.order_number.trim()
+  let order: BlindOrder | undefined
+  if (rd.store === 'OTHER') {
+    const sup = String(rd.supplier || '').trim().toLowerCase()
+    const cands = orders.filter(o => !o.store && o.order_number === num && (!sup || o.supplier.toLowerCase().includes(sup) || sup.includes(o.supplier.toLowerCase())))
+    if (cands.length > 1) return { ...out, ok: false, error: `order ${num} exists for ${cands.length} suppliers (${cands.map(c => c.supplier).join(', ')}) — send supplier` }
+    order = cands[0]
+  } else order = orders.find(o => o.store === rd.store && o.order_number === num)
   if (!order) return { ...out, ok: false, error: `no open blind line for ${rd.store} ${rd.order_number}` }
   const wanted = rd.lines?.length ? new Set(rd.lines.map(l => `${l.table}/${l.id}`)) : null
   const targets = order.lines.filter(l => !wanted || wanted.has(`${l.table}/${l.id}`))
   if (wanted) for (const w of wanted) if (!targets.some(t => `${t.table}/${t.id}` === w)) out.skipped.push(`${w}: não é linha cega aberta deste pedido`)
 
   const now = new Date().toISOString()
-  const text = `${rd.store}: ${String(rd.status_text || '').trim().slice(0, 300) || rd.state}`
+  const quem = rd.store === 'OTHER' ? (order.supplier || 'fornecedor') : rd.store
+  const text = `${quem}: ${String(rd.status_text || '').trim().slice(0, 300) || rd.state}`
   for (const l of targets) {
     // Relê a linha inteira: o que a fila trouxe pode ter mudado no meio.
     const { data: cur, error: e1 } = await db.from(l.table).select('id, delivered_at, tracking_number, carrier, eta, last_event').eq('id', l.id).maybeSingle()
@@ -180,7 +192,7 @@ export async function applyReading(db: SupabaseClient, rd: StoreReading): Promis
         field,
         old_value: (cur as any)[field] == null ? null : String((cur as any)[field]),
         new_value: value == null ? null : String(value),
-        label: `RASTREIO CEGO (LIVRO 13.10) — leitura da página do pedido ${rd.store} ${rd.order_number}: «${text}»`,
+        label: `RASTREIO CEGO (LIVRO 13.10) — leitura da página do pedido ${quem} ${rd.order_number}: «${text}»`,
       })
       if (e3) out.dataFixesLogged = false
     }
