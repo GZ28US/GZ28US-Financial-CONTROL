@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { streamDb } from '@/lib/stream.server'
 import { getMailAuth, freshAccessToken, mailProvider } from '@/lib/streamMail.server'
 import { watchBounce, findBounce, isOutboundSpamBlock, type Bounce } from '@/lib/mailBounce.server'
-import { NEW_MAIL_SLOT, gmailBounce } from '@/lib/mailOut.server'
+import { NEW_MAIL_SLOT, gmailBounce, gmailIdentity, withSignature } from '@/lib/mailOut.server'
 
 // Envio de e-mail pelas caixas do Márcio, com anexo. Mesma chave de leitura das
 // outras rotas de correio; o token do Graph nunca sai do servidor.
@@ -74,9 +74,10 @@ async function gmailSend(auth: any, b: any, to: string[], cc: string[], extraHea
     if (!b.subject && orig) subject = /^re:/i.test(orig) ? orig : `Re: ${orig}`
   }
 
+  const id = await gmailIdentity(tk.access_token, String(auth.account))   // nome + rodapé configurados no Gmail da caixa
   const encSubject = /[^\x20-\x7e]/.test(subject) ? `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=` : subject
   const headers = [
-    `From: ${auth.account}`,
+    `From: ${id.from}`,
     `To: ${to.join(', ')}`,
     ...(cc.length ? [`Cc: ${cc.join(', ')}`] : []),
     `Subject: ${encSubject}`,
@@ -84,7 +85,7 @@ async function gmailSend(auth: any, b: any, to: string[], cc: string[], extraHea
     ...extraHeaders,
     'MIME-Version: 1.0',
   ]
-  const htmlPart = ['Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', Buffer.from(asHtml(b.body), 'utf8').toString('base64')].join('\r\n')
+  const htmlPart = ['Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', Buffer.from(withSignature(asHtml(b.body), id.signature), 'utf8').toString('base64')].join('\r\n')
   const atts = b.attachments || []
   const boundary = 'gz28-' + Math.random().toString(36).slice(2)
   const mime = atts.length

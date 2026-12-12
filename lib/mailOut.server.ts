@@ -25,6 +25,27 @@ export function buildMime(o: { from: string; to: string[]; cc?: string[]; subjec
     `--${boundary}--`].join('\r\n')
 }
 
+// NOME E RODAPÉ DA CAIXA (11/12/2026, Márcio: «I want the footer to have all my infos, everywhere»). A API do Gmail manda o
+// MIME cru: sem isto o e-mail sai só com o endereço no From e SEM a assinatura que a pessoa configurou no Gmail. A fonte é
+// UMA só — o próprio Gmail (Configurações → Assinatura / «Send mail as» → nome); o app só lê (sendAs.get aceita o escopo
+// mail.google.com). Sem assinatura configurada, nada muda. Falha de leitura → segue sem, nunca trava um envio.
+export async function gmailIdentity(token: string, account: string): Promise<{ from: string; signature: string }> {
+  try {
+    const r = await fetch(`${API}/settings/sendAs/${encodeURIComponent(account)}`, { headers: { Authorization: `Bearer ${token}` } })
+    const j: any = r.ok ? await r.json() : null
+    const name = String(j?.displayName || '').replace(/[\r\n"]/g, '').trim()
+    return { from: name ? `"${encSubject(name)}" <${account}>`.replace(/^"(=\?.*\?=)"/, '$1') : account, signature: String(j?.signature || '').trim() }
+  } catch { return { from: account, signature: '' } }
+}
+
+// Corpo + assinatura: a assinatura entra antes da citação de uma resposta (como o Gmail faz), e nunca duas vezes.
+export function withSignature(html: string, signature: string): string {
+  if (!signature || html.includes(signature)) return html
+  const sig = `<br><div class="gmail_signature">${signature}</div>`
+  const q = html.search(/<br><br><div>On [^<]*wrote:<\/div><blockquote/i)
+  return q >= 0 ? html.slice(0, q) + sig + html.slice(q) : html + sig
+}
+
 // Uma conversa NOVA pelo Gmail. Devolve null se saiu, ou o motivo. Não espera devolução (quem chama está numa tela ou num robô).
 export async function sendNewMail(db: SupabaseClient, o: { to: string | string[]; cc?: string[]; subject: string; html: string; attachments?: OutAttachment[] }): Promise<string | null> {
   const auth = await getMailAuth(db, NEW_MAIL_SLOT)
@@ -32,7 +53,8 @@ export async function sendNewMail(db: SupabaseClient, o: { to: string | string[]
   if (mailProvider(auth) !== 'gmail') return 'slot 4 is not a Gmail box'
   const token = await freshAccessToken(db, auth)
   if (!token) return 'mail token refresh failed (gmail, slot 4)'
-  const raw = b64url(buildMime({ from: String(auth.account || 'gz28us@gmail.com'), to: Array.isArray(o.to) ? o.to : [o.to], cc: o.cc, subject: o.subject, html: o.html, attachments: o.attachments }))
+  const id = await gmailIdentity(token, String(auth.account || 'gz28us@gmail.com'))
+  const raw = b64url(buildMime({ from: id.from, to: Array.isArray(o.to) ? o.to : [o.to], cc: o.cc, subject: o.subject, html: withSignature(o.html, id.signature), attachments: o.attachments }))
   const r = await fetch(`${API}/messages/send`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw }) })
   const j: any = await r.json().catch(() => null)
   return r.ok && j?.id ? null : `gmail ${r.status}: ${String(j?.error?.message || 'send failed').slice(0, 200)}`
