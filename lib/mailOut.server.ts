@@ -29,13 +29,14 @@ export function buildMime(o: { from: string; to: string[]; cc?: string[]; subjec
 // MIME cru: sem isto o e-mail sai só com o endereço no From e SEM a assinatura que a pessoa configurou no Gmail. A fonte é
 // UMA só — o próprio Gmail (Configurações → Assinatura / «Send mail as» → nome); o app só lê (sendAs.get aceita o escopo
 // mail.google.com). Sem assinatura configurada, nada muda. Falha de leitura → segue sem, nunca trava um envio.
-export async function gmailIdentity(token: string, account: string): Promise<{ from: string; signature: string }> {
+// Nome: o do Gmail vence; vazio (a conta principal devolve "" mesmo com o nome trocado na tela, provado 11/12) → stream_mail_auth.display_name.
+export async function gmailIdentity(token: string, account: string, fallbackName?: string | null): Promise<{ from: string; signature: string }> {
   try {
     const r = await fetch(`${API}/settings/sendAs/${encodeURIComponent(account)}`, { headers: { Authorization: `Bearer ${token}` } })
     const j: any = r.ok ? await r.json() : null
-    const name = String(j?.displayName || '').replace(/[\r\n"]/g, '').trim()
+    const name = String(j?.displayName || fallbackName || '').replace(/[\r\n"]/g, '').trim()
     return { from: name ? `"${encSubject(name)}" <${account}>`.replace(/^"(=\?.*\?=)"/, '$1') : account, signature: String(j?.signature || '').trim() }
-  } catch { return { from: account, signature: '' } }
+  } catch { const n = String(fallbackName || '').replace(/[\r\n"]/g, '').trim(); return { from: n ? `"${encSubject(n)}" <${account}>`.replace(/^"(=\?.*\?=)"/, '$1') : account, signature: '' } }
 }
 
 // Corpo + assinatura: a assinatura entra antes da citação de uma resposta (como o Gmail faz), e nunca duas vezes.
@@ -53,7 +54,7 @@ export async function sendNewMail(db: SupabaseClient, o: { to: string | string[]
   if (mailProvider(auth) !== 'gmail') return 'slot 4 is not a Gmail box'
   const token = await freshAccessToken(db, auth)
   if (!token) return 'mail token refresh failed (gmail, slot 4)'
-  const id = await gmailIdentity(token, String(auth.account || 'gz28us@gmail.com'))
+  const id = await gmailIdentity(token, String(auth.account || 'gz28us@gmail.com'), (auth as any).display_name)
   const raw = b64url(buildMime({ from: id.from, to: Array.isArray(o.to) ? o.to : [o.to], cc: o.cc, subject: o.subject, html: withSignature(o.html, id.signature), attachments: o.attachments }))
   const r = await fetch(`${API}/messages/send`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw }) })
   const j: any = await r.json().catch(() => null)

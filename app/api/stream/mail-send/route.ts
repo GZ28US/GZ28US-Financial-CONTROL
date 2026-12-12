@@ -74,7 +74,7 @@ async function gmailSend(auth: any, b: any, to: string[], cc: string[], extraHea
     if (!b.subject && orig) subject = /^re:/i.test(orig) ? orig : `Re: ${orig}`
   }
 
-  const id = await gmailIdentity(tk.access_token, String(auth.account))   // nome + rodapé configurados no Gmail da caixa
+  const id = await gmailIdentity(tk.access_token, String(auth.account), auth.display_name)   // nome + rodapé configurados no Gmail da caixa
   const encSubject = /[^\x20-\x7e]/.test(subject) ? `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=` : subject
   const headers = [
     `From: ${id.from}`,
