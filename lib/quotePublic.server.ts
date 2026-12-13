@@ -196,6 +196,9 @@ export function publicDto(s: DocState, link: { id: string; gate: string; gate_ti
       valid_until: s.terms?.valid_until || doc.terms?.valid_until,
       sent_valid_until: doc.terms?.valid_until || null,
     } : null,
+    // FOTO POR ITEM (Márcio 13/12/2026): miniatura por linha, lida AO VIVO de invoice_items.image_url — fora do documento
+    // assinado (não entra no sha256), então a foto pode chegar depois do envio sem gerar revisão nova.
+    images: Object.fromEntries(s.bundle.items.filter(i => /^https:\/\//.test(String(i.image_url || ''))).map(i => [String(i.id), String(i.image_url)])),
     terms_text: TERMS_TEXT[lang], terms_sha256_now: termsSha256(lang), fl_estimate_text: FL_ESTIMATE_TEXT[lang],
     plan, last_seq: lastSeq, balance_pending_update: s.planDrift !== 0,
     // M4: a change order waiting for the client — what changes, in the client's language (lines are the frozen CO revision's)

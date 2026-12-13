@@ -95,7 +95,7 @@ export default function QuotePublic({ token, attemptId, print, previewDto }: { t
       {toast && <div className="q-keep fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-red-700 text-white text-sm px-4 py-3 rounded-lg shadow-lg max-w-[90vw] print:hidden" role="alert">{toast}</div>}
       {d.is_test && <div className="mb-3 text-center text-xs font-bold tracking-widest text-yellow-300 bg-yellow-900/40 border border-yellow-700 rounded py-1 print:hidden">TEST DOCUMENT — Stripe test mode</div>}
 
-      <PaperDoc doc={doc} plan={plan} lang={lang} isInvoice={isInvoice} />
+      <PaperDoc doc={doc} plan={plan} lang={lang} isInvoice={isInvoice} images={d.images} />
 
       <div className="q-features">
         {d.hired && <Card tone="green"><div className="font-semibold text-emerald-300">{T('hired', { code: d.hired.code, car: d.hired.car })}</div>

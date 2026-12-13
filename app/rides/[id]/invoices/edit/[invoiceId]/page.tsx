@@ -36,7 +36,7 @@ import { isBR } from '@/lib/books'
 // e a margem viva do editor NUNCA o reprecifica (lib/crossing.server.ts).
 // cancel_status (14/set/2026 — Márcio: «deixe nas invoices como estornado, e faça os controles financeiros»): o item cobrado
 // também se estorna. Fica na lista, riscado, e sai de todo total (lib/estorno.ts). Coluna: MIGRATION_invoice_items_cancel_status.sql.
-type Part = { id?: string; description: string; unit_price: string; quantity: string; base_cost?: string; payment_date?: string | null; kit_group?: string; kit_name?: string; source_item?: string; mirror_src?: string; cancel_status?: CancelStatus | null }
+type Part = { id?: string; description: string; unit_price: string; quantity: string; base_cost?: string; payment_date?: string | null; kit_group?: string; kit_name?: string; source_item?: string; mirror_src?: string; cancel_status?: CancelStatus | null; image_url?: string | null }
 type Service = { id?: string; description: string; price: string; payment_date?: string | null; duty_ids?: string[] }   // duty_ids: only while editing (the link lives in invoice_duties.service_id)
 // paid_at: ISO timestamp string when the user explicitly clicked PAID. Empty = UNPAID.
 // date_label: a milestone marker ("ARRIVAL" / "CONCLUSION") used
@@ -692,7 +692,7 @@ export default function EditInvoicePage() {
     const savedMargin = parseFloat(data.import_margin != null ? String(data.import_margin) : '0') || 0
     const savedFactor = 1 + savedMargin / 100
     const { data: partsData } = await supabase.from('invoice_items').select('*').eq('invoice_id', invoiceId).order('position', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })
-    if (partsData) setParts(partsData.map(p => ({ id: p.id, description: p.description, unit_price: String(p.unit_price), quantity: String(p.quantity), base_cost: p.base_cost != null ? String(p.base_cost) : (savedFactor !== 0 ? ((Number(p.unit_price) || 0) / savedFactor).toFixed(2) : String(p.unit_price)), payment_date: p.payment_date ?? null, kit_group: p.kit_group || undefined, kit_name: p.kit_name || undefined, source_item: p.source_item || undefined, mirror_src: p.mirror_src || undefined, cancel_status: normCancelStatus(p.cancel_status) })))
+    if (partsData) setParts(partsData.map(p => ({ id: p.id, description: p.description, unit_price: String(p.unit_price), quantity: String(p.quantity), base_cost: p.base_cost != null ? String(p.base_cost) : (savedFactor !== 0 ? ((Number(p.unit_price) || 0) / savedFactor).toFixed(2) : String(p.unit_price)), payment_date: p.payment_date ?? null, kit_group: p.kit_group || undefined, kit_name: p.kit_name || undefined, source_item: p.source_item || undefined, mirror_src: p.mirror_src || undefined, cancel_status: normCancelStatus(p.cancel_status), image_url: p.image_url || null })))
 
     const { data: servicesData } = await supabase.from('invoice_services').select('*').eq('invoice_id', invoiceId).order('created_at', { ascending: true })
     if (servicesData) setServices(servicesData.map(s => ({ id: s.id, description: s.description, price: String(s.price), payment_date: s.payment_date ?? null })))
@@ -2085,7 +2085,7 @@ export default function EditInvoicePage() {
       // reescrevia descrição/preço e recalculava base_cost pela margem viva, e o motor acusava base_cost divergente).
       const { error } = part.mirror_src
         ? await supabase.from('invoice_items').update({ cancel_status: normCancelStatus(editingPart.cancel_status) }).eq('id', part.id)
-        : await supabase.from('invoice_items').update({ description: editingPart.description, unit_price: parseFloat(editingPart.unit_price), quantity: parseFloat(editingPart.quantity), base_cost: parseFloat(base) || 0, cancel_status: normCancelStatus(editingPart.cancel_status) }).eq('id', part.id)
+        : await supabase.from('invoice_items').update({ description: editingPart.description, unit_price: parseFloat(editingPart.unit_price), quantity: parseFloat(editingPart.quantity), base_cost: parseFloat(base) || 0, cancel_status: normCancelStatus(editingPart.cancel_status), image_url: (editingPart.image_url || '').trim() || null }).eq('id', part.id)
       if (error) { alert(error.message); return }
     }
     const updated = [...parts]; updated[editingPartIndex!] = part.mirror_src ? { ...part, cancel_status: normCancelStatus(editingPart.cancel_status) } : { ...editingPart, id: part.id, base_cost: base }; setParts(updated)
@@ -2832,6 +2832,7 @@ export default function EditInvoicePage() {
           kit_name: p.kit_name || null,
           source_item: p.source_item || null,
           cancel_status: normCancelStatus(p.cancel_status),
+          image_url: (p.image_url || '').trim() || null,
         })
       } else {
         const upd: any = { position: i, payment_date: isValidDate(p.payment_date || '') ? p.payment_date : null }
@@ -4326,6 +4327,10 @@ export default function EditInvoicePage() {
                             <div className={`${smallInputClass} w-full opacity-50`}>{formatUSD((parseFloat(editingPart.unit_price || '0')) * (parseFloat(editingPart.quantity || '0')))}</div>
                           </div>
                         </div>
+                        {/* FOTO DO ITEM (Márcio 13/12/2026): URL pública da foto; vira miniatura na quote do cliente e aqui. */}
+                        <div><label className="block mb-1 text-sm text-gray-400">PHOTO URL</label>
+                          <input type="url" placeholder="https://…" value={editingPart.image_url || ''} onChange={(e) => setEditingPart({ ...editingPart, image_url: e.target.value })} className={`${smallInputClass} w-full`} />
+                        </div>
                         {/* ESTORNO DO ITEM (14/set/2026): o mesmo seletor da despesa. Marcar grava SÓ cancel_status — o
                             item fica na invoice, riscado, e sai do sub-total, do grand total e do pending balance. */}
                         <div className="flex gap-3 max-w-md">
@@ -4338,6 +4343,7 @@ export default function EditInvoicePage() {
                       </div>
                     ) : (
                       <div className={`flex items-center justify-between gap-4 px-4 py-3 ${index < parts.length - 1 ? 'border-b border-gray-700' : ''}`}>
+                        {part.image_url && <a href={part.image_url} target="_blank" rel="noopener noreferrer" className="shrink-0" title="Open photo in a new tab"><img src={part.image_url} alt="" loading="lazy" className="w-12 h-12 object-cover rounded-lg border border-gray-600 bg-white" /></a>}
                         <div className="flex-1 min-w-0">
                           <p className={`text-base font-bold truncate ${partFora.has(part) ? 'text-gray-500' : (isQuote || isValidDate(part.payment_date || '')) ? '' : 'text-yellow-400'}`} title={part.description}>{part.description}{partFora.has(part) || isQuote || isValidDate(part.payment_date || '') ? '' : ' — PENDING'}</p>
                           {showPartNumbers && pnFor(part) && <p className="text-xs text-gray-500">PN: {pnFor(part)}</p>}

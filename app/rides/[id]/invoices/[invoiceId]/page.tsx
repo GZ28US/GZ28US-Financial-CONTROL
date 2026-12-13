@@ -57,7 +57,7 @@ type Client = {
 // na onda 9 (MIGRATION_pacote_onda9_regra_dos_campos.sql); o tipo não promete mais um
 // campo que a tela não usa.
 // cancel_status (14/set/2026, MIGRATION_invoice_items_cancel_status.sql): o item estornado fica na lista, riscado, e sai dos totais.
-type Part = { id: string; description: string; unit_price: number; quantity: number; payment_date: string | null; kit_group?: string | null; kit_name?: string | null; source_item?: string | null; mirror_expense_id?: string | null; cancel_status?: string | null }
+type Part = { id: string; description: string; unit_price: number; quantity: number; payment_date: string | null; kit_group?: string | null; kit_name?: string | null; source_item?: string | null; mirror_expense_id?: string | null; cancel_status?: string | null; image_url?: string | null }
 type Service = { id: string; description: string; price: number }
 type Payment = { id: string; amount: number; amount_brl: number | null; payment_date: string | null; source: string | null; paid_to: string | null; description: string | null; paid_at: string | null; date_label: string | null }
 type Note = { id: string; note: string }
@@ -1069,6 +1069,7 @@ export default function ViewInvoicePage() {
                             const mOut = partFora.has(m)
                             return (
                               <div key={m.id} className="flex items-center justify-between gap-4 px-4 py-2">
+                                {m.image_url && <a href={m.image_url} target="_blank" rel="noopener noreferrer" className="shrink-0" title="Open photo in a new tab"><img src={m.image_url} alt="" loading="lazy" className="w-12 h-12 object-cover rounded-lg border border-gray-600 bg-white" /></a>}
                                 <div className="flex-1 min-w-0">
                                   <p className={`text-base truncate ${mOut ? 'text-gray-500' : (invoice.is_quote || mPaid) ? '' : 'text-yellow-400'}`} title={m.description}>{m.description}{mOut || invoice.is_quote || mPaid ? '' : ' — PENDING'}</p>
                                   {showPartNumbers && pnFor(m) && <p className="text-xs text-gray-500">PN: {pnFor(m)}</p>}
@@ -1087,6 +1088,7 @@ export default function ViewInvoicePage() {
                   const partOut = partFora.has(part)
                   return (
                   <div key={part.id} className="flex items-center justify-between gap-4 px-4 py-3 border-b border-gray-700">
+                    {part.image_url && <a href={part.image_url} target="_blank" rel="noopener noreferrer" className="shrink-0" title="Open photo in a new tab"><img src={part.image_url} alt="" loading="lazy" className="w-12 h-12 object-cover rounded-lg border border-gray-600 bg-white" /></a>}
                     <div className="flex-1 min-w-0">
                       <p className={`text-base font-bold truncate ${partOut ? 'text-gray-500' : (invoice.is_quote || partPaid) ? '' : 'text-yellow-400'}`} title={part.description}>{part.description}{partOut || invoice.is_quote || partPaid ? '' : ' — PENDING'}</p>
                       {showPartNumbers && pnFor(part) && <p className="text-xs text-gray-500">PN: {pnFor(part)}</p>}

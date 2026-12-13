@@ -51,6 +51,9 @@ export const PAPER_CSS = `
 .pi-table tbody td { padding: 4px 6px; vertical-align: top; border-left: 0.5px solid #e8e8e8; border-right: 0.5px solid #e8e8e8; border-bottom: 0.5px solid #ececec; }
 .pi-table tbody tr:nth-child(even) td { background: #fafafa; }
 .pi-table td.r { text-align: right; }
+.pi-desc { display: flex; align-items: center; gap: 6px; }
+.pi-thumb { flex: none; line-height: 0; }
+.pi-thumb img { width: 34px; height: 34px; object-fit: cover; border: 1px solid #bbb; border-radius: 3px; background: #fff; }
 .pi-subtotal td { background: #efefef !important; font-weight: 700; border-top: 1px solid #bbb !important; }
 .pi-ptotal td, .pi-stotal td { background: #111 !important; color: white !important; font-weight: 900; font-size: 9px; }
 .pi-totals-wrap { display: flex; justify-content: flex-end; margin-bottom: 7px; }
@@ -68,7 +71,9 @@ export const PAPER_CSS = `
 
 type Row = [string, string]
 
-export default function PaperDoc({ doc, plan, lang, isInvoice }: { doc: any; plan: any[]; lang: Lang; isInvoice?: boolean }) {
+export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: any; plan: any[]; lang: Lang; isInvoice?: boolean; images?: Record<string, string> }) {
+  // miniatura da peça: clicar abre a foto grande em nova aba (Márcio 13/12/2026)
+  const thumb = (l: any) => images?.[l.id] ? <a href={images[l.id]} target="_blank" rel="noopener noreferrer" className="pi-thumb"><img src={images[l.id]} alt="" loading="lazy" /></a> : null
   const T = W[lang] || W.en
   const h = doc.header || {}, tot = doc.totals || {}, cl = doc.client || null, vh = doc.vehicle || null
   const code = h.display_code || h.code || ''
@@ -103,7 +108,7 @@ export default function PaperDoc({ doc, plan, lang, isInvoice }: { doc: any; pla
       const members = items.filter(x => x.kit_group === l.kit_group)
       itemRows.push(<tr key={'k' + l.kit_group} style={{ background: '#eef2f2' }}><td colSpan={3} style={{ fontWeight: 700 }}>{l.kit_name || 'Kit'}</td><td className="r" style={{ fontWeight: 700 }}>{groupTotal(members, sum(members))}</td></tr>)
     }
-    itemRows.push(<tr key={l.id}><td style={l.kit_group ? { paddingLeft: 16 } : undefined}>{l.description}</td>
+    itemRows.push(<tr key={l.id}><td style={l.kit_group ? { paddingLeft: 16 } : undefined}>{thumb(l) ? <span className="pi-desc">{thumb(l)}<span>{l.description}</span></span> : l.description}</td>
       <td className="r">{l.display === 'price' ? money(l.unit_price, lang) : zero(l)}</td><td className="r">{l.quantity || 1}</td><td className="r">{shown(l)}</td></tr>)
   }
   const itemsTotal = Number(tot.parts ?? sum(items)), servicesTotal = Number(tot.services ?? sum(services))
