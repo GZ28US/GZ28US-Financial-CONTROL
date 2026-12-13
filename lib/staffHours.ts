@@ -144,8 +144,11 @@ export function payFor(seconds: number, rate: number) {
   const h = Math.max(0, seconds) / 3600
   const regular = Math.min(h, OVERTIME_AFTER_HOURS), overtime = Math.max(h - OVERTIME_AFTER_HOURS, 0)
   const r2 = (v: number) => Math.round(v * 100) / 100
-  const otRate = r2(rate * OVERTIME_FACTOR), regAmt = r2(regular * rate), otAmt = r2(overtime * rate * OVERTIME_FACTOR)
-  return { regular_hours: r2(regular), overtime_hours: r2(overtime), overtime_rate: otRate, regular_amount: regAmt, overtime_amount: otAmt, amount: r2(regAmt + otAmt) }
+  // HORAS EM 2 CASAS ANTES DE MULTIPLICAR (Márcio 13/12/2026, folha pelo Gusto): o Gusto recebe as horas com 2 casas e paga
+  // horas × taxa. Multiplicando os segundos exatos o app dava US$ 679,47 e o holerite US$ 679,49 na mesma semana (39,97 h × 17).
+  const regH = r2(regular), otH = r2(overtime)
+  const otRate = r2(rate * OVERTIME_FACTOR), regAmt = r2(regH * rate), otAmt = r2(otH * rate * OVERTIME_FACTOR)
+  return { regular_hours: regH, overtime_hours: otH, overtime_rate: otRate, regular_amount: regAmt, overtime_amount: otAmt, amount: r2(regAmt + otAmt) }
 }
 
 // A semana inteira de uma pessoa. `events` já filtrados para ela, em ordem; `adjustments` não anulados dela.
