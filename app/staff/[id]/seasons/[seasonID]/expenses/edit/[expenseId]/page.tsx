@@ -108,6 +108,21 @@ export default function EditExpensePage() {
   async function saveExpense() {
     if (!amount) { alert('Please enter an amount'); return }
 
+    // HOURLY é do cronômetro e do Gusto: o valor, o dia de pagamento e a baixa NÃO são desta tela. Antes, salvar uma HOURLY
+    // aqui gravava expense_date = null e payment_date = null — a semana perdia o dia de pagamento, o robô criava outra linha
+    // e uma semana PAGA voltava a aberta (13/12/2026). Aqui só entram referência, fornecedor e comprovante.
+    if (type === 'HOURLY') {
+      const { error } = await supabase.from('staff_expenses').update({
+        supplier: supplier.trim() || null,
+        payment_reference: paymentReference.trim() || null,
+        receipt_url: receiptUrls.length > 0 ? JSON.stringify(receiptUrls) : null,
+        updated_at: new Date().toISOString(),
+      }).eq('id', expenseId)
+      if (error) { alert(error.message); return }
+      router.push(`/staff/${staffId}/seasons/${seasonID}/expenses`)
+      return
+    }
+
     // Recurring rows (DAILY/WEEKLY/MONTHLY) are payroll/forecast definitions,
     // not actual payments — they never carry a payment_date. No expenseDate
     // override here so an untouched save round-trips the stored payment_date.
