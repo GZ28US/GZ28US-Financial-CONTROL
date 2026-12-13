@@ -157,7 +157,10 @@ function footer(pdf: jsPDF, k: ReturnType<typeof kit>, left: string, lang: Lang)
   }
 }
 
-export function revisionPdf(o: { document: any; seq: number; sha256: string; approval?: any | null; cert: CertMode; incomesPaid?: Record<number, boolean> }): Buffer {
+// FOTO POR ITEM (Márcio 13/12/2026): miniatura da peça na coluna da descrição. As imagens chegam já baixadas (lib/docFiles.server
+// lineImages) — esta função continua síncrona e sem rede. Só JPEG/PNG (o jsPDF não lê WebP); imagem que falhar some, a linha fica.
+export type PdfLineImages = Record<string, { data: string; fmt: 'JPEG' | 'PNG' }>
+export function revisionPdf(o: { document: any; seq: number; sha256: string; approval?: any | null; cert: CertMode; incomesPaid?: Record<number, boolean>; images?: PdfLineImages }): Buffer {
   const d = o.document, lang: Lang = (d.language === 'pt' ? 'pt' : 'en'), T = L[lang], h = d.header || {}, tot = d.totals || {}
   const pdf = new jsPDF({ unit: 'pt', format: 'letter' })
   const k = kit(pdf)
@@ -199,21 +202,32 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
     : (ls.some((l: any) => l.display === 'included') ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
   if (items.length) {
     y = secTitle(pdf, k, y, T.items)
-    const body: any[] = [], seen = new Set<string>()
+    const body: any[] = [], seen = new Set<string>(), TH = px(30)
     for (const l of items) {
       if (l.kit_group && !seen.has(l.kit_group)) {
         seen.add(l.kit_group)
         const kt = sumOf(items.filter((x: any) => x.kit_group === l.kit_group))
         body.push([cell(l.kit_name || 'Kit', { fillColor: C.kit, fontStyle: 'bold' }, 3), cell(kt ? money(kt, lang) : t(lang, d.header?.has_package ? 'included' : 'courtesy').toUpperCase(),{ ...R, fillColor: C.kit, fontStyle: 'bold' })])
       }
-      body.push([cell(l.description, l.kit_group ? { cellPadding: { top: px(4), bottom: px(4), left: px(16), right: px(6) } } : {}), cell(unitShown(l), R), cell(String(l.quantity || 1), R), cell(shown(l), R)])
+      const img = o.images?.[String(l.id)], left = l.kit_group ? px(16) : px(6)
+      const dc: any = cell(l.description, img ? { cellPadding: { top: px(4), bottom: px(4), left: left + TH + px(5), right: px(6) }, minCellHeight: TH + px(6) } : l.kit_group ? { cellPadding: { top: px(4), bottom: px(4), left: px(16), right: px(6) } } : {})
+      if (img) { dc._img = img; dc._left = left }
+      body.push([dc, cell(unitShown(l), R), cell(String(l.quantity || 1), R), cell(shown(l), R)])
     }
     const itemsTotal = Number(tot.parts ?? sumOf(items))
     body.push([cell(T.subtotal, { ...R, ...SUB }, 3), cell(zeroTotal(items, itemsTotal), { ...R, ...SUB })])
     body.push([cell(T.itemsTotal, { ...R, ...BLACKROW }, 3), cell(zeroTotal(items, itemsTotal), { ...R, ...BLACKROW })])
     autoTable(pdf, { ...tableBase(), startY: y,
       head: [[T.desc, cell(T.unit, R), cell(T.qt, R), cell(T.total, R)].map(c => typeof c === 'string' ? pdfText(c.toUpperCase()) : { ...c, content: c.content.toUpperCase() })],
-      body, columnStyles: { 0: { cellWidth: k.CW * 0.56 }, 1: { cellWidth: k.CW * 0.16 }, 2: { cellWidth: k.CW * 0.08 }, 3: { cellWidth: k.CW * 0.20 } } })
+      body, columnStyles: { 0: { cellWidth: k.CW * 0.56 }, 1: { cellWidth: k.CW * 0.16 }, 2: { cellWidth: k.CW * 0.08 }, 3: { cellWidth: k.CW * 0.20 } },
+      didDrawCell: (data: any) => {
+        const raw = data.cell?.raw
+        if (data.section !== 'body' || data.column.index !== 0 || !raw?._img) return
+        try {
+          const p = pdf.getImageProperties(raw._img.data), r = Math.min(TH / p.width, TH / p.height), w = p.width * r, h = p.height * r
+          pdf.addImage(raw._img.data, raw._img.fmt, data.cell.x + raw._left + (TH - w) / 2, data.cell.y + px(3) + (TH - h) / 2, w, h, undefined, 'FAST')
+        } catch { /* imagem ilegível: a linha sai sem foto */ }
+      } })
     y = (pdf as any).lastAutoTable.finalY + px(7)
   }
   if (services.length) {

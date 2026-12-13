@@ -148,7 +148,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ id: string; act
     if (action === 'pdf') {
       // the STAFF copy: the frozen revision + the FULL certificate (contact, IP, recorder). Generated, never stored.
       const rev = Number(req.nextUrl.searchParams.get('rev') || 0) || undefined
-      const p = staffRevisionPdf(s, rev, 'full')
+      const p = await staffRevisionPdf(s, rev, 'full')
       if (!p) return bad('no revision — SEND first', 404)
       return new NextResponse(new Uint8Array(p.buf), { headers: pdfResponseHeaders(p.name) })
     }
