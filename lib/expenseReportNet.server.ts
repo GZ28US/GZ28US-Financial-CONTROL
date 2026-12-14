@@ -171,7 +171,7 @@ export async function enforceReceiptPaid(db: SupabaseClient): Promise<{ fixed: n
     // receipt_proves_payment TEM de vir no select (conferido em 30/ago/2026):
     // sem ele a guarda logo abaixo comparava undefined === false e NUNCA
     // disparava — a blindagem existia no banco e estava morta no código.
-    .select('id, item, expense_date, created_at, receipt_url, receipt_proves_payment, invoices!inner(is_quote)')
+    .select('id, item, supplier, expense_date, created_at, receipt_url, receipt_proves_payment, invoices!inner(is_quote)')
     .not('receipt_url', 'is', null).is('payment_date', null).eq('invoices.is_quote', false)
   for (const e of (ie || []) as any[]) {
     if (!e.receipt_url || e.receipt_url === '[]') continue
@@ -194,6 +194,11 @@ export async function enforceReceiptPaid(db: SupabaseClient): Promise<{ fixed: n
     // Agora quem blinda e o campo receipt_proves_payment=false, que ninguem
     // apaga limpando texto. O marcador no nome nao protege mais nada.
     if (e.receipt_proves_payment === false) continue
+    // IMPORTAÇÃO POWERTRADE NUNCA É PAGA POR ANEXO (14/12/2026, caso 068.3 Alex Aguiar): o documento que se anexa na
+    // linha «Importação — caixa …» é a tabela «Carga dd/mm» da Ana — é a COBRANÇA, não o recibo. A importação se paga
+    // depois, por PIX, e quem dá a baixa é quem lança o PIX. Com a tabela anexada, este robô carimbou 3 caixas
+    // (US$ 1.175) como pagas em 12/12 e o balão EXPENSE PAID saiu no grupo sem o dinheiro ter saído.
+    if (/powertrade/i.test(String(e.supplier || ''))) continue
     const d = dateOf(e); if (!d) continue
     const { error } = await db.from('invoice_expenses').update(patch(e, d)).eq('id', e.id)
     if (!error) { fixed++; await hidden('invoice_expenses', e.id) }
