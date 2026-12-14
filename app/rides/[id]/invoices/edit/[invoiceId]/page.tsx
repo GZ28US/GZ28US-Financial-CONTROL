@@ -37,7 +37,7 @@ import { isBR } from '@/lib/books'
 // cancel_status (14/set/2026 — Márcio: «deixe nas invoices como estornado, e faça os controles financeiros»): o item cobrado
 // também se estorna. Fica na lista, riscado, e sai de todo total (lib/estorno.ts). Coluna: MIGRATION_invoice_items_cancel_status.sql.
 type Part = { id?: string; description: string; unit_price: string; quantity: string; base_cost?: string; payment_date?: string | null; kit_group?: string; kit_name?: string; source_item?: string; mirror_src?: string; cancel_status?: CancelStatus | null; price_tbc?: boolean; image_url?: string | null }
-type Service = { id?: string; description: string; price: string; payment_date?: string | null; duty_ids?: string[] }   // duty_ids: only while editing (the link lives in invoice_duties.service_id)
+type Service = { id?: string; description: string; price: string; payment_date?: string | null; duty_ids?: string[]; third_party?: boolean }   // duty_ids: only while editing (the link lives in invoice_duties.service_id)
 // paid_at: ISO timestamp string when the user explicitly clicked PAID. Empty = UNPAID.
 // date_label: a milestone marker ("ARRIVAL" / "CONCLUSION") used
 // INSTEAD of a calendar payment_date. Empty = a real date (or undated) is used.
@@ -695,7 +695,7 @@ export default function EditInvoicePage() {
     if (partsData) setParts(partsData.map(p => ({ id: p.id, description: p.description, unit_price: String(p.unit_price), quantity: String(p.quantity), base_cost: p.base_cost != null ? String(p.base_cost) : (savedFactor !== 0 ? ((Number(p.unit_price) || 0) / savedFactor).toFixed(2) : String(p.unit_price)), payment_date: p.payment_date ?? null, kit_group: p.kit_group || undefined, kit_name: p.kit_name || undefined, source_item: p.source_item || undefined, mirror_src: p.mirror_src || undefined, cancel_status: normCancelStatus(p.cancel_status), image_url: p.image_url || null, price_tbc: !!p.price_tbc })))
 
     const { data: servicesData } = await supabase.from('invoice_services').select('*').eq('invoice_id', invoiceId).order('created_at', { ascending: true })
-    if (servicesData) setServices(servicesData.map(s => ({ id: s.id, description: s.description, price: String(s.price), payment_date: s.payment_date ?? null })))
+    if (servicesData) setServices(servicesData.map(s => ({ id: s.id, description: s.description, price: String(s.price), payment_date: s.payment_date ?? null, third_party: !!s.third_party })))
 
     const { data: paymentsData } = await supabase.from('invoice_incomes').select('*').eq('invoice_id', invoiceId).order('created_at', { ascending: true })
     if (paymentsData) setPayments(sortByDateAsc(paymentsData.map(p => ({
@@ -2130,7 +2130,7 @@ export default function EditInvoicePage() {
     if (!editingService.description) { alert('Please enter a description'); return }
     const svc = services[editingServiceIndex!]
     if (svc.id) {
-      const { error } = await supabase.from('invoice_services').update({ description: editingService.description, price: parseFloat(editingService.price) || 0 }).eq('id', svc.id)
+      const { error } = await supabase.from('invoice_services').update({ description: editingService.description, price: parseFloat(editingService.price) || 0, third_party: !!editingService.third_party }).eq('id', svc.id)
       if (error) { alert(error.message); return }
       // the duties of this service (the link lives on the duty): checked → point here, unchecked → let go
       const pick = new Set(editingService.duty_ids || [])
@@ -2855,7 +2855,7 @@ export default function EditInvoicePage() {
     }
     const newServices = services.filter(s => !s.id)
     if (newServices.length > 0) {
-      const { error: e } = await supabase.from('invoice_services').insert(newServices.map(s => ({ invoice_id: invoiceId, description: s.description, price: parseFloat(s.price) || 0, payment_date: isValidDate(s.payment_date || '') ? s.payment_date : null })))
+      const { error: e } = await supabase.from('invoice_services').insert(newServices.map(s => ({ invoice_id: invoiceId, description: s.description, price: parseFloat(s.price) || 0, payment_date: isValidDate(s.payment_date || '') ? s.payment_date : null, third_party: !!s.third_party })))
       if (e) { alert(e.message); return }
     }
     // Persist the auto-calculated Full Project Labor on an existing row (the
@@ -4409,6 +4409,8 @@ export default function EditInvoicePage() {
                             </div>
                           </div>
                         </div>
+                        {/* TERCEIROS (Márcio 13/12/2026): serviço a US$ 0 feito por fora — o papel diz THIRD PARTY / TERCEIROS no lugar do tempo. */}
+                        {!(parseFloat(editingService.price) > 0) && <label className="flex items-center gap-2 text-sm text-gray-300"><input type="checkbox" checked={!!editingService.third_party} onChange={(e) => setEditingService({ ...editingService, third_party: e.target.checked })} /> THIRD PARTY (the $0 line prints «THIRD PARTY» instead of the hours)</label>}
                         {duties.some(d => d.id) && (editingService.id ? <div><label className="block mb-1 text-sm text-gray-400">DUTIES OF THIS SERVICE — the client sees 2× their real hours here (display only, never in the price){editingService.duty_ids?.length ? ` · shows ${fmtServiceHours(Math.round(duties.filter(d => editingService.duty_ids!.includes(d.id)).reduce((t, d) => t + (d.estimated_seconds || 0), 0) / 3600 * 2 * 100) / 100)}` : ''}</label>
                           <div className="max-h-56 overflow-y-auto border border-gray-700 rounded-xl p-2 space-y-1">
                             {duties.filter(d => d.id).map(d => { const other = d.service_id && d.service_id !== editingService.id ? services.find(x => x.id === d.service_id) : null; return (
@@ -4426,7 +4428,7 @@ export default function EditInvoicePage() {
                       <div className={`flex items-center justify-between gap-4 px-4 py-3 ${index < services.length - 1 ? 'border-b border-gray-700' : ''}`}>
                         <div className="flex-1 min-w-0">
                           <p className={`text-base font-bold truncate ${(isQuote || isValidDate(svc.payment_date || '')) ? '' : 'text-yellow-400'}`} title={serviceDisplayName(svc.description)}>{serviceDisplayName(svc.description)}{(isQuote || isValidDate(svc.payment_date || '')) ? '' : ' — PENDING'}</p>
-                          <p className="text-sm text-gray-400">{!svc.price || parseFloat(svc.price) === 0 ? ZERO_SVC : formatUSD(parseFloat(svc.price))}{svcHoursOf(svc.id) != null ? ` · ${fmtServiceHours(svcHoursOf(svc.id))} (2× the duties)` : ''}</p>
+                          <p className="text-sm text-gray-400">{!svc.price || parseFloat(svc.price) === 0 ? (svc.third_party ? 'THIRD PARTY' : ZERO_SVC) : formatUSD(parseFloat(svc.price))}{svcHoursOf(svc.id) != null ? ` · ${fmtServiceHours(svcHoursOf(svc.id))} (2× the duties)` : ''}</p>
                           {!isQuote && <p className="text-sm text-gray-500">{isValidDate(svc.payment_date || '') ? `Paid: ${formatDate(svc.payment_date || '')}` : 'Not paid yet'}</p>}
                         </div>
                         <div className="flex gap-2 shrink-0">

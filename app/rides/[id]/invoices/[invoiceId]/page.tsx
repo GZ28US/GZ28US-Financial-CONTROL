@@ -58,7 +58,7 @@ type Client = {
 // campo que a tela não usa.
 // cancel_status (14/set/2026, MIGRATION_invoice_items_cancel_status.sql): o item estornado fica na lista, riscado, e sai dos totais.
 type Part = { id: string; description: string; unit_price: number; quantity: number; payment_date: string | null; kit_group?: string | null; kit_name?: string | null; source_item?: string | null; mirror_expense_id?: string | null; cancel_status?: string | null; price_tbc?: boolean | null; image_url?: string | null }
-type Service = { id: string; description: string; price: number }
+type Service = { id: string; description: string; price: number; third_party?: boolean | null }
 type Payment = { id: string; amount: number; amount_brl: number | null; payment_date: string | null; source: string | null; paid_to: string | null; description: string | null; paid_at: string | null; date_label: string | null }
 type Note = { id: string; note: string }
 // order_number: ORDER NUMBER é SAGRADO (29/ago/2026) — o pedido mora na linha.
@@ -598,7 +598,7 @@ export default function ViewInvoicePage() {
   const ptPrint = clientSpeaksPortuguese(client?.country)
   const svcHours = servicesHours(services, dutyRows)
   // MÃO DE OBRA TOTAL no topo (Márcio 13/12/2026): serviço a US$ 0 com duty mostra o TEMPO (2×) no lugar do preço
-  const hoursAsPrice = (sv: { id: string; price: number }) => laborIncluded(services) && Number(sv.price) === 0 && svcHours.has(sv.id)
+  const hoursAsPrice = (sv: { id: string; price: number; third_party?: boolean | null }) => !sv.third_party && laborIncluded(services) && Number(sv.price) === 0 && svcHours.has(sv.id)
   const svcHasHours = services.some(sv => svcHours.has(sv.id) && !hoursAsPrice(sv))
   const T = ptPrint ? {
     quoteNo: 'Orçamento #', invoiceNo: 'Fatura #', hiring: 'Contratação', entry: 'Entrada', deliveryHdr: 'Entrega',
@@ -607,7 +607,7 @@ export default function ViewInvoicePage() {
     items: 'Itens', desc: 'Descrição', unit: 'Preço Unit.', qt: 'Qt', total: 'Total', subtotal: 'Sub-Total', flTax: 'Imposto sobre vendas da Flórida', flExempt: 'Isento de imposto sobre vendas da Flórida', itemsTotal: 'Total dos Itens',
     services: 'Serviços', servicesTotal: 'Total dos Serviços', hours: 'Horas', itemsServices: 'Itens + Serviços', discount: 'Desconto', grand: 'Total Geral',
     payments: 'Pagamentos', date: 'Data', source: 'Origem', amount: 'Valor', totalPaidL: 'Total Pago', balance: 'Saldo',
-    notesT: 'Observações', deliverySig: 'Data de Entrega', clientSig: 'Cliente — Nome Legível', courtesy: 'CORTESIA', tbc: 'A CONFIRMAR', included: 'INCLUÍDO',
+    notesT: 'Observações', deliverySig: 'Data de Entrega', clientSig: 'Cliente — Nome Legível', courtesy: 'CORTESIA', tbc: 'A CONFIRMAR', third: 'TERCEIROS', included: 'INCLUÍDO',
     REFUNDED: 'ESTORNADO', CANCELLED: 'CANCELADO',
   } : {
     quoteNo: 'Quote #', invoiceNo: 'Invoice #', hiring: 'Hiring', entry: 'Entry', deliveryHdr: 'Delivery',
@@ -616,7 +616,7 @@ export default function ViewInvoicePage() {
     items: 'Items', desc: 'Description', unit: 'Unit Price', qt: 'Qt', total: 'Total', subtotal: 'Sub-Total', flTax: 'Florida Sales Tax', flExempt: 'Florida sales tax exempt', itemsTotal: 'Items Total',
     services: 'Services', servicesTotal: 'Services Total', hours: 'Hours', itemsServices: 'Items + Services', discount: 'Discount', grand: 'Grand Total',
     payments: 'Payments', date: 'Date', source: 'Source', amount: 'Amount', totalPaidL: 'Total Paid', balance: 'Balance',
-    notesT: 'Notes', deliverySig: 'Delivery Date', clientSig: 'Client — Printed Name', courtesy: 'COURTESY', tbc: 'TO BE CONFIRMED', included: 'INCLUDED',
+    notesT: 'Notes', deliverySig: 'Delivery Date', clientSig: 'Client — Printed Name', courtesy: 'COURTESY', tbc: 'TO BE CONFIRMED', third: 'THIRD PARTY', included: 'INCLUDED',
     REFUNDED: 'REFUNDED', CANCELLED: 'CANCELLED',
   }
   // PACOTE (09/11/2026, Márcio «wrong!!!!»): componente de pacote não é cortesia — é INCLUÍDO no preço do pacote. Toda linha
@@ -625,6 +625,7 @@ export default function ViewInvoicePage() {
   const ZERO = isPackageInvoice(invoice, partsVivos, services) ? T.included : T.courtesy
   // linha de US$ 0 marcada «a confirmar» (invoice_items.price_tbc, Márcio 13/12/2026) nunca diz cortesia/incluído
   const ZERO_SVC = laborIncluded(services) ? T.included : ZERO   // mão de obra total com preço → serviço a US$ 0 é INCLUDED
+  const zeroSvc = (sv: { third_party?: boolean | null }) => sv.third_party ? T.third : ZERO_SVC   // «terceiros no lugar do tempo» (Márcio 13/12)
   const zeroOf = (p: { price_tbc?: boolean | null }) => p.price_tbc ? T.tbc : ZERO
 
   return (
@@ -806,7 +807,7 @@ export default function ViewInvoicePage() {
                     <tr key={sv.id}>
                       <td>{sv.description}</td>
                       {svcHasHours && <td className="r">{hoursAsPrice(sv) ? '' : fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en')}</td>}
-                      <td className="r">{hoursAsPrice(sv) ? fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en') : sv.price === 0 ? ZERO_SVC : formatUSD(sv.price)}</td>
+                      <td className="r">{hoursAsPrice(sv) ? fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en') : sv.price === 0 ? zeroSvc(sv) : formatUSD(sv.price)}</td>
                     </tr>
                   ))}
                   <tr className="pi-stotal"><td className="r" colSpan={svcHasHours ? 2 : 1}>{T.servicesTotal}</td><td className="r">{/* pacote fechado: o preço está no item, todo serviço INCLUÍDO → nunca «$0.00» (09/11/2026) */}{Math.abs(servicesTotal) < 0.005 ? ZERO : formatUSD(servicesTotal)}</td></tr>
@@ -932,7 +933,7 @@ export default function ViewInvoicePage() {
                     {bServices.map((sv: any, i: number) => (
                       <div key={i} className="flex justify-between gap-4 text-sm border-b border-gray-800 py-1">
                         <span className="min-w-0 truncate" title={sv.description}>{sv.description}</span>
-                        <span className="text-gray-400 shrink-0">{hoursAsPrice(sv) ? fmtServiceHours(svcHours.get(sv.id)) : Number(sv.price) === 0 ? ZERO_SVC : formatUSD(Number(sv.price) || 0)}</span>
+                        <span className="text-gray-400 shrink-0">{hoursAsPrice(sv) ? fmtServiceHours(svcHours.get(sv.id)) : Number(sv.price) === 0 ? zeroSvc(sv) : formatUSD(Number(sv.price) || 0)}</span>
                       </div>
                     ))}
                     <div className="flex justify-between text-sm font-bold pt-1"><span>SERVICES TOTAL</span><span>{formatUSD(svcTot)}</span></div>
@@ -1119,7 +1120,7 @@ export default function ViewInvoicePage() {
                   <div key={svc.id} className={`flex items-center justify-between gap-4 px-4 py-3 ${index < services.length - 1 ? 'border-b border-gray-700' : ''}`}>
                     <p className="text-base font-bold flex-1 truncate" title={svc.description}>{svc.description}</p>
                     {svcHours.has(svc.id) && !hoursAsPrice(svc) && <p className="text-gray-400 font-bold shrink-0" title="2× the real hours of its duties — display only">{fmtServiceHours(svcHours.get(svc.id))}</p>}
-                    <p className="text-gray-400 font-bold">{hoursAsPrice(svc) ? fmtServiceHours(svcHours.get(svc.id)) : svc.price === 0 ? ZERO_SVC : formatUSD(svc.price)}</p>
+                    <p className="text-gray-400 font-bold">{hoursAsPrice(svc) ? fmtServiceHours(svcHours.get(svc.id)) : svc.price === 0 ? zeroSvc(svc) : formatUSD(svc.price)}</p>
                   </div>
                 ))}
                 <div className="border-t border-gray-700 px-4 py-3 flex justify-between"><span className="font-bold text-lg">SERVICES TOTAL</span><span className="text-xl font-bold">{formatUSD(servicesTotal)}</span></div>

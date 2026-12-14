@@ -120,7 +120,8 @@ export function buildRevision(b: InvoiceMoneyBundle, terms: Terms, plan: PlanRow
       ...(kind === 'service' && row.hours != null ? { hours: Number(row.hours) } : {}),   // 2× the duty — display only (lib/serviceHours)
       // «tbc» (Márcio 13/12/2026): linha de US$ 0 marcada invoice_items.price_tbc = preço A CONFIRMAR, nunca cortesia/incluído
       // «hours» (Márcio 13/12/2026): com a mão de obra total no topo, cada serviço a US$ 0 mostra o TEMPO (2× a duty) no lugar do preço
-      display: total !== 0 ? 'price' : kind === 'service' && hasWholeLabor && row.hours != null ? 'hours' : (kind === 'item' && row.price_tbc ? 'tbc' : (hasPackage || row.kit_group || (kind === 'service' && hasWholeLabor) ? 'included' : 'courtesy')),
+      // «third» (Márcio 13/12/2026 «terceiros no lugar do tempo»): serviço a US$ 0 marcado invoice_services.third_party
+      display: total !== 0 ? 'price' : kind === 'service' && row.third_party ? 'third' : kind === 'service' && hasWholeLabor && row.hours != null ? 'hours' : (kind === 'item' && row.price_tbc ? 'tbc' : (hasPackage || row.kit_group || (kind === 'service' && hasWholeLabor) ? 'included' : 'courtesy')),
     }
   }
   const lines = [...liveItems.map(i => lineOf('item', i)), ...b.services.map(s => lineOf('service', s))]

@@ -192,7 +192,7 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
   y += bh + px(8)
 
   // ITEMS / SERVICES (`.pi-sec` + `.pi-table`), kits grouped under their name, members indented — like the printable.
-  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : l.display === 'hours' ? `${lang === 'pt' ? String(l.hours).replace('.', ',') : String(l.hours)} h` : (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
+  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : l.display === 'hours' ? `${lang === 'pt' ? String(l.hours).replace('.', ',') : String(l.hours)} h` : (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'third' ? t(lang, 'third') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
   const unitShown = (l: any) => l.display === 'price' ? money(l.unit_price, lang) : shown(l)
   const items = (d.lines || []).filter((l: any) => l.kind !== 'service'), services = (d.lines || []).filter((l: any) => l.kind === 'service')
   const sumOf = (ls: any[]) => ls.reduce((s, l) => s + (Number(l.total) || 0), 0)

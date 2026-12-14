@@ -78,7 +78,7 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
   const h = doc.header || {}, tot = doc.totals || {}, cl = doc.client || null, vh = doc.vehicle || null
   const code = h.display_code || h.code || ''
   const us = !/Ltda/i.test(String(doc.company?.name || ''))
-  const zero = (l: any) => (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
+  const zero = (l: any) => (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'third' ? t(lang, 'third') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
   const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : l.display === 'hours' ? `${lang === 'pt' ? String(l.hours).replace('.', ',') : String(l.hours)} h` : zero(l)
   const lines: any[] = doc.lines || []
   const items = lines.filter(l => l.kind !== 'service'), services = lines.filter(l => l.kind === 'service')
