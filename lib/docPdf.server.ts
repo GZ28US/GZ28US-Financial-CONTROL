@@ -192,7 +192,7 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
   y += bh + px(8)
 
   // ITEMS / SERVICES (`.pi-sec` + `.pi-table`), kits grouped under their name, members indented — like the printable.
-  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
+  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : l.display === 'hours' ? `${lang === 'pt' ? String(l.hours).replace('.', ',') : String(l.hours)} h` : (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
   const unitShown = (l: any) => l.display === 'price' ? money(l.unit_price, lang) : shown(l)
   const items = (d.lines || []).filter((l: any) => l.kind !== 'service'), services = (d.lines || []).filter((l: any) => l.kind === 'service')
   const sumOf = (ls: any[]) => ls.reduce((s, l) => s + (Number(l.total) || 0), 0)
@@ -234,8 +234,8 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
     y = secTitle(pdf, k, y, T.services)
     // HOURS = 2× the linked duty — display only (lib/serviceHours, 26/11/2026); the column exists only when a line has hours
     const hrsOf = (h: any, lang: string) => h == null ? '' : `${lang === 'pt' ? String(h).replace('.', ',') : String(h)} h`
-    const withH = services.some((l: any) => l.hours != null)
-    const body: any[] = services.map((l: any) => withH ? [cell(l.description), cell(hrsOf(l.hours, lang), R), cell(shown(l), R)] : [cell(l.description), cell(shown(l), R)])
+    const withH = services.some((l: any) => l.hours != null && l.display !== 'hours')   // hours shown as the price need no column
+    const body: any[] = services.map((l: any) => withH ? [cell(l.description), cell(l.display === 'hours' ? '' : hrsOf(l.hours, lang), R), cell(shown(l), R)] : [cell(l.description), cell(shown(l), R)])
     body.push([cell(T.servicesTotal, { ...R, ...BLACKROW }, withH ? 2 : 1), cell(zeroTotal(services, Number(tot.services ?? sumOf(services))), { ...R, ...BLACKROW })])
     autoTable(pdf, { ...tableBase(), startY: y,
       head: [withH ? [pdfText(T.desc.toUpperCase()), cell(T.hours.toUpperCase(), R), cell(T.total.toUpperCase(), R)] : [pdfText(T.desc.toUpperCase()), cell(T.total.toUpperCase(), R)]],

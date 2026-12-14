@@ -79,7 +79,7 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
   const code = h.display_code || h.code || ''
   const us = !/Ltda/i.test(String(doc.company?.name || ''))
   const zero = (l: any) => (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
-  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : zero(l)
+  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : l.display === 'hours' ? `${lang === 'pt' ? String(l.hours).replace('.', ',') : String(l.hours)} h` : zero(l)
   const lines: any[] = doc.lines || []
   const items = lines.filter(l => l.kind !== 'service'), services = lines.filter(l => l.kind === 'service')
   const sum = (ls: any[]) => ls.reduce((s, l) => s + (Number(l.total) || 0), 0)
@@ -113,7 +113,7 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
   }
   const itemsTotal = Number(tot.parts ?? sum(items)), servicesTotal = Number(tot.services ?? sum(services))
   // HOURS = 2× the linked duty — display only (lib/serviceHours, 26/11/2026); column only when a line has hours
-  const svcH = services.some((l: any) => l.hours != null), hrsOf = (h: any, lang: string) => h == null ? '' : `${lang === 'pt' ? String(h).replace('.', ',') : String(h)} h`
+  const svcH = services.some((l: any) => l.hours != null && l.display !== 'hours'), hrsOf = (h: any, lang: string) => h == null ? '' : `${lang === 'pt' ? String(h).replace('.', ',') : String(h)} h`
   const dueOf = (p: any) => p.due_date ? fmtDay(p.due_date, lang) : p.due_rule === 'NET_DAYS' && p.net_days != null ? T.net(Number(p.net_days)) : ['ON_APPROVAL', 'ON_ARRIVAL', 'ON_CONCLUSION'].includes(p.due_rule) ? t(lang, 'due.' + p.due_rule) : '—'
 
   return (
@@ -160,7 +160,7 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
             <table className="pi-table">
               <thead><tr><th style={{ width: svcH ? '68%' : '80%' }}>{T.desc}</th>{svcH && <th className="r" style={{ width: '12%' }}>{T.hours}</th>}<th className="r" style={{ width: '20%' }}>{T.total}</th></tr></thead>
               <tbody>
-                {services.map(l => <tr key={l.id}><td>{l.description}</td>{svcH && <td className="r">{hrsOf(l.hours, lang)}</td>}<td className="r">{shown(l)}</td></tr>)}
+                {services.map(l => <tr key={l.id}><td>{l.description}</td>{svcH && <td className="r">{l.display === 'hours' ? '' : hrsOf(l.hours, lang)}</td>}<td className="r">{shown(l)}</td></tr>)}
                 <tr className="pi-stotal"><td className="r" colSpan={svcH ? 2 : 1}>{T.servicesTotal}</td><td className="r">{groupTotal(services, servicesTotal)}</td></tr>
               </tbody>
             </table>

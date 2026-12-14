@@ -597,7 +597,9 @@ export default function ViewInvoicePage() {
   // cliente de língua portuguesa (ANGOLA também) — só o rótulo "UF" é do Brasil.
   const ptPrint = clientSpeaksPortuguese(client?.country)
   const svcHours = servicesHours(services, dutyRows)
-  const svcHasHours = services.some(sv => svcHours.has(sv.id))
+  // MÃO DE OBRA TOTAL no topo (Márcio 13/12/2026): serviço a US$ 0 com duty mostra o TEMPO (2×) no lugar do preço
+  const hoursAsPrice = (sv: { id: string; price: number }) => laborIncluded(services) && Number(sv.price) === 0 && svcHours.has(sv.id)
+  const svcHasHours = services.some(sv => svcHours.has(sv.id) && !hoursAsPrice(sv))
   const T = ptPrint ? {
     quoteNo: 'Orçamento #', invoiceNo: 'Fatura #', hiring: 'Contratação', entry: 'Entrada', deliveryHdr: 'Entrega',
     clientT: 'Cliente', name: 'Nome', address: 'Endereço', cityst: client?.country === 'ANGOLA' ? 'Cidade/Província' : 'Cidade/UF', phone: 'Telefone', email: 'E-Mail', noClient: 'Sem cliente vinculado',
@@ -803,8 +805,8 @@ export default function ViewInvoicePage() {
                   {services.map(sv => (
                     <tr key={sv.id}>
                       <td>{sv.description}</td>
-                      {svcHasHours && <td className="r">{fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en')}</td>}
-                      <td className="r">{sv.price === 0 ? ZERO_SVC : formatUSD(sv.price)}</td>
+                      {svcHasHours && <td className="r">{hoursAsPrice(sv) ? '' : fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en')}</td>}
+                      <td className="r">{hoursAsPrice(sv) ? fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en') : sv.price === 0 ? ZERO_SVC : formatUSD(sv.price)}</td>
                     </tr>
                   ))}
                   <tr className="pi-stotal"><td className="r" colSpan={svcHasHours ? 2 : 1}>{T.servicesTotal}</td><td className="r">{/* pacote fechado: o preço está no item, todo serviço INCLUÍDO → nunca «$0.00» (09/11/2026) */}{Math.abs(servicesTotal) < 0.005 ? ZERO : formatUSD(servicesTotal)}</td></tr>
@@ -930,7 +932,7 @@ export default function ViewInvoicePage() {
                     {bServices.map((sv: any, i: number) => (
                       <div key={i} className="flex justify-between gap-4 text-sm border-b border-gray-800 py-1">
                         <span className="min-w-0 truncate" title={sv.description}>{sv.description}</span>
-                        <span className="text-gray-400 shrink-0">{Number(sv.price) === 0 ? ZERO_SVC : formatUSD(Number(sv.price) || 0)}</span>
+                        <span className="text-gray-400 shrink-0">{hoursAsPrice(sv) ? fmtServiceHours(svcHours.get(sv.id)) : Number(sv.price) === 0 ? ZERO_SVC : formatUSD(Number(sv.price) || 0)}</span>
                       </div>
                     ))}
                     <div className="flex justify-between text-sm font-bold pt-1"><span>SERVICES TOTAL</span><span>{formatUSD(svcTot)}</span></div>
@@ -1116,8 +1118,8 @@ export default function ViewInvoicePage() {
                 {services.map((svc, index) => (
                   <div key={svc.id} className={`flex items-center justify-between gap-4 px-4 py-3 ${index < services.length - 1 ? 'border-b border-gray-700' : ''}`}>
                     <p className="text-base font-bold flex-1 truncate" title={svc.description}>{svc.description}</p>
-                    {svcHours.has(svc.id) && <p className="text-gray-400 font-bold shrink-0" title="2× the real hours of its duties — display only">{fmtServiceHours(svcHours.get(svc.id))}</p>}
-                    <p className="text-gray-400 font-bold">{svc.price === 0 ? ZERO_SVC : formatUSD(svc.price)}</p>
+                    {svcHours.has(svc.id) && !hoursAsPrice(svc) && <p className="text-gray-400 font-bold shrink-0" title="2× the real hours of its duties — display only">{fmtServiceHours(svcHours.get(svc.id))}</p>}
+                    <p className="text-gray-400 font-bold">{hoursAsPrice(svc) ? fmtServiceHours(svcHours.get(svc.id)) : svc.price === 0 ? ZERO_SVC : formatUSD(svc.price)}</p>
                   </div>
                 ))}
                 <div className="border-t border-gray-700 px-4 py-3 flex justify-between"><span className="font-bold text-lg">SERVICES TOTAL</span><span className="text-xl font-bold">{formatUSD(servicesTotal)}</span></div>
