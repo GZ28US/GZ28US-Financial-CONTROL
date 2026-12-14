@@ -117,7 +117,8 @@ export function buildRevision(b: InvoiceMoneyBundle, terms: Terms, plan: PlanRow
       id: String(row.id), kind, description: String(row.description || ''), unit_price: r2(unit), quantity: qty, total,
       kit_group: row.kit_group || null, kit_name: row.kit_name || null,
       ...(kind === 'service' && row.hours != null ? { hours: Number(row.hours) } : {}),   // 2× the duty — display only (lib/serviceHours)
-      display: total !== 0 ? 'price' : (hasPackage || row.kit_group ? 'included' : 'courtesy'),
+      // «tbc» (Márcio 13/12/2026): linha de US$ 0 marcada invoice_items.price_tbc = preço A CONFIRMAR, nunca cortesia/incluído
+      display: total !== 0 ? 'price' : (kind === 'item' && row.price_tbc ? 'tbc' : (hasPackage || row.kit_group ? 'included' : 'courtesy')),
     }
   }
   const lines = [...liveItems.map(i => lineOf('item', i)), ...b.services.map(s => lineOf('service', s))]

@@ -78,12 +78,12 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
   const h = doc.header || {}, tot = doc.totals || {}, cl = doc.client || null, vh = doc.vehicle || null
   const code = h.display_code || h.code || ''
   const us = !/Ltda/i.test(String(doc.company?.name || ''))
-  const zero = (l: any) => (l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
+  const zero = (l: any) => (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
   const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : zero(l)
   const lines: any[] = doc.lines || []
   const items = lines.filter(l => l.kind !== 'service'), services = lines.filter(l => l.kind === 'service')
   const sum = (ls: any[]) => ls.reduce((s, l) => s + (Number(l.total) || 0), 0)
-  const groupTotal = (ls: any[], v: number) => Math.abs(v) > 0.005 ? money(v, lang) : (ls.some(l => l.display === 'included') ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
+  const groupTotal = (ls: any[], v: number) => Math.abs(v) > 0.005 ? money(v, lang) : (ls.some(l => l.display === 'tbc') ? t(lang, 'tbc') : ls.some(l => l.display === 'included') ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
 
   const clientRows: Row[] = [[T.name, cl?.name || h.client_name || '—']]
   if (cl?.address) clientRows.push([T.address, cl.address])

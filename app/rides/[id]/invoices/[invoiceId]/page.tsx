@@ -57,7 +57,7 @@ type Client = {
 // na onda 9 (MIGRATION_pacote_onda9_regra_dos_campos.sql); o tipo não promete mais um
 // campo que a tela não usa.
 // cancel_status (14/set/2026, MIGRATION_invoice_items_cancel_status.sql): o item estornado fica na lista, riscado, e sai dos totais.
-type Part = { id: string; description: string; unit_price: number; quantity: number; payment_date: string | null; kit_group?: string | null; kit_name?: string | null; source_item?: string | null; mirror_expense_id?: string | null; cancel_status?: string | null; image_url?: string | null }
+type Part = { id: string; description: string; unit_price: number; quantity: number; payment_date: string | null; kit_group?: string | null; kit_name?: string | null; source_item?: string | null; mirror_expense_id?: string | null; cancel_status?: string | null; price_tbc?: boolean | null; image_url?: string | null }
 type Service = { id: string; description: string; price: number }
 type Payment = { id: string; amount: number; amount_brl: number | null; payment_date: string | null; source: string | null; paid_to: string | null; description: string | null; paid_at: string | null; date_label: string | null }
 type Note = { id: string; note: string }
@@ -605,7 +605,7 @@ export default function ViewInvoicePage() {
     items: 'Itens', desc: 'Descrição', unit: 'Preço Unit.', qt: 'Qt', total: 'Total', subtotal: 'Sub-Total', flTax: 'Imposto sobre vendas da Flórida', flExempt: 'Isento de imposto sobre vendas da Flórida', itemsTotal: 'Total dos Itens',
     services: 'Serviços', servicesTotal: 'Total dos Serviços', hours: 'Horas', itemsServices: 'Itens + Serviços', discount: 'Desconto', grand: 'Total Geral',
     payments: 'Pagamentos', date: 'Data', source: 'Origem', amount: 'Valor', totalPaidL: 'Total Pago', balance: 'Saldo',
-    notesT: 'Observações', deliverySig: 'Data de Entrega', clientSig: 'Cliente — Nome Legível', courtesy: 'CORTESIA', included: 'INCLUÍDO',
+    notesT: 'Observações', deliverySig: 'Data de Entrega', clientSig: 'Cliente — Nome Legível', courtesy: 'CORTESIA', tbc: 'A CONFIRMAR', included: 'INCLUÍDO',
     REFUNDED: 'ESTORNADO', CANCELLED: 'CANCELADO',
   } : {
     quoteNo: 'Quote #', invoiceNo: 'Invoice #', hiring: 'Hiring', entry: 'Entry', deliveryHdr: 'Delivery',
@@ -614,13 +614,15 @@ export default function ViewInvoicePage() {
     items: 'Items', desc: 'Description', unit: 'Unit Price', qt: 'Qt', total: 'Total', subtotal: 'Sub-Total', flTax: 'Florida Sales Tax', flExempt: 'Florida sales tax exempt', itemsTotal: 'Items Total',
     services: 'Services', servicesTotal: 'Services Total', hours: 'Hours', itemsServices: 'Items + Services', discount: 'Discount', grand: 'Grand Total',
     payments: 'Payments', date: 'Date', source: 'Source', amount: 'Amount', totalPaidL: 'Total Paid', balance: 'Balance',
-    notesT: 'Notes', deliverySig: 'Delivery Date', clientSig: 'Client — Printed Name', courtesy: 'COURTESY', included: 'INCLUDED',
+    notesT: 'Notes', deliverySig: 'Delivery Date', clientSig: 'Client — Printed Name', courtesy: 'COURTESY', tbc: 'TO BE CONFIRMED', included: 'INCLUDED',
     REFUNDED: 'REFUNDED', CANCELLED: 'CANCELLED',
   }
   // PACOTE (09/11/2026, Márcio «wrong!!!!»): componente de pacote não é cortesia — é INCLUÍDO no preço do pacote. Toda linha
   // US$ 0 e todo total de grupo zerado dizem INCLUDED quando a invoice é pacote; COURTESY só fora de pacote. Mesma regra do PDF
   // do portal (lib/packageRule).
   const ZERO = isPackageInvoice(invoice, partsVivos, services) ? T.included : T.courtesy
+  // linha de US$ 0 marcada «a confirmar» (invoice_items.price_tbc, Márcio 13/12/2026) nunca diz cortesia/incluído
+  const zeroOf = (p: { price_tbc?: boolean | null }) => p.price_tbc ? T.tbc : ZERO
 
   return (
     <>
@@ -774,16 +776,16 @@ export default function ViewInvoicePage() {
                       rows.push(
                         <tr key={p.id}>
                           <td style={{ ...(p.kit_group ? { paddingLeft: '16px' } : {}), ...(est ? { color: '#999' } : {}) }}>{p.image_url && <a href={p.image_url} target="_blank" rel="noopener noreferrer" style={{ float: 'left', marginRight: 6, lineHeight: 0 }}><img src={p.image_url} alt="" style={{ width: 34, height: 34, objectFit: 'cover', border: '1px solid #bbb', borderRadius: 3, background: '#fff' }} /></a>}{p.description}{est && <span style={{ fontWeight: 700, color: '#cc0000' }}> ({T[est]})</span>}{showPartNumbers && pnFor(p) && <span style={{ display: 'block', fontSize: '0.78em', color: '#666' }}>PN: {pnFor(p)}</span>}</td>
-                          <td className="r" style={strike}>{p.unit_price === 0 ? ZERO : formatUSD(p.unit_price)}</td>
+                          <td className="r" style={strike}>{p.unit_price === 0 ? zeroOf(p) : formatUSD(p.unit_price)}</td>
                           <td className="r" style={strike}>{p.quantity}</td>
-                          <td className="r" style={est ? { fontWeight: 700, color: '#cc0000' } : undefined}>{est ? T[est] : p.unit_price === 0 ? ZERO : formatUSD(p.unit_price * p.quantity)}</td>
+                          <td className="r" style={est ? { fontWeight: 700, color: '#cc0000' } : undefined}>{est ? T[est] : p.unit_price === 0 ? zeroOf(p) : formatUSD(p.unit_price * p.quantity)}</td>
                         </tr>
                       )
                     })
                     return rows
                   })()}
                   <tr className="pi-subtotal"><td colSpan={3} className="r">{T.subtotal}</td><td className="r">{formatUSD(partsSubTotal)}</td></tr>
-                  <tr className="pi-ptotal"><td colSpan={3} className="r">{T.itemsTotal}</td><td className="r">{Math.abs(partsTotal) < 0.005 && parts.length > 0 ? ZERO : formatUSD(partsTotal)}</td></tr>
+                  <tr className="pi-ptotal"><td colSpan={3} className="r">{T.itemsTotal}</td><td className="r">{Math.abs(partsTotal) < 0.005 && parts.length > 0 ? (parts.some(p => p.price_tbc) ? T.tbc : ZERO) : formatUSD(partsTotal)}</td></tr>
                 </tbody>
               </table>
             </div>}
@@ -914,7 +916,7 @@ export default function ViewInvoicePage() {
                     {bParts.map((p: any, i: number) => (
                       <div key={i} className="flex justify-between gap-4 text-sm border-b border-gray-800 py-1">
                         <span className="min-w-0 truncate" title={p.description}>{p.description}</span>
-                        <span className="text-gray-400 shrink-0">{Number(p.unit_price) === 0 ? ZERO : `${formatUSD(Number(p.unit_price) || 0)} × ${Number(p.quantity) || 0} = ${formatUSD((Number(p.unit_price) || 0) * (Number(p.quantity) || 0))}`}</span>
+                        <span className="text-gray-400 shrink-0">{Number(p.unit_price) === 0 ? zeroOf(p) : `${formatUSD(Number(p.unit_price) || 0)} × ${Number(p.quantity) || 0} = ${formatUSD((Number(p.unit_price) || 0) * (Number(p.quantity) || 0))}`}</span>
                       </div>
                     ))}
                     <div className="flex justify-between text-sm font-bold pt-1"><span>ITEMS TOTAL{(Number(bInv.florida_taxes) || 0) > 0 ? ` (incl. ${bInv.florida_taxes}% FL tax)` : ''}</span><span>{formatUSD(partsTot)}</span></div>
@@ -1073,7 +1075,7 @@ export default function ViewInvoicePage() {
                                 <div className="flex-1 min-w-0">
                                   <p className={`text-base truncate ${mOut ? 'text-gray-500' : (invoice.is_quote || mPaid) ? '' : 'text-yellow-400'}`} title={m.description}>{m.description}{mOut || invoice.is_quote || mPaid ? '' : ' — PENDING'}</p>
                                   {showPartNumbers && pnFor(m) && <p className="text-xs text-gray-500">PN: {pnFor(m)}</p>}
-                                  <p className={`text-sm text-gray-400 ${mOut ? 'line-through' : ''}`}>{m.unit_price === 0 ? ZERO : `${formatUSD(m.unit_price)} × ${m.quantity} = ${formatUSD(m.unit_price * m.quantity)}`}</p>
+                                  <p className={`text-sm text-gray-400 ${mOut ? 'line-through' : ''}`}>{m.unit_price === 0 ? zeroOf(m) : `${formatUSD(m.unit_price)} × ${m.quantity} = ${formatUSD(m.unit_price * m.quantity)}`}</p>
                                   {(mOut || !!m.cancel_status) && <div className="flex items-center gap-2 mt-1 flex-wrap"><CancelChip status={m.cancel_status} />{mOut && <span className="text-xs text-gray-500 font-bold">OUT OF TOTALS</span>}</div>}
                                   {!invoice.is_quote && !mOut && <p className="text-sm text-gray-500">{mPaid ? `Paid: ${formatDate(m.payment_date)}` : 'Not paid yet'}</p>}
                                 </div>
@@ -1093,7 +1095,7 @@ export default function ViewInvoicePage() {
                       <p className={`text-base font-bold truncate ${partOut ? 'text-gray-500' : (invoice.is_quote || partPaid) ? '' : 'text-yellow-400'}`} title={part.description}>{part.description}{partOut || invoice.is_quote || partPaid ? '' : ' — PENDING'}</p>
                       {showPartNumbers && pnFor(part) && <p className="text-xs text-gray-500">PN: {pnFor(part)}</p>}
                       <p className={`text-sm text-gray-400 ${partOut ? 'line-through' : ''}`}>
-                        {part.unit_price === 0 ? ZERO : `${formatUSD(part.unit_price)} × ${part.quantity} = ${formatUSD(part.unit_price * part.quantity)}`}
+                        {part.unit_price === 0 ? zeroOf(part) : `${formatUSD(part.unit_price)} × ${part.quantity} = ${formatUSD(part.unit_price * part.quantity)}`}
                       </p>
                       {(partOut || !!part.cancel_status) && <div className="flex items-center gap-2 mt-1 flex-wrap"><CancelChip status={part.cancel_status} />{partOut && <span className="text-xs text-gray-500 font-bold">OUT OF TOTALS</span>}</div>}
                     </div>

@@ -192,14 +192,14 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
   y += bh + px(8)
 
   // ITEMS / SERVICES (`.pi-sec` + `.pi-table`), kits grouped under their name, members indented — like the printable.
-  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : (l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
+  const shown = (l: any) => l.display === 'price' ? money(l.total, lang) : (l.display === 'tbc' ? t(lang, 'tbc') : l.display === 'included' ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
   const unitShown = (l: any) => l.display === 'price' ? money(l.unit_price, lang) : shown(l)
   const items = (d.lines || []).filter((l: any) => l.kind !== 'service'), services = (d.lines || []).filter((l: any) => l.kind === 'service')
   const sumOf = (ls: any[]) => ls.reduce((s, l) => s + (Number(l.total) || 0), 0)
   // A section that adds up to ZERO says what its lines say, never «US$ 0.00» (09/11/2026, Márcio via Parts Chasing: the closed
   // package carries its price on the item, every service is INCLUDED → «Services Total INCLUDED»). Any line included → INCLUDED.
   const zeroTotal = (ls: any[], total: number) => Math.abs(total) > 0.005 ? money(total, lang)
-    : (ls.some((l: any) => l.display === 'included') ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
+    : (ls.some((l: any) => l.display === 'tbc') ? t(lang, 'tbc') : ls.some((l: any) => l.display === 'included') ? t(lang, 'included') : t(lang, 'courtesy')).toUpperCase()
   if (items.length) {
     y = secTitle(pdf, k, y, T.items)
     const body: any[] = [], seen = new Set<string>(), TH = px(30)
