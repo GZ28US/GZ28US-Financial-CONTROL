@@ -143,8 +143,14 @@ async function recentSentBodies(): Promise<string[]> {
 // (payment_date = expense_date; sem expense_date, a data do lançamento entra nos
 // dois campos). Roda ANTES da rede de reports para o report de PAGA sair junto.
 // Quotes ficam fora (anexos de quote são referência de preço, não comprovante).
+// DESLIGADO em 14/12/2026 (Márcio, depois do balão EXPENSE PAID 068.3 de US$ 1.175 sem o PIX ter saído: «só pode ter
+// report de saída quando sair dinheiro» · «não saiu nem entrou dinheiro nenhum, não pode ter report»). Anexo não prova
+// que o dinheiro saiu: cobrança, pedido e tabela de carga também são anexo. A baixa vem só de quem lança o pagamento
+// ou do casamento com o banco. Para religar: RECEIPT_MEANS_PAID = true.
+const RECEIPT_MEANS_PAID = false
 export async function enforceReceiptPaid(db: SupabaseClient): Promise<{ fixed: number }> {
   let fixed = 0
+  if (!RECEIPT_MEANS_PAID) return { fixed }
   const dateOf = (e: { expense_date?: string | null; created_at?: string | null }) =>
     e.expense_date || String(e.created_at || '').slice(0, 10)
   const patch = (e: { expense_date?: string | null }, d: string) =>
