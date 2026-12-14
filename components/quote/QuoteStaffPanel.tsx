@@ -106,7 +106,7 @@ export default function QuoteStaffPanel({ invoiceId, reloadKey, onChanged }: { i
           {isQuote ? <>
             {(frozen.length ? frozen : s.plan).map((p: S) => (
               <div key={p.id} className="flex justify-between py-1.5 text-sm border-b border-gray-900">
-                <span>{p.seq} · {p.label_text || p.label || p.label_key} · {p.due_rule}{p.pct != null ? ` · ${p.pct}%` : ''}</span>
+                <span>{p.seq} · {p.label_text || p.label || p.label_key} · {p.due_rule}{p.pct != null ? ` · ${p.pct}%${p.basis ? ` of ${p.basis}` : ''}` : ''}</span>
                 <span>{p.amount_cents != null ? cents(p.amount_cents) : p.amount != null ? usd(p.amount) : ''} · {p.paid_to}</span></div>))}
             <div className="text-xs text-gray-500 mt-2">{s.live ? `locked — sent rev ${s.live.seq} (NEW REVISION to change)` : 'editable until SEND'}</div>
           </> : <>
@@ -215,6 +215,7 @@ function PlanSheet({ s, close, act }: { s: S; close: () => void; act: any }) {
       <input value={r.pct ?? ''} onChange={e => set(i, 'pct', e.target.value)} placeholder="%" className={inp} />
       <select value={r.due_rule} onChange={e => set(i, 'due_rule', e.target.value)} className={inp + ' col-span-2'}>{['ON_APPROVAL', 'ON_ARRIVAL', 'ON_CONCLUSION', 'DATE', 'NET_DAYS'].map(x => <option key={x}>{x}</option>)}</select>
       <select value={r.paid_to} onChange={e => set(i, 'paid_to', e.target.value)} className={inp}><option>GZ28US</option><option>GZ28LEGACY</option><option>GZ28BR</option></select>
+      <select value={r.basis || ''} onChange={e => set(i, 'basis', e.target.value || null)} className={inp + ' col-span-3'} title="% of what"><option value="">% of the TOTAL</option><option value="ITEMS">% of the PARTS</option><option value="SERVICES">% of the LABOR</option></select>
       {r.due_rule === 'DATE' && <input type="date" value={r.due_date || ''} onChange={e => set(i, 'due_date', e.target.value)} className={inp + ' col-span-3'} />}
       {r.due_rule === 'NET_DAYS' && <input value={r.net_days ?? ''} onChange={e => set(i, 'net_days', e.target.value)} placeholder="net days" className={inp + ' col-span-3'} />}
     </div>)}

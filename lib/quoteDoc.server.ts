@@ -74,25 +74,41 @@ const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n
 const r2 = (n: number) => Math.round(n * 100) / 100
 
 export type PlanRow = { id: string; seq: number; kind: string; label_key: string; label: string | null; pct: number | null; amount: number | null;
+  basis?: 'ITEMS' | 'SERVICES' | null   // pct OF WHAT: null = the grand total · ITEMS = the parts share · SERVICES = the labor share
   due_rule: string; due_date: string | null; net_days: number | null; paid_to: string }
 export type Terms = { invoice_id: string; valid_days: number; valid_until: string | null; fee_policy: string; rails: string[]; language: Lang;
   consent_version: string; disclosure_choice?: string | null; disclosure_limit?: number | null; parts_return_choice?: string | null }
 
-// Plan → integer cents, Σ = round(grand × 100); the last row absorbs the rounding.
-export function planCents(plan: PlanRow[], grand: number): { seq: number; cents: number }[] {
+// PADRÃO DE PAGAMENTO (Márcio 13/12/2026: «Valor das peças à Vista, valor da M.o. 50% no início da empreita e 50% na conclusão,
+// este é o padrão daqui pra frente»): a parcela pode ser % de uma BASE — SERVICES = Σ dos serviços (mão de obra); ITEMS = o resto
+// do total (peças + imposto − desconto). A base vazia some do plano (quote só de peças = 1 parcela; só de m.o. = 2).
+export function planShares(grand: number, servicesTotal: number) {
   const total = Math.round(grand * 100)
-  const rows = [...plan].sort((a, b) => a.seq - b.seq)
+  const labor = Math.max(0, Math.min(total, Math.round(servicesTotal * 100)))
+  return { total, labor, parts: total - labor }
+}
+export function livePlan<T extends PlanRow>(plan: T[], grand: number, servicesTotal: number): T[] {
+  const sh = planShares(grand, servicesTotal)
+  return [...plan].sort((a, b) => a.seq - b.seq).filter(p => !p.basis || (p.amount != null ? num(p.amount) !== 0 : (p.basis === 'SERVICES' ? sh.labor : sh.parts) > 0))
+}
+// Plan → integer cents, Σ = round(grand × 100); the last row absorbs the rounding.
+export function planCents(plan: PlanRow[], grand: number, servicesTotal = 0): { seq: number; cents: number }[] {
+  const sh = planShares(grand, servicesTotal), total = sh.total
+  const baseOf = (p: PlanRow) => p.basis === 'SERVICES' ? sh.labor : p.basis === 'ITEMS' ? sh.parts : total
+  const rows = livePlan(plan, grand, servicesTotal)
   const out: { seq: number; cents: number }[] = []
   let used = 0
   rows.forEach((p, i) => {
-    const c = i === rows.length - 1 ? total - used : (p.amount != null ? Math.round(num(p.amount) * 100) : Math.round(total * num(p.pct) / 100))
+    const c = i === rows.length - 1 ? total - used : (p.amount != null ? Math.round(num(p.amount) * 100) : Math.round(baseOf(p) * num(p.pct) / 100))
     out.push({ seq: p.seq, cents: c }); used += c
   })
   return out
 }
 
-export function planLabel(p: { label_key: string; label?: string | null; seq: number }, lang: Lang): string {
+export function planLabel(p: { label_key: string; label?: string | null; seq: number; basis?: string | null; pct?: number | null }, lang: Lang): string {
   if (p.label) return p.label
+  // «Peças: valor total à vista, na aprovação» · «Mão de obra: 50% no início da empreita»
+  if (p.basis && p.label_key !== 'CUSTOM') return `${t(lang, p.basis === 'SERVICES' ? 'plan.labor' : 'plan.parts')}: ${p.pct != null && num(p.pct) !== 100 ? `${String(num(p.pct)).replace('.', lang === 'pt' ? ',' : '.')}%` : t(lang, 'plan.full')} ${t(lang, 'plan.' + p.label_key)}`
   return t(lang, 'label.' + p.label_key) + (p.label_key === 'CUSTOM' ? ` ${p.seq}` : '')
 }
 
@@ -129,20 +145,27 @@ export function buildRevision(b: InvoiceMoneyBundle, terms: Terms, plan: PlanRow
   const grand = r2(m.grand)
   if (!(grand > 0)) problems.push('grand total is zero')
   if (!ride?.title_scope && !inv.fl_tax_override && (!client?.state && !client?.country)) problems.push('FL tax: set OWNER & DESTINATION on the car or the client address')
-  const sortedPlan = [...plan].sort((a, b2) => a.seq - b2.seq)
+  const servicesTotal = b.services.reduce((a, s) => a + num(s.price), 0)
+  const sortedPlan = livePlan(plan, grand, servicesTotal)
   if (!sortedPlan.length) problems.push('payment plan is empty')
   const pctSum = sortedPlan.reduce((s, p) => s + (p.pct != null ? num(p.pct) : 0), 0)
   const amtSum = sortedPlan.reduce((s, p) => s + (p.amount != null ? num(p.amount) : 0), 0)
-  if (sortedPlan.every(p => p.pct != null) && Math.abs(pctSum - 100) > 0.001) problems.push(`payment plan sums to ${pctSum}% (must be 100%)`)
+  if (sortedPlan.some(p => p.basis)) {
+    for (const bs of ['ITEMS', 'SERVICES', null]) {
+      const rs = sortedPlan.filter(p => (p.basis || null) === bs)
+      const sm = rs.reduce((s, p) => s + (p.pct != null ? num(p.pct) : 0), 0)
+      if (rs.length && rs.every(p => p.pct != null) && Math.abs(sm - 100) > 0.001) problems.push(bs ? `payment plan: ${bs} rows sum to ${sm}% (must be 100%)` : 'payment plan: mix rows of the total with rows of parts/labor is not allowed')
+    }
+  } else if (sortedPlan.every(p => p.pct != null) && Math.abs(pctSum - 100) > 0.001) problems.push(`payment plan sums to ${pctSum}% (must be 100%)`)
   if (sortedPlan.some(p => p.amount != null) && amtSum > grand + 0.005) problems.push('payment plan amounts exceed the total')
   for (const p of sortedPlan) {
     if (p.due_rule === 'DATE' && !p.due_date) problems.push(`installment ${p.seq}: due_date missing`)
     if (p.due_rule === 'NET_DAYS' && p.net_days == null) problems.push(`installment ${p.seq}: net_days missing`)
   }
-  const cents = planCents(sortedPlan, grand)
+  const cents = planCents(sortedPlan, grand, servicesTotal)
   if (cents.some(c => c.cents <= 0)) problems.push('an installment would be zero or negative')
   const installments = sortedPlan.map(p => ({
-    id: p.id, seq: p.seq, kind: p.kind, label_key: p.label_key, label: p.label || null, label_text: planLabel(p, lang),
+    id: p.id, seq: p.seq, kind: p.kind, label_key: p.label_key, label: p.label || null, label_text: planLabel(p, lang), basis: p.basis || null,
     pct: p.pct != null ? num(p.pct) : null, amount_cents: cents.find(c => c.seq === p.seq)!.cents,
     due_rule: p.due_rule, due_date: p.due_date || null, net_days: p.net_days ?? null, paid_to: p.paid_to,
   }))
@@ -241,7 +264,7 @@ export async function loadDocState(db: SupabaseClient, invoiceId: string): Promi
   const frozen = (live?.document?.installments || []) as any[]
   const planForStage = frozen.length
     ? frozen.map(i => ({ id: String(i.id), seq: Number(i.seq), amount: Number(i.amount_cents) / 100 }))
-    : (() => { const c = planCents(plan, bundle.money.grand); return plan.map(p => ({ id: p.id, seq: p.seq, amount: (c.find(x => x.seq === p.seq)?.cents || 0) / 100 })) })()
+    : (() => { const st = bundle.services.reduce((a, x) => a + num(x.price), 0); const c = planCents(plan, bundle.money.grand, st); return livePlan(plan, bundle.money.grand, st).map(p => ({ id: p.id, seq: p.seq, amount: (c.find(x => x.seq === p.seq)?.cents || 0) / 100 })) })()
   const latestLink = liveLink || links[links.length - 1] || null
   const stage = quoteStage({
     is_quote: !!bundle.invoice.is_quote,

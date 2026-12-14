@@ -173,7 +173,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ id: string; act
           label_key: ['DEPOSIT', 'ARRIVAL', 'CONCLUSION', 'CUSTOM'].includes(r.label_key) ? r.label_key : 'CUSTOM', label: r.label ? String(r.label).slice(0, 80) : null,
           pct: r.amount != null && r.amount !== '' ? null : Number(r.pct), amount: r.amount != null && r.amount !== '' ? Number(r.amount) : null,
           due_rule: r.due_rule, due_date: r.due_rule === 'DATE' ? r.due_date || null : null, net_days: r.due_rule === 'NET_DAYS' ? Number(r.net_days) : null,
-          paid_to: brBook(r.paid_to) || 'GZ28US',
+          paid_to: brBook(r.paid_to) || 'GZ28US', basis: r.basis === 'ITEMS' || r.basis === 'SERVICES' ? r.basis : null,
         }))
         for (const r of clean) {
           if (r.due_rule === 'DATE' && !r.due_date) return bad(`installment ${r.seq}: due_date missing`)

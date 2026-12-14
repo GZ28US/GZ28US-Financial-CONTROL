@@ -6,7 +6,7 @@
 // pre-flags those lines (`locked`) so the screen greys them out and says "sent rev n — change order". Mirror lines (born from an
 // expense) and the margin re-pricer / TARGET solver / expense engine stay in the legacy editor (EDIT IN EDITOR →) for now.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { DocState } from './quoteDoc.server'
+import { livePlan, type DocState } from './quoteDoc.server'
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 const okDate = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -19,7 +19,7 @@ export function closeChecklist(s: DocState) {
   const listed = inc.reduce((a, i) => a + num(i.amount), 0)
   const grand = s.bundle.money.grand
   const undated = inc.filter(i => !okDate(i.payment_date) && !i.date_label)
-  const planUnpaid = (s.plan || []).filter((p: any) => !inc.some(i => i.installment_id === p.id && i.paid_at))
+  const planUnpaid = livePlan(s.plan || [], grand, s.bundle.services.reduce((a2, x) => a2 + num(x.price), 0)).filter((p: any) => !inc.some(i => i.installment_id === p.id && i.paid_at))
   const items = [
     { key: 'listed', ok: listed - grand >= -0.005, label: `incomes listed ${listed.toFixed(2)} ≥ grand ${grand.toFixed(2)}`, fix: listed - grand < -0.005 ? `add incomes for ${(grand - listed).toFixed(2)}` : null },
     { key: 'dated', ok: undated.length === 0, label: 'every income dated or labelled', fix: undated.length ? `${undated.length} income(s) without date: ${undated.map(i => i.description || num(i.amount).toFixed(2)).join(', ').slice(0, 120)}` : null },
