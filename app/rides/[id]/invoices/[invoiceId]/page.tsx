@@ -9,7 +9,7 @@ import DocPicker from '@/components/DocPicker'
 import { supabase } from '@/lib/supabase'
 import { FL_TAX_STATUS_LABEL, FL_TAX_RATE_LABEL } from '@/lib/flTax'
 import { docMoneyFor, primeApproved } from '@/lib/money'
-import { isPackageInvoice } from '@/lib/packageRule'
+import { isPackageInvoice, laborIncluded } from '@/lib/packageRule'
 import { formatUSD, BASE_PATH, orderIncomes, formatPhone, toWaNumber, clientSpeaksPortuguese, realEdition } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { servicesHours, fmtServiceHours } from '@/lib/serviceHours'
@@ -622,6 +622,7 @@ export default function ViewInvoicePage() {
   // do portal (lib/packageRule).
   const ZERO = isPackageInvoice(invoice, partsVivos, services) ? T.included : T.courtesy
   // linha de US$ 0 marcada «a confirmar» (invoice_items.price_tbc, Márcio 13/12/2026) nunca diz cortesia/incluído
+  const ZERO_SVC = laborIncluded(services) ? T.included : ZERO   // mão de obra total com preço → serviço a US$ 0 é INCLUDED
   const zeroOf = (p: { price_tbc?: boolean | null }) => p.price_tbc ? T.tbc : ZERO
 
   return (
@@ -803,7 +804,7 @@ export default function ViewInvoicePage() {
                     <tr key={sv.id}>
                       <td>{sv.description}</td>
                       {svcHasHours && <td className="r">{fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en')}</td>}
-                      <td className="r">{sv.price === 0 ? ZERO : formatUSD(sv.price)}</td>
+                      <td className="r">{sv.price === 0 ? ZERO_SVC : formatUSD(sv.price)}</td>
                     </tr>
                   ))}
                   <tr className="pi-stotal"><td className="r" colSpan={svcHasHours ? 2 : 1}>{T.servicesTotal}</td><td className="r">{/* pacote fechado: o preço está no item, todo serviço INCLUÍDO → nunca «$0.00» (09/11/2026) */}{Math.abs(servicesTotal) < 0.005 ? ZERO : formatUSD(servicesTotal)}</td></tr>
@@ -929,7 +930,7 @@ export default function ViewInvoicePage() {
                     {bServices.map((sv: any, i: number) => (
                       <div key={i} className="flex justify-between gap-4 text-sm border-b border-gray-800 py-1">
                         <span className="min-w-0 truncate" title={sv.description}>{sv.description}</span>
-                        <span className="text-gray-400 shrink-0">{Number(sv.price) === 0 ? ZERO : formatUSD(Number(sv.price) || 0)}</span>
+                        <span className="text-gray-400 shrink-0">{Number(sv.price) === 0 ? ZERO_SVC : formatUSD(Number(sv.price) || 0)}</span>
                       </div>
                     ))}
                     <div className="flex justify-between text-sm font-bold pt-1"><span>SERVICES TOTAL</span><span>{formatUSD(svcTot)}</span></div>
@@ -1116,7 +1117,7 @@ export default function ViewInvoicePage() {
                   <div key={svc.id} className={`flex items-center justify-between gap-4 px-4 py-3 ${index < services.length - 1 ? 'border-b border-gray-700' : ''}`}>
                     <p className="text-base font-bold flex-1 truncate" title={svc.description}>{svc.description}</p>
                     {svcHours.has(svc.id) && <p className="text-gray-400 font-bold shrink-0" title="2× the real hours of its duties — display only">{fmtServiceHours(svcHours.get(svc.id))}</p>}
-                    <p className="text-gray-400 font-bold">{svc.price === 0 ? ZERO : formatUSD(svc.price)}</p>
+                    <p className="text-gray-400 font-bold">{svc.price === 0 ? ZERO_SVC : formatUSD(svc.price)}</p>
                   </div>
                 ))}
                 <div className="border-t border-gray-700 px-4 py-3 flex justify-between"><span className="font-bold text-lg">SERVICES TOTAL</span><span className="text-xl font-bold">{formatUSD(servicesTotal)}</span></div>

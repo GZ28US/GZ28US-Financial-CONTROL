@@ -20,7 +20,7 @@ import { TERMS_TEXT, t, type Lang } from './quoteStrings'
 import { quoteStage, type StageOut } from './quoteStage'
 import { orlandoToday } from './orlando'
 import { realEdition } from './utils'
-import { isPackageInvoice } from './packageRule'
+import { isPackageInvoice, laborIncluded } from './packageRule'
 
 export const COMPANY = {
   name: 'GZ28 V8 SpeedShop USA LLC',
@@ -109,6 +109,7 @@ export function buildRevision(b: InvoiceMoneyBundle, terms: Terms, plan: PlanRow
   const inv = b.invoice, ride = b.ride, client = b.client
   const liveItems = b.items.filter(i => i.counts)
   const hasPackage = isPackageInvoice(inv, liveItems, b.services)   // lib/packageRule — same rule as the app printable
+  const hasWholeLabor = laborIncluded(b.services)                     // serviço a US$ 0 ao lado da mão de obra total = INCLUDED
   const lineOf = (kind: 'item' | 'service', row: Record<string, any>) => {
     const unit = kind === 'item' ? num(row.unit_price) : num(row.price)
     const qty = kind === 'item' ? num(row.quantity) || 1 : 1
@@ -118,7 +119,7 @@ export function buildRevision(b: InvoiceMoneyBundle, terms: Terms, plan: PlanRow
       kit_group: row.kit_group || null, kit_name: row.kit_name || null,
       ...(kind === 'service' && row.hours != null ? { hours: Number(row.hours) } : {}),   // 2× the duty — display only (lib/serviceHours)
       // «tbc» (Márcio 13/12/2026): linha de US$ 0 marcada invoice_items.price_tbc = preço A CONFIRMAR, nunca cortesia/incluído
-      display: total !== 0 ? 'price' : (kind === 'item' && row.price_tbc ? 'tbc' : (hasPackage || row.kit_group ? 'included' : 'courtesy')),
+      display: total !== 0 ? 'price' : (kind === 'item' && row.price_tbc ? 'tbc' : (hasPackage || row.kit_group || (kind === 'service' && hasWholeLabor) ? 'included' : 'courtesy')),
     }
   }
   const lines = [...liveItems.map(i => lineOf('item', i)), ...b.services.map(s => lineOf('service', s))]
