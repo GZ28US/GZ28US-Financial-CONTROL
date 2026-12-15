@@ -4,11 +4,15 @@
 //   POST { action:'create', email }           → { password } — a provisional password, shown ONCE on the owner's screen, stored nowhere
 //   POST { action:'reset', email }            → { password } — a new provisional one (lost it / never signed in)
 // Both leave app_metadata.must_change_password = true: until the person creates their own password (/api/account/password) the
-// screen, the API (lib/auth.server) and the database (MIGRATION_senha_provisoria_1512.sql) refuse everything. Nothing is sent from here.
+// screen, the API (lib/auth.server) and the database (MIGRATION_senha_provisoria_1512.sql) refuse everything.
+// With { staff_id, text } the app ALSO sends that text (read and clicked by the owner on the screen) on WhatsApp to that staff member's
+// registered phone, {PASSWORD} replaced by the provisional one (Márcio: «passe vc a senha provisória dele»). Without them nothing is sent.
 import { NextRequest, NextResponse } from 'next/server'
 import { randomInt } from 'crypto'
 import { machineAccounts, requireStaff } from '@/lib/auth.server'
 import { serviceDb } from '@/lib/viewer.server'
+import { phoneChat } from '@/lib/staffDutyWatch.server'
+import { enviaUltra } from '@/lib/waSend.server'
 
 const OWNER = 'gz28us@gmail.com'
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status })
@@ -36,7 +40,8 @@ export async function GET(req: NextRequest) {
     const robots = machineAccounts()
     const users = all.map(u => ({ email: String(u.email || '').toLowerCase(), created_at: u.created_at, last_sign_in_at: u.last_sign_in_at || null, pending: u.app_metadata?.must_change_password === true }))
       .filter(u => u.email && !viewers.has(u.email) && !robots.includes(u.email))
-    return NextResponse.json({ users, owner: OWNER })
+    const { data: staff } = await db.from('staff').select('id, staff_code, name, nickname, phone').not('phone', 'is', null).order('staff_code')
+    return NextResponse.json({ users, owner: OWNER, staff: staff || [] })
   } catch (e) { return bad((e as Error).message, 500) }
 }
 
@@ -53,6 +58,15 @@ export async function POST(req: NextRequest) {
     if (viewers.has(email)) return bad('this e-mail is a view-only account')
     const had = all.find(u => String(u.email || '').toLowerCase() === email)
     const password = provisional()
+    // who receives it is checked BEFORE the account changes
+    const text = String(b.text || '')
+    let to: string | null = null
+    if (b.staff_id) {
+      const { data: st } = await db.from('staff').select('phone').eq('id', String(b.staff_id)).maybeSingle()
+      to = phoneChat(st?.phone || null)
+      if (!to) return bad('this staff member has no phone')
+      if (text.split('{PASSWORD}').length !== 2 || text.length > 3000) return bad('the message needs {PASSWORD} exactly once')
+    }
     if (b.action === 'create') {
       if (had) return bad('this e-mail already has an account')
       const { error } = await db.auth.admin.createUser({ email, password, email_confirm: true, app_metadata: { must_change_password: true } })
@@ -62,6 +76,7 @@ export async function POST(req: NextRequest) {
       const { error } = await db.auth.admin.updateUserById(had.id, { password, app_metadata: { must_change_password: true } })
       if (error) return bad(error.message, 500)
     } else return bad('action?')
-    return NextResponse.json({ ok: true, email, password }, { headers: { 'Cache-Control': 'no-store' } })
+    const sent = to ? await enviaUltra(to, text.replace('{PASSWORD}', () => password)) : null
+    return NextResponse.json({ ok: true, email, password, sent: sent ? sent.ok : null, send_error: sent && !sent.ok ? sent.error || 'WhatsApp refused it' : null }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return bad((e as Error).message, 500) }
 }
