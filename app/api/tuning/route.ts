@@ -4,7 +4,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUserRole, requireStaff } from '@/lib/auth.server'
 import { selfCallHeaders } from '@/lib/apiAuth.server'
-import { callbackUrl, mintState, platformOn } from '@/lib/social.server'
 import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { syncTuningFiles } from '@/lib/hpTuners.server'
 import { PRIORITY_RANK, SHEET_KEYS } from '@/lib/tuning'
