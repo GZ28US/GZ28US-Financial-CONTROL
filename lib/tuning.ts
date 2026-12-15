@@ -79,15 +79,16 @@ export type TDuty = { id: string; app: 'US' | 'BR'; text: string; priority: stri
 export type TCar = {
   code: string; name: string; rideId: string; app: 'US' | 'BR'; model: string; quote: boolean;
   priority: string; queuePos: number | null; hours: number; duties: TDuty[]
-  deadline: string | null; promised: string | null; readyOn: string | null; from: string | null; to: string | null; onCalendar: boolean
-  notes: string; activeBuild: number | null; builds: TBuild[]; files: TFile[]; installed: string | null; installedBy: 'newest' | 'chosen' | null; pulls: TPull[]
+  promised: string | null; readyOn: string | null; activeBuild: number | null; builds: TBuild[]; files: TFile[]; installed: string | null; pulls: TPull[]
   ready: { base: boolean; stock: boolean; build: boolean; sheet: boolean; map: boolean }
   best: number | null
 }
-export type TBoard = { cars: TCar[]; calendar: { connected: boolean; account: string | null; error: string | null } }
+export type TBoard = { cars: TCar[] }
 
 export const PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, STANDBY: 5 }
-export const dueOf = (c: TCar) => c.deadline || c.promised
+/** «· FILA DO DYNO: Nº», escrito na duty: a ordem dentro da mesma prioridade. */
+export const queueIn = (text: string): number | null => { const m = /FILA DO [^:]+:\s*(\d+)/i.exec(text); return m ? Number(m[1]) : null }
+export const dueOf = (c: TCar) => c.promised
 export function naturalOrder(a: TCar, b: TCar): number {
   return (PRIORITY_RANK[a.priority] ?? 4) - (PRIORITY_RANK[b.priority] ?? 4)
     || (a.queuePos ?? 9999) - (b.queuePos ?? 9999)

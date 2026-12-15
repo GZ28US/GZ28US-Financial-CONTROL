@@ -180,7 +180,7 @@ export async function POST(req: NextRequest) {
       }
       passos.push({ passo: 'us: invoices', ok: true, detalhe: feitas })
       // track_runs (13/10/2026): as passadas de 1/4, 1/8 e 100-200 também guardam o código do carro.
-      for (const t of ['dyno_pulls', 'ride_build_sheets', 'ride_builds', 'track_runs', 'tuning_cars']) {
+      for (const t of ['dyno_pulls', 'ride_build_sheets', 'ride_builds', 'track_runs']) {
         const { data, error } = await us.from(t).update({ ride_code: newCode }).eq('ride_code', oldCode).select('id')
         if (error) return para(`us: ${t}`, error.message)
         passos.push({ passo: `us: ${t}`, ok: true, detalhe: `${(data || []).length} linha(s)` })

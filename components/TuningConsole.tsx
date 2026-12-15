@@ -8,8 +8,8 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { SHEET_KEYS, dueOf, naturalOrder, type TBoard, type TCar, type TFile, type TPull } from '@/lib/tuning'
 
 type Api = (body: Record<string, unknown>) => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
-type Order = 'priority' | 'deadline' | 'schedule'
-type Focus = 'all' | 'ready' | 'risk' | 'free'
+type Order = 'priority' | 'deadline'
+type Focus = 'all' | 'ready' | 'risk'
 
 const PRIOS = ['0', '1', '2', '3', '4', 'STANDBY']
 const PRIO_CLS: Record<string, string> = { '0': 'bg-red-600 text-white', '1': 'bg-red-900 text-red-200', '2': 'bg-orange-900 text-orange-200', '3': 'bg-yellow-900 text-yellow-200', '4': 'bg-blue-900 text-blue-200', STANDBY: 'bg-gray-700 text-gray-300' }
@@ -28,10 +28,7 @@ const daysNeeded = (c: TCar) => Math.max(1, Math.ceil(c.hours / 8))
 function alertsOf(c: TCar, cars: TCar[]): { t: string; bad: boolean }[] {
   const out: { t: string; bad: boolean }[] = [], due = dueOf(c), t = today()
   if (due && due < t) out.push({ t: `LATE ${diff(t, due)}d`, bad: true })
-  if (due && c.to && c.to > due) out.push({ t: 'SCHEDULED PAST THE DEADLINE', bad: true })
-  if (due && !c.from && due >= t && diff(due, t) < daysNeeded(c)) out.push({ t: `NEEDS ${daysNeeded(c)}d, HAS ${diff(due, t)}d`, bad: true })
-  if (c.from && c.readyOn && c.from < c.readyOn) out.push({ t: `CAR READY ONLY ${day(c.readyOn)}`, bad: false })
-  if (c.from) { const x = cars.find(o => o.code !== c.code && o.from && o.from <= c.to! && o.to! >= c.from!); if (x) out.push({ t: `SAME DAYS AS ${x.name.toUpperCase()}`, bad: false }) }
+  if (due && due >= t && diff(due, t) < daysNeeded(c)) out.push({ t: `NEEDS ${daysNeeded(c)}d, HAS ${diff(due, t)}d`, bad: true })
   if (due) { const n = cars.slice(0, cars.indexOf(c)).filter(o => { const d = dueOf(o); return d && d > due }).length; if (n) out.push({ t: `DUE BEFORE ${n} CAR${n > 1 ? 'S' : ''} AHEAD OF IT`, bad: false }) }
   return out
 }
@@ -46,7 +43,6 @@ export default function TuningConsole({ token }: { token?: string }) {
   const [q, setQ] = useState('')
   const [quotes, setQuotes] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
-  const [drag, setDrag] = useState<string | null>(null)
 
   const headers = useCallback(async () => token ? { 'Content-Type': 'application/json', 'x-tuning-key': token } : await sessionHeaders(), [token])
   const load = useCallback(async () => {
@@ -58,7 +54,7 @@ export default function TuningConsole({ token }: { token?: string }) {
     } catch { setErr('No connection — the list could not be loaded.') }
   }, [headers])
   useEffect(() => { void load() }, [load])
-  // volta para a aba (depois do Google, do VCM Editor…) = lista fresca
+  // volta para a aba (depois do VCM Editor…) = lista fresca
   useEffect(() => { const f = () => { if (document.visibilityState === 'visible') void load() }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f) }, [load])
   const say = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(''), 5000) }, [])
 
@@ -69,7 +65,7 @@ export default function TuningConsole({ token }: { token?: string }) {
     return j
   }, [headers])
   const act = useCallback(async (body: Record<string, unknown>, done?: string) => {
-    try { const j = await api(body); if (j.calendarError) say(`Saved here, but: ${j.calendarError}`); else if (done) say(done); await load(); return true } catch (e) { say(e instanceof Error ? e.message : String(e)); return false }
+    try { await api(body); if (done) say(done); await load(); return true } catch (e) { say(e instanceof Error ? e.message : String(e)); return false }
   }, [api, load, say])
 
   const natural = useMemo(() => [...(data?.cars || [])].sort(naturalOrder), [data])
@@ -79,31 +75,11 @@ export default function TuningConsole({ token }: { token?: string }) {
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase()
     const l = base.filter(c => (!t || `${c.code} ${c.name} ${c.model}`.toLowerCase().includes(t))
-      && (focus === 'all' || (focus === 'ready' ? isReady(c) : focus === 'free' ? !c.from : alerts.get(c.code)!.some(a => a.bad))))
-    const key = (c: TCar) => order === 'deadline' ? dueOf(c) || (c.readyOn ? `9998${c.readyOn}` : '9999') : c.from || '9999'
+      && (focus === 'all' || (focus === 'ready' ? isReady(c) : alerts.get(c.code)!.some(a => a.bad))))
+    const key = (c: TCar) => dueOf(c) || (c.readyOn ? `9998${c.readyOn}` : '9999')
     return order === 'priority' ? l : [...l].sort((a, b) => key(a).localeCompare(key(b)) || naturalOrder(a, b))
   }, [base, q, focus, order, alerts])
 
-  const schedule = (c: TCar, from: string) => act({ action: 'set', code: c.code, patch: { scheduled_from: from, scheduled_to: addDays(from, c.from && c.to ? diff(c.to, c.from) : daysNeeded(c) - 1) } }, `${c.name} — ${day(from)}${data?.calendar.connected ? ' · on Google Calendar' : ''}`)
-  // largar em cima de outro carro = entrar na frente dele (e na prioridade dele)
-  async function moveBefore(code: string, target: string) {
-    if (code === target) return
-    const car = natural.find(c => c.code === code)!, t = natural.find(c => c.code === target)!
-    const l = natural.map(c => c.code).filter(c => c !== code)
-    l.splice(l.indexOf(target), 0, code)
-    if (car.priority !== t.priority && !(await act({ action: 'priority', code, priority: t.priority }))) return
-    await act({ action: 'reorder', codes: l }, `${car.name} is now ahead of ${t.name}${car.priority !== t.priority ? ` (P${t.priority})` : ''}`)
-  }
-  async function step(c: TCar, d: -1 | 1) {
-    const same = natural.filter(x => x.priority === c.priority && rows.includes(x)), o = same[same.indexOf(c) + d]
-    if (!o) { say(`${c.name} is already at the ${d < 0 ? 'top' : 'end'} of P${c.priority} — change its priority to go further.`); return }
-    const l = natural.map(x => x.code).filter(x => x !== c.code)
-    l.splice(l.indexOf(o.code) + (d > 0 ? 1 : 0), 0, c.code)
-    await act({ action: 'reorder', codes: l })
-  }
-  async function connect() {
-    try { const j = await api({ action: 'calendarConnect' }); window.open(j.url, '_blank') } catch (e) { say(e instanceof Error ? e.message : String(e)) }
-  }
   async function copyLink() {
     try { const j = await api({ action: 'link' }); await navigator.clipboard.writeText(`${location.origin}${BASE_PATH}${j.path}`); say("Heraldo's personal link copied — whoever has it opens this console, and nothing else of the app.") } catch (e) { say(e instanceof Error ? e.message : String(e)) }
   }
@@ -112,7 +88,7 @@ export default function TuningConsole({ token }: { token?: string }) {
   if (!data) return <p className="text-xl text-gray-400 p-4">Loading the cars…</p>
   const kpi: [Focus, string, number, string][] = [
     ['all', 'CARS', base.length, 'text-white'], ['ready', 'READY TO TUNE', base.filter(isReady).length, 'text-green-400'],
-    ['risk', 'DEADLINE AT RISK', base.filter(c => alerts.get(c.code)!.some(a => a.bad)).length, 'text-red-400'], ['free', 'NOT SCHEDULED', base.filter(c => !c.from).length, 'text-amber-300'],
+    ['risk', 'DEADLINE AT RISK', base.filter(c => alerts.get(c.code)!.some(a => a.bad)).length, 'text-red-400'],
   ]
   const nQuotes = natural.filter(c => c.quote).length
   const seg = (on: boolean) => `px-3 py-2 text-sm font-bold ${on ? 'bg-white text-black' : 'bg-gray-900 text-gray-300 hover:bg-gray-700'}`
@@ -122,14 +98,11 @@ export default function TuningConsole({ token }: { token?: string }) {
       <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
         <h1 className="text-4xl font-bold">TUNING CONSOLE</h1>
         <div className="flex gap-2 flex-wrap items-center">
-          {data.calendar.connected
-            ? <button onClick={() => { if (confirm(`Disconnect ${data.calendar.account}? The events already on the calendar stay there.`)) void act({ action: 'calendarOff' }, 'Calendar disconnected') }} className={`${BTN} bg-green-950 text-green-300 border border-green-800`}>📅 {data.calendar.account}</button>
-            : <button onClick={connect} className={`${BTN} bg-blue-700 hover:bg-blue-600`} title={data.calendar.error || ''}>📅 {data.calendar.error ? 'RECONNECT' : 'CONNECT'} GOOGLE CALENDAR</button>}
           {!token && <button onClick={copyLink} className={`${BTN} bg-gray-800 hover:bg-gray-700 border border-gray-700`}>🔗 COPY HERALDO’S LINK</button>}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div className="grid grid-cols-3 gap-3 mb-4">
         {kpi.map(([k, l, n, cls]) => (
           <button key={k} onClick={() => setFocus(focus === k ? 'all' : k)} className={`text-left rounded-2xl px-4 py-3 border ${focus === k ? 'border-white bg-gray-800' : 'border-gray-800 bg-gray-900 hover:bg-gray-800'}`}>
             <span className={`block text-3xl font-bold ${cls}`}>{n}</span><span className="text-xs font-bold text-gray-400">{l}</span>
@@ -137,10 +110,8 @@ export default function TuningConsole({ token }: { token?: string }) {
         ))}
       </div>
 
-      <Month cars={base} drag={drag} onDrop={(d) => { const c = natural.find(x => x.code === drag); setDrag(null); if (c) void schedule(c, d) }} onPick={(code) => setOpen(code)} onDrag={setDrag} openCar={natural.find(c => c.code === open) || null} onDay={(c, d) => void schedule(c, d)} />
-
       <div className="flex gap-3 flex-wrap items-center mb-4">
-        <div className="flex rounded-xl overflow-hidden border border-gray-700">{(['priority', 'deadline', 'schedule'] as Order[]).map(o => <button key={o} onClick={() => setOrder(o)} className={seg(order === o)}>{o.toUpperCase()}</button>)}</div>
+        <div className="flex rounded-xl overflow-hidden border border-gray-700">{(['priority', 'deadline'] as Order[]).map(o => <button key={o} onClick={() => setOrder(o)} className={seg(order === o)}>{o.toUpperCase()}</button>)}</div>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a car…" className={`${INPUT} !w-48`} />
         {nQuotes > 0 && <label className="text-sm text-gray-300 flex items-center gap-2"><input type="checkbox" checked={quotes} onChange={e => setQuotes(e.target.checked)} /> Still in quote ({nQuotes})</label>}
       </div>
@@ -148,10 +119,9 @@ export default function TuningConsole({ token }: { token?: string }) {
       <div className="space-y-2">
         {rows.length === 0 && <p className="text-lg text-gray-400 py-6">No car here — clear the filters to see the full list.</p>}
         {rows.map(c => (
-          <div key={c.code} onDragOver={e => { if (drag && order === 'priority') e.preventDefault() }} onDrop={() => { const d = drag; setDrag(null); if (d && order === 'priority') void moveBefore(d, c.code) }}
-            className={`rounded-2xl border ${open === c.code ? 'border-gray-500 bg-gray-900' : 'border-gray-800 bg-gray-900/70'} ${drag && drag !== c.code && order === 'priority' ? 'hover:border-t-white' : ''}`}>
-            <Row c={c} pos={rank.get(c.code)!} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onDrag={setDrag} movable={order === 'priority'} onStep={d => void step(c, d)} onPriority={p => void act({ action: 'priority', code: c.code, priority: p })} />
-            {open === c.code && <Detail key={c.code} c={c} api={api} act={act} say={say} load={load} staff={!token} google={data.calendar.connected} />}
+          <div key={c.code} className={`rounded-2xl border ${open === c.code ? 'border-gray-500 bg-gray-900' : 'border-gray-800 bg-gray-900/70'}`}>
+            <Row c={c} pos={rank.get(c.code)!} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onPriority={p => void act({ action: 'priority', code: c.code, priority: p })} />
+            {open === c.code && <Detail key={c.code} c={c} api={api} act={act} say={say} load={load} staff={!token} />}
           </div>
         ))}
       </div>
@@ -161,60 +131,24 @@ export default function TuningConsole({ token }: { token?: string }) {
   )
 }
 
-// ── O CALENDÁRIO ── 4 semanas; arrastar um carro para um dia agenda; com um carro aberto, tocar no dia também.
-function Month({ cars, drag, onDrop, onPick, onDrag, openCar, onDay }: { cars: TCar[]; drag: string | null; onDrop: (d: string) => void; onPick: (c: string) => void; onDrag: (c: string | null) => void; openCar: TCar | null; onDay: (c: TCar, d: string) => void }) {
-  const [page, setPage] = useState(0)
-  const [over, setOver] = useState('')
-  const t = today(), sunday = addDays(t, -new Date(t + 'T12:00:00Z').getUTCDay() + page * 28)
-  const days = Array.from({ length: 28 }, (_, i) => addDays(sunday, i))
-  return (
-    <div className="bg-gray-900 border border-gray-800 rounded-2xl p-3 mb-4">
-      <div className="flex items-center justify-between mb-2 gap-2">
-        <p className="text-sm font-bold text-gray-300">{day(days[0])} – {day(days[27])} <span className="font-normal text-gray-500 ml-2">{openCar ? `Tap a day to schedule ${openCar.name}` : 'Drag a car onto a day, or open it and tap a day'}</span></p>
-        <div className="flex gap-1">
-          <button onClick={() => setPage(page - 1)} aria-label="Previous 4 weeks" className={`${BTN} bg-gray-800 hover:bg-gray-700`}>◀</button>
-          {page !== 0 && <button onClick={() => setPage(0)} className={`${BTN} bg-gray-800 hover:bg-gray-700`}>TODAY</button>}
-          <button onClick={() => setPage(page + 1)} aria-label="Next 4 weeks" className={`${BTN} bg-gray-800 hover:bg-gray-700`}>▶</button>
-        </div>
-      </div>
-      <div className="grid grid-cols-7 gap-1">
-        {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(d => <p key={d} className="text-[10px] font-bold text-gray-500 text-center">{d}</p>)}
-        {days.map(d => {
-          const on = cars.filter(c => c.from && c.from <= d && c.to! >= d), due = cars.filter(c => dueOf(c) === d)
-          return (
-            <div key={d} onDragOver={e => { if (drag) { e.preventDefault(); setOver(d) } }} onDragLeave={() => setOver('')} onDrop={() => { setOver(''); onDrop(d) }} onClick={() => { if (openCar && confirm(`Schedule ${openCar.name} starting ${day(d)}?`)) onDay(openCar, d) }}
-              className={`min-h-16 rounded-lg p-1 border text-left overflow-hidden ${over === d ? 'border-white bg-gray-700' : d === t ? 'border-blue-500 bg-gray-950' : 'border-gray-800 bg-gray-950'} ${d < t ? 'opacity-50' : ''} ${openCar ? 'cursor-pointer hover:border-gray-500' : ''}`}>
-              <span className="text-[11px] text-gray-400">{Number(d.slice(8))}</span>
-              {on.map(c => <button key={c.code} draggable onDragStart={() => onDrag(c.code)} onDragEnd={() => onDrag(null)} onClick={e => { e.stopPropagation(); onPick(c.code) }} className={`block w-full truncate rounded px-1 text-left text-[11px] font-bold mb-0.5 ${PRIO_CLS[c.priority]}`}>{c.name}</button>)}
-              {due.map(c => <button key={c.code} onClick={e => { e.stopPropagation(); onPick(c.code) }} className="block w-full truncate text-left text-[10px] font-bold text-red-400">⚑ {c.name}</button>)}
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
 const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['stock', 'BoneStock file'], ['build', 'New build'], ['sheet', 'Build sheet with PCM OS'], ['map', 'Current map']]
 
-function Row({ c, pos, alerts, open, onOpen, onDrag, movable, onStep, onPriority }: { c: TCar; pos: number; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onDrag: (c: string | null) => void; movable: boolean; onStep: (d: -1 | 1) => void; onPriority: (p: string) => void }) {
+function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: number; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void }) {
   const due = dueOf(c), act = c.builds.find(b => b.no === c.activeBuild), inst = c.files.find(f => f.path === c.installed)
   const pct = c.best && act?.targetWhp ? Math.min(100, Math.round(c.best / act.targetWhp * 100)) : null
   return (
-    <div draggable onDragStart={() => onDrag(c.code)} onDragEnd={() => onDrag(null)} className="flex items-center gap-3 p-3 flex-wrap lg:flex-nowrap">
+    <div className="flex items-center gap-3 p-3 flex-wrap lg:flex-nowrap">
       <div className="flex items-center gap-1 shrink-0">
-        {movable && <span className="flex flex-col"><button onClick={() => onStep(-1)} aria-label={`Move ${c.name} up`} className="text-gray-500 hover:text-white px-2 leading-tight">▲</button><button onClick={() => onStep(1)} aria-label={`Move ${c.name} down`} className="text-gray-500 hover:text-white px-2 leading-tight">▼</button></span>}
         <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos}</span>
         <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[2.2fr_1fr_1fr_1.1fr_1.2fr] gap-x-4 gap-y-2 items-center">
+      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[2.2fr_1fr_1.1fr_1.2fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
           {alerts.map(a => <span key={a.t} className={`inline-block mr-2 text-[11px] font-bold ${a.bad ? 'text-red-400' : 'text-amber-300'}`}>{a.t}</span>)}
         </span>
-        <Cell label={c.deadline ? 'DEADLINE' : c.promised ? 'PROMISED TO CLIENT' : c.readyOn ? 'CAR READY — NO DEADLINE' : 'DEADLINE'}>{due ? <>{day(due)} <span className="text-gray-400 text-xs">{diff(due, today())}d</span></> : c.readyOn ? <span className="text-gray-300">{day(c.readyOn)}</span> : <span className="text-gray-500">not set</span>}</Cell>
-        <Cell label="SCHEDULED">{c.from ? <>{day(c.from)}{c.to !== c.from && ` – ${day(c.to!)}`}{c.onCalendar && <span title="On Google Calendar"> 📅</span>}</> : <span className="text-gray-500">no</span>}</Cell>
+        <Cell label={c.promised ? 'PROMISED TO CLIENT' : c.readyOn ? 'CAR READY — NO DEADLINE' : 'DEADLINE'}>{due ? <>{day(due)} <span className="text-gray-400 text-xs">{diff(due, today())}d</span></> : c.readyOn ? <span className="text-gray-300">{day(c.readyOn)}</span> : <span className="text-gray-500">not set</span>}</Cell>
         <Cell label="MAP IN THE CAR">{inst ? <span title={inst.name}>{inst.rev || <span className="text-sm truncate block">{short(inst.name)}</span>}</span> : <span className="text-gray-500">none yet</span>}</Cell>
         <span className="min-w-0">
           <span className="block text-sm font-bold">{c.best ? `${Math.round(c.best)}` : '—'}<span className="text-gray-400 font-normal"> / {act?.targetWhp ? Math.round(act.targetWhp) : '—'} whp</span></span>
@@ -227,9 +161,9 @@ function Row({ c, pos, alerts, open, onOpen, onDrag, movable, onStep, onPriority
 }
 const Cell = ({ label, children }: { label: string; children: React.ReactNode }) => <span className="min-w-0"><span className="block text-[10px] font-bold text-gray-500">{label}</span><span className="block text-base font-bold truncate">{children}</span></span>
 
-function Detail({ c, api, act, say, load, staff, google }: { c: TCar; api: Api; act: (b: Record<string, unknown>, done?: string) => Promise<boolean>; say: (t: string) => void; load: () => Promise<void>; staff: boolean; google: boolean }) {
+function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b: Record<string, unknown>, done?: string) => Promise<boolean>; say: (t: string) => void; load: () => Promise<void>; staff: boolean }) {
   const [busy, setBusy] = useState('')
-  const [notes, setNotes] = useState(c.notes)
+  const [calDay, setCalDay] = useState(today)   // só escolhe o dia que abre no Google; o console não guarda agenda
   const [bNo, setBNo] = useState<number | null>(c.activeBuild)
   const [pullOpen, setPullOpen] = useState(false)
   const [over, setOver] = useState(false)
@@ -262,8 +196,7 @@ function Detail({ c, api, act, say, load, staff, google }: { c: TCar; api: Api; 
     setBusy('')
     await load()
   }
-  const set = (patch: Record<string, unknown>, done?: string) => act({ action: 'set', code: c.code, patch }, done)
-  const gUrl = c.from ? `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `🏁 ${c.name} (${c.code}) — calibration`, dates: `${c.from.replace(/-/g, '')}/${addDays(c.to!, 1).replace(/-/g, '')}`, details: [c.model, build?.name, c.deadline ? `Deadline: ${c.deadline}` : ''].filter(Boolean).join('\n') })}` : ''
+  const gUrl = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `🏁 ${c.name} (${c.code}) — calibration`, dates: `${calDay.replace(/-/g, '')}/${addDays(calDay || today(), daysNeeded(c)).replace(/-/g, '')}`, details: [c.model, build?.name, dueOf(c) ? `Deadline: ${dueOf(c)}` : ''].filter(Boolean).join('\n') })}`
 
   return (
     <div className="border-t border-gray-800 p-4 space-y-6">
@@ -274,11 +207,9 @@ function Detail({ c, api, act, say, load, staff, google }: { c: TCar; api: Api; 
           {inst ? <>
             <p className="text-3xl font-bold">{inst.rev || short(inst.name)}</p>
             <p className="text-sm text-gray-300 break-words">{inst.name}</p>
-            <p className="text-xs text-gray-400 mb-3">saved {stamp(inst.at, br)} · {c.installedBy === 'chosen' ? 'chosen by hand' : 'newest map in the folder'}</p>
+            <p className="text-xs text-gray-400 mb-3">saved {stamp(inst.at, br)} · newest map in the folder</p>
             <button onClick={() => void openFile(inst.path)} className={`${BTN} bg-gray-700 hover:bg-gray-600 mr-2`}>DOWNLOAD</button>
           </> : <p className="text-gray-400 mb-3">No map yet. Save the base map in the car’s HB Tuning folder and it shows up here by itself within 5 minutes.</p>}
-          {maps.length > 0 && <label className="block mt-3 text-xs text-gray-400">Another map is in the car?
-            <select value={c.installed || ''} onChange={e => void set({ installed_path: e.target.value }, 'Current map changed')} className={`${INPUT} mt-1`}>{maps.map(m => <option key={m.path} value={m.path}>{m.rev ? `${m.rev} — ` : ''}{short(m.name)} · {stamp(m.at, br)}</option>)}</select></label>}
           <label onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void upload([...e.dataTransfer.files], false) }}
             className={`block mt-3 rounded-xl border-2 border-dashed px-3 py-4 text-center text-sm cursor-pointer ${over ? 'border-white bg-gray-800' : 'border-gray-700 text-gray-400 hover:border-gray-500'}`}>
             {busy || 'Drop a map (.hpt) or log (.hpl) here, or tap to pick it'}
@@ -289,20 +220,15 @@ function Detail({ c, api, act, say, load, staff, google }: { c: TCar; api: Api; 
         {/* QUANDO */}
         <section>
           <H>WHEN</H>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs text-gray-400 col-span-2">Calibration deadline<input type="date" value={c.deadline || ''} onChange={e => void set({ deadline: e.target.value })} className={`${INPUT} mt-1`} /></label>
-            <label className="text-xs text-gray-400">First day<input type="date" value={c.from || ''} onChange={e => void set({ scheduled_from: e.target.value, scheduled_to: e.target.value ? addDays(e.target.value, c.from && c.to ? diff(c.to, c.from) : daysNeeded(c) - 1) : '' })} className={`${INPUT} mt-1`} /></label>
-            <label className="text-xs text-gray-400">Last day<input type="date" value={c.to || ''} min={c.from || undefined} disabled={!c.from} onChange={e => void set({ scheduled_from: c.from, scheduled_to: e.target.value })} className={`${INPUT} mt-1 disabled:opacity-40`} /></label>
-          </div>
-          <p className="text-sm text-gray-300 mt-3">
+          <p className="text-sm text-gray-300">
             {c.promised && <>Promised to the client: <b>{day(c.promised)}</b><br /></>}
             {c.readyOn && <>Car ready for tuning: <b>{day(c.readyOn)}</b><br /></>}
             Planned work: <b>{c.hours ? `${c.hours} h (${daysNeeded(c)} day${daysNeeded(c) > 1 ? 's' : ''})` : 'no estimate'}</b>
           </p>
-          {c.from && <div className="flex gap-2 mt-3 flex-wrap items-center">
-            {c.onCalendar ? <span className="text-sm text-green-400 font-bold">📅 On Google Calendar</span> : !google && <a href={gUrl} target="_blank" rel="noreferrer" className={`${BTN} bg-blue-700 hover:bg-blue-600`}>ADD TO GOOGLE CALENDAR</a>}
-            <button onClick={() => void set({ scheduled_from: '' }, 'Taken off the schedule')} className={`${BTN} bg-gray-700 hover:bg-gray-600`}>UNSCHEDULE</button>
-          </div>}
+          <div className="flex gap-2 mt-3 flex-wrap items-center">
+            <input type="date" value={calDay} onChange={e => setCalDay(e.target.value)} aria-label="First day of the calibration" className={`${INPUT} !w-40`} />
+            {calDay && <a href={gUrl} target="_blank" rel="noreferrer" className={`${BTN} bg-blue-700 hover:bg-blue-600`}>📅 ADD TO GOOGLE CALENDAR</a>}
+          </div>
           <H className="mt-5">DUTIES</H>
           {c.duties.map(d => (
             <div key={d.id} className="flex items-start justify-between gap-2 mb-2">
@@ -325,15 +251,12 @@ function Detail({ c, api, act, say, load, staff, google }: { c: TCar; api: Api; 
             <Check ok={c.ready.sheet} label="Build sheet" sub={c.ready.sheet ? `PCM OS ${c.builds.find(b => b.no === c.activeBuild)?.sheet?.pcm_os}` : c.builds.find(b => b.no === c.activeBuild)?.sheet ? 'PCM OS is empty' : 'not filled'} />
             <Check ok={c.ready.map} label="Current map" sub={inst?.rev || undefined} />
           </ul>
-          <H className="mt-5">TUNER NOTES</H>
-          <textarea value={notes} onChange={e => setNotes(e.target.value)} onBlur={() => { if (notes !== c.notes) void set({ notes }, 'Notes saved') }} rows={4} placeholder="Saved when you leave the box" className={INPUT} />
         </section>
       </div>
 
       {c.builds.length > 0 && (
         <div className="flex gap-2 flex-wrap items-center">
           {c.builds.map(b => <button key={b.no} onClick={() => setBNo(b.no)} className={`${BTN} ${viewNo === b.no ? 'bg-white text-black' : b.base ? 'bg-purple-950 text-purple-300' : 'bg-gray-800 text-gray-200'}`}>{b.base ? b.label : `${b.label} ${b.name}`}</button>)}
-          {build && !build.base && build.no !== c.activeBuild && <button onClick={() => void set({ active_build_no: build.no }, `${build.label} is the build being tuned`)} className={`${BTN} bg-green-800 hover:bg-green-700`}>TUNE THIS ONE</button>}
           {staff && <a href={build ? `${perf}/${build.no}` : perf} target="_blank" rel="noreferrer" className="text-sm text-blue-400 underline ml-2">Open the full performance page</a>}
         </div>
       )}

@@ -112,7 +112,7 @@ async function run(force: boolean): Promise<NextResponse> {
   // ROBÔ HP TUNERS (28/11/2026): o feed do Dropbox mantém o índice dos .hpt/.hpl das pastas de carro (tuning_files)
   let tuningFiles: unknown = null
   try { const { syncTuningFiles } = await import('@/lib/hpTuners.server'); tuningFiles = await syncTuningFiles(db) } catch (e) { console.error('[tuning-files]', e) }
-  // TUNING CONSOLE (15/12/2026): liga cada puxada ao mapa e ao log, põe o gráfico na pasta de trabalho, lê o que mudou na agenda
+  // TUNING CONSOLE (15/12/2026): liga cada puxada ao mapa e ao log, e põe o gráfico na pasta de trabalho
   let tuning: unknown = null
   try { const { runTuningRobot } = await import('@/lib/tuning.server'); tuning = await runTuningRobot() } catch (e) { console.error('[tuning]', e) }
   if (tuning) console.log('[tuning]', JSON.stringify(tuning))

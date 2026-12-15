@@ -43,7 +43,7 @@ const serieDe = (c: string) => c.split('.')[0]
 // BR.105.1 vira BR.401.1).
 const TEXTO_BR: [string, string][] = [['financeiro_rules', 'value'], ['invoice_expenses', 'stock_donor'], ['inventory', 'donor'], ['inventory', 'supplier']]
 const TEXTO_US: [string, string][] = [['financeiro_rules', 'value'], ['part_streams', 'where_label'], ['part_streams', 'placed_ref'], ['supplier_orders', 'car_label'], ['dyno_pulls', 'imported_from']]
-const RIDE_CODE_US = ['dyno_pulls', 'ride_build_sheets', 'ride_builds', 'track_runs', 'tuning_cars']
+const RIDE_CODE_US = ['dyno_pulls', 'ride_build_sheets', 'ride_builds', 'track_runs']
 
 async function trocaTexto(db: SupabaseClient, tabela: string, coluna: string, oldCode: string, newCode: string, dryRun: boolean): Promise<{ n: number; erro?: string }> {
   const { data, error } = await db.from(tabela).select(`id, ${coluna}`).ilike(coluna, `%${oldCode}%`)

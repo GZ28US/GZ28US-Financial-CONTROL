@@ -17,7 +17,6 @@ type Duty = {
   shared_staff_ids: string[]
   description: string
   done: boolean
-  dynoPos?: number | null
   priority: string
   // BLOQUEIO (17/10/2026): STANDBY esperando peça chegar / outra duty fechar — o robô libera sozinho (lib/dutyRelease.server).
   blockedLabel: string | null
@@ -60,15 +59,12 @@ const DUTY_PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3'
 // the SAME CAR stays together (grouped by carLabel), then by description for a stable
 // order. So on a P1 (urgent) band, all of one car's duties show back-to-back.
 const filaDe = (desc: string): { nome: string; n: number } | null => { const m = /FILA DO ([^:]+):\s*(\d+)/i.exec(desc || ''); return m ? { nome: m[1].trim().toUpperCase(), n: parseInt(m[2], 10) } : null }
-// A FILA DO DYNO mora no Tuning Console (tuning_cars.queue_pos, 15/12/2026) — chega aqui em `dynoPos`, não mais escrita na duty.
-type Ordem = { priority: string; carLabel: string; description: string; dynoPos?: number | null }
-const filaOf = (d: Ordem) => filaDe(d.description) || (d.dynoPos ? { nome: 'DYNO', n: d.dynoPos } : null)
-function dutyOrder(a: Ordem, b: Ordem): number {
+function dutyOrder(a: { priority: string; carLabel: string; description: string }, b: { priority: string; carLabel: string; description: string }): number {
   const pr = (DUTY_PRIORITY_RANK[a.priority] ?? 0) - (DUTY_PRIORITY_RANK[b.priority] ?? 0)
   if (pr !== 0) return pr
   // A FILA DITADA (Márcio, 19/10/2026: «fix it»): duty com «· FILA DO <NOME>: Nº» segue o Nº da fila dela, por cima do carro. Na mesma
   // prioridade, as de fila vêm primeiro, agrupadas por nome e na ordem do Nº; o resto segue carro → descrição (ordem total, sem ciclo).
-  const fa = filaOf(a), fb = filaOf(b)
+  const fa = filaDe(a.description), fb = filaDe(b.description)
   if (fa && !fb) return -1
   if (!fa && fb) return 1
   if (fa && fb) { const nome = fa.nome.localeCompare(fb.nome); if (nome !== 0) return nome; if (fa.n !== fb.n) return fa.n - fb.n }
@@ -158,12 +154,10 @@ export default function StaffDutiesPage() {
   useEffect(() => { void load() }, [])
 
   async function load() {
-    const [{ data: dutyRows }, { data: staffRows }, { data: dynoRows }] = await Promise.all([
+    const [{ data: dutyRows }, { data: staffRows }] = await Promise.all([
       supabase.from('invoice_duties').select('*').order('created_at', { ascending: true }),
       supabase.from('staff').select('id, name, phone').order('name'),
-      supabase.from('tuning_cars').select('ride_code, queue_pos').not('queue_pos', 'is', null),
     ])
-    const dynoPos = new Map<string, number>((dynoRows || []).map((r: any) => [r.ride_code, r.queue_pos]))
     const invoiceIds = [...new Set((dutyRows || []).map((d: any) => d.invoice_id).filter(Boolean))]
     let invs: any[] = []
     if (invoiceIds.length) {
@@ -185,7 +179,6 @@ export default function StaffDutiesPage() {
       const carLabel = ride ? [ride.project_code, ride.project_name].filter(Boolean).join(' — ') : ''
       const ownerSeg = inv?.ride_id ? `rides/${inv.ride_id}` : `clients/${inv?.client_id}`
       return {
-        dynoPos: ride && /calibra|tuning/i.test(d.description || '') && !/velas/i.test(d.description || '') ? dynoPos.get(ride.project_code) ?? null : null,
         id: d.id,
         staff_id: d.staff_id,
         shared_staff_ids: Array.isArray(d.shared_staff_ids) ? d.shared_staff_ids.map(String) : [],

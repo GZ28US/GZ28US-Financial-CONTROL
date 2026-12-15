@@ -1,15 +1,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// TUNING CONSOLE — servidor (15/12/2026). Compila o que já existe (duties, invoices, builds, build sheets, dyno_pulls dos DOIS bancos +
-// tuning_files) e guarda em `tuning_cars` só o que não tinha casa: ordem, prazo da calibração, dias agendados, mapa instalado escolhido,
-// build em curso, notas do calibrador.
+// TUNING CONSOLE — servidor (15/12/2026). NÃO TEM BANCO PRÓPRIO (Márcio: «isso é só leitura de um banco que já existe»): lê as duties,
+// invoices, builds, build sheets e dyno_pulls dos DOIS apps + tuning_files. Prioridade e fila = na duty; prazo = na invoice.
 import { createHmac, timingSafeEqual } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabaseBRService } from './supabaseBR.server'
-import { socialDb, accessToken, type SocialRow } from './social.server'
+import { socialDb } from './social.server'
 import { readSetting, writeSetting } from './appSettings.server'
 import { dbxAccessToken, dbx, ROOTS, findFolderByCode, ensureSubfolders, sanitize } from './dropboxRides.server'
 import { buildDisplayLabel, buildFolderName, isBaselineName, packTargetBhp } from './utils'
-import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, SHEET_KEYS, PRIORITY_RANK, type TBoard, type TBuild, type TCar, type TDuty, type TFile, type TPull } from './tuning'
+import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, queueIn, SHEET_KEYS, PRIORITY_RANK, type TBoard, type TBuild, type TCar, type TDuty, type TFile, type TPull } from './tuning'
 
 export const HERALDO = { US: '1239f0ec-3864-4db4-b78d-645d6fdb5b82', BR: '80a54e38-4091-4e93-9dad-b2fe4750f21a' }
 const KGFM_TO_LBFT = 9.80665 / 1.3558179
@@ -89,12 +88,8 @@ function filesOf(rows: any[]): TFile[] {
   })
 }
 /** O mapa no carro: o escolhido à mão, até aparecer um mais novo que a escolha; senão o mais novo que não é de fábrica nem descartado. */
-function installedOf(files: TFile[], st: any): { path: string | null; by: 'newest' | 'chosen' | null } {
-  const maps = files.filter(f => f.ext === 'hpt' && !f.dead && !f.stock).sort((a, b) => b.at.localeCompare(a.at))
-  const chosen = st?.installed_path ? files.find(f => f.path === st.installed_path) || files.find(f => f.name.toLowerCase() === String(st.installed_path).split('/').pop()) : null
-  if (chosen && !(maps[0] && st.installed_at && Date.parse(maps[0].at) > Date.parse(st.installed_at))) return { path: chosen.path, by: 'chosen' }
-  return maps[0] ? { path: maps[0].path, by: 'newest' } : { path: null, by: null }
-}
+// o mapa no carro = o mais novo da pasta
+const installedOf = (files: TFile[]): string | null => files.filter(f => f.ext === 'hpt' && !f.dead && !f.stock).sort((a, b) => b.at.localeCompare(a.at))[0]?.path ?? null
 
 type Perf = { builds: any[]; sheets: any[]; pulls: any[] }
 async function perfOf(codes: string[]): Promise<Perf> {
@@ -122,12 +117,7 @@ function carLoss(pulls: { base: boolean; loss: number | null }[], builds: any[],
 export async function board(): Promise<TBoard> {
   const us = usDb(), br = supabaseBRService()
   if (!br) throw new Error('BR database key missing on the server')
-  const [dUS, dBR, st, cal] = await Promise.all([
-    dutiesOf(us, 'US'), dutiesOf(br, 'BR'), us.from('tuning_cars').select('*'),
-    calendarRow(),
-  ])
-  if (st.error) throw new Error(st.error.message)
-  const state = new Map<string, any>((st.data || []).map((r: any) => [r.ride_code, r]))
+  const [dUS, dBR] = await Promise.all([dutiesOf(us, 'US'), dutiesOf(br, 'BR')])
   const groups = new Map<string, any[]>()
   for (const d of [...dUS, ...dBR]) { const c = d.invoices.rides.project_code; groups.set(c, [...(groups.get(c) || []), d]) }
   const codes = [...groups.keys()]
@@ -139,12 +129,12 @@ export async function board(): Promise<TBoard> {
   const cars: TCar[] = codes.map(code => {
     const approved = groups.get(code)!.filter(d => !d.invoices.is_quote)
     const ds = approved.length ? approved : groups.get(code)!
-    const s = state.get(code), ride = ds[0].invoices.rides
+    const ride = ds[0].invoices.rides
     const files = filesOf(fileRows.filter(f => f.ride_code === code)).sort((a, b) => b.at.localeCompare(a.at))
     const bRows = perf.builds.filter(b => b.ride_code === code)
     const baseNo: number | null = bRows.find(b => isBaselineName(b.name))?.build_no ?? null
     const packs = bRows.filter(b => !isBaselineName(b.name))
-    const active: number | null = packs.some(b => b.build_no === s?.active_build_no) ? s.active_build_no : packs[packs.length - 1]?.build_no ?? null
+    const active: number | null = packs[packs.length - 1]?.build_no ?? null
     // pasta «NN - …» → o build do mesmo rótulo; arquivo solto ou pasta que o app não conhece → o build em curso
     const byLabel = new Map<number, number>(bRows.map(b => [isBaselineName(b.name) ? 0 : baseNo != null && baseNo < b.build_no ? b.build_no - 1 : b.build_no, b.build_no]))
     for (const f of files) f.build = f.stock ? baseNo : (f.build ? byLabel.get(f.build) : null) ?? active
@@ -162,7 +152,7 @@ export async function board(): Promise<TBoard> {
         sheet: sh ? Object.fromEntries(SHEET_KEYS.map(k => [k.key, sh[k.key] ?? null])) : null,
       }
     })
-    const inst = installedOf(files, s)
+    const installed = installedOf(files)
     const act = builds.find(b => b.no === active)
     const duties: TDuty[] = ds.map(d => ({ id: d.id, app: d.app, text: String(d.description), priority: String(d.priority || '4'), owner: d.owner, hours: Math.round((d.estimated_seconds || 0) / 360) / 10, invoice: d.invoices.invoice_code, quote: !!d.invoices.is_quote }))
     const firstDate = (rows: any[]): string | null => rows.filter(d => !d.invoices.conclusion_date && d.invoices.delivery_date).map(d => String(d.invoices.delivery_date)).sort()[0] || null
@@ -170,29 +160,20 @@ export async function board(): Promise<TBoard> {
     return {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
       quote: !approved.length,
-      priority: duties.map(d => d.priority).sort((a, b) => (PRIORITY_RANK[a] ?? 4) - (PRIORITY_RANK[b] ?? 4))[0], queuePos: s?.queue_pos ?? null, hours: r2(duties.reduce((t, d) => t + d.hours, 0)), duties,
+      priority: duties.map(d => d.priority).sort((a, b) => (PRIORITY_RANK[a] ?? 4) - (PRIORITY_RANK[b] ?? 4))[0], queuePos: duties.map(d => queueIn(d.text)).find(n => n != null) ?? null, hours: r2(duties.reduce((t, d) => t + d.hours, 0)), duties,
       // invoice do US: a data é o PROMETIDO ao cliente. Invoice do BR: é o PRONTO — o dia em que o carro fica livre para o Heraldo.
-      deadline: s?.deadline ?? null, promised: firstDate(ds.filter(d => d.app === 'US')), readyOn: firstDate(ds.filter(d => d.app === 'BR')),
-      from: s?.scheduled_from ?? null, to: s?.scheduled_to ?? null, onCalendar: !!s?.calendar_event_id, notes: s?.notes || '', activeBuild: active, builds, files,
-      installed: inst.path, installedBy: inst.by, pulls,
-      ready: { base: baseNo != null, stock: !!stockPath, build: !!act, sheet: !!act?.sheet?.pcm_os, map: !!inst.path },
+      promised: firstDate(ds.filter(d => d.app === 'US')), readyOn: firstDate(ds.filter(d => d.app === 'BR')),
+      activeBuild: active, builds, files, installed, pulls,
+      ready: { base: baseNo != null, stock: !!stockPath, build: !!act, sheet: !!act?.sheet?.pcm_os, map: !!installed },
       best: dones.length ? Math.max(...dones) : null,
     }
   })
   cars.sort(naturalOrder)
 
-  return {
-    cars,
-    calendar: { connected: cal?.status === 'CONNECTED', account: cal?.account ?? null, error: cal && cal.status !== 'CONNECTED' ? cal.last_error || cal.status : null },
-  }
+  return { cars }
 }
 
 // ── ESCRITAS ──
-export async function saveState(code: string, patch: Record<string, unknown>, by: string) {
-  const { error } = await usDb().from('tuning_cars').upsert({ ride_code: code, ...patch, updated_by: by, updated_at: new Date().toISOString() }, { onConflict: 'ride_code' })
-  if (error) throw new Error(error.message)
-}
-
 /** BoneStock é sempre o build 1: empurra os outros uma casa (builds, puxadas, fichas), do maior para o menor. */
 export async function ensureBaseline(code: string): Promise<'exists' | 'created'> {
   const db = perfDb(code)
@@ -205,8 +186,6 @@ export async function ensureBaseline(code: string): Promise<'exists' | 'created'
       const { error: e } = await db.from(t).update({ build_no: b.build_no + 1 }).eq('ride_code', code).eq('build_no', b.build_no)
       if (e) throw new Error(`${t}: ${e.message}`)
     }
-    const { data: s } = await usDb().from('tuning_cars').select('active_build_no').eq('ride_code', code).maybeSingle()
-    if (s?.active_build_no) await saveState(code, { active_build_no: s.active_build_no + 1 }, 'ensure-baseline')
   }
   const { error: e } = await db.from('ride_builds').insert({ ride_code: code, build_no: 1, name: 'BoneStock' })
   if (e) throw new Error(e.message)
@@ -301,73 +280,12 @@ export async function addPull(p: NewPull): Promise<string> {
   return data.id as string
 }
 
-// ── GOOGLE CALENDAR DO HERALDO ── conexão própria (kind TUNING_CALENDAR), separada da conta da casa.
-export async function calendarRow(): Promise<SocialRow | null> {
-  const { data } = await usDb().from('social_auth').select('*').eq('platform', 'GOOGLE').eq('kind', 'TUNING_CALENDAR').order('updated_at', { ascending: false }).limit(1)
-  return (data?.[0] as SocialRow) || null
-}
-const GCAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
-const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10)
-async function gcal(method: string, id: string | null, body?: unknown): Promise<{ status: number; data: any } | null> {
-  const row = await calendarRow()
-  if (!row || row.status !== 'CONNECTED') return null
-  const t = await accessToken(usDb(), row)
-  const r = await fetch(`${GCAL}${id ? '/' + encodeURIComponent(id) : ''}`, { method, headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-  return { status: r.status, data: await r.json().catch(() => ({})) }
-}
-/** A agenda espelha o console: cria, move ou apaga o evento do carro. false = Google não está ligado. */
-export async function syncEvent(code: string): Promise<boolean> {
-  const { data: s } = await usDb().from('tuning_cars').select('*').eq('ride_code', code).maybeSingle()
-  if (!s) return false
-  if (!s.scheduled_from) {
-    if (!s.calendar_event_id) return true
-    const r = await gcal('DELETE', s.calendar_event_id)
-    if (!r) return false
-    if (r.status >= 300 && r.status !== 404 && r.status !== 410) throw new Error('Google Calendar: ' + (r.data?.error?.message || r.status))
-    await saveState(code, { calendar_event_id: null }, 'google-calendar')
-    return true
-  }
-  const ride = await rideOf(code)
-  const body = {
-    summary: `🏁 ${ride.project_name} (${code}) — calibration`, start: { date: s.scheduled_from }, end: { date: addDays(s.scheduled_to || s.scheduled_from, 1) },
-    description: [[ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '), s.deadline ? `Deadline: ${s.deadline}` : '', s.notes || '', 'Scheduled in the GZ28US Tuning Console'].filter(Boolean).join('\n'),
-  }
-  let r = await gcal(s.calendar_event_id ? 'PATCH' : 'POST', s.calendar_event_id, s.calendar_event_id ? { ...body, status: 'confirmed' } : body)
-  if (r && (r.status === 404 || r.status === 410)) r = await gcal('POST', null, body)
-  if (!r) return false
-  if (r.status >= 300 || !r.data?.id) throw new Error('Google Calendar: ' + (r.data?.error?.message || r.status))
-  if (r.data.id !== s.calendar_event_id) await saveState(code, { calendar_event_id: r.data.id }, 'google-calendar')
-  return true
-}
-/** Todos os carros agendados que ainda não estão no Google (depois de ligar a conta). */
-export async function syncAllEvents(): Promise<number> {
-  const { data } = await usDb().from('tuning_cars').select('ride_code').not('scheduled_from', 'is', null).is('calendar_event_id', null)
-  for (const s of data || []) await syncEvent(s.ride_code)
-  return (data || []).length
-}
-/** Mexeu no Google, o console acompanha: evento movido muda os dias; evento apagado tira o agendamento. */
-async function pullCalendar(): Promise<number> {
-  const { data } = await usDb().from('tuning_cars').select('ride_code, scheduled_from, scheduled_to, calendar_event_id').not('calendar_event_id', 'is', null)
-  let n = 0
-  for (const s of data || []) {
-    const r = await gcal('GET', s.calendar_event_id)
-    if (!r) return n
-    if (r.status === 404 || r.status === 410 || r.data?.status === 'cancelled') { await saveState(s.ride_code, { scheduled_from: null, scheduled_to: null, calendar_event_id: null }, 'google-calendar'); n++; continue }
-    if (r.status >= 300) continue
-    const a = r.data.start?.date || String(r.data.start?.dateTime || '').slice(0, 10)
-    const b = r.data.end?.date ? addDays(r.data.end.date, -1) : String(r.data.end?.dateTime || '').slice(0, 10)
-    if (a && b && (a !== s.scheduled_from || b !== (s.scheduled_to || s.scheduled_from))) { await saveState(s.ride_code, { scheduled_from: a, scheduled_to: b < a ? a : b }, 'google-calendar'); n++ }
-  }
-  return n
-}
-
 // ── O ROBÔ (a cada 5 min, junto do índice do Dropbox) ──
 // 1. congela mapa e log de cada puxada assim que há prova (WHP no nome do log, ou hora da folha): regravar um arquivo depois não reescreve a história;
-// 2. põe o gráfico na pasta de trabalho, ao lado do mapa, com o mesmo nome dele;
-// 3. traz de volta o que o Heraldo moveu no Google.
+// 2. põe o gráfico na pasta de trabalho, ao lado do mapa, com o mesmo nome dele.
 const CHARTS_SINCE = '2026-12-15T00:00:00Z'
-export async function runTuningRobot(): Promise<{ linked: number; filed: number; moved: number }> {
-  const us = usDb(), out = { linked: 0, filed: 0, moved: 0 }
+export async function runTuningRobot(): Promise<{ linked: number; filed: number }> {
+  const us = usDb(), out = { linked: 0, filed: 0 }
   let tok = ''
   for (const db of [us, supabaseBRService()]) {
     if (!db) continue
@@ -396,6 +314,5 @@ export async function runTuningRobot(): Promise<{ linked: number; filed: number;
       if (Object.keys(patch).length) { const { error } = await db.from('dyno_pulls').update(patch).eq('id', p.id); if (error) console.error('[tuning] link', p.id, error.message) }
     }
   }
-  try { out.moved = await pullCalendar() } catch (e) { console.error('[tuning] calendar', e) }
   return out
 }

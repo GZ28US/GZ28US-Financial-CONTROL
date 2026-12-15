@@ -8,7 +8,7 @@ import { callbackUrl, mintState, platformOn } from '@/lib/social.server'
 import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { syncTuningFiles } from '@/lib/hpTuners.server'
 import { PRIORITY_RANK, SHEET_KEYS } from '@/lib/tuning'
-import { board, saveState, ensureBaseline, addBuild, uploadLink, copyStockToRepo, fileLink, addPull, syncEvent, syncAllEvents, calendarRow, tokenOk, tuningToken, usDb, perfDb } from '@/lib/tuning.server'
+import { board, ensureBaseline, addBuild, uploadLink, copyStockToRepo, fileLink, addPull, tokenOk, tuningToken, usDb, perfDb } from '@/lib/tuning.server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -35,32 +35,10 @@ export async function POST(req: NextRequest) {
   if (!w) return fail('unauthorized', 401)
   const b: any = await req.json().catch(() => ({}))
   const code = String(b.code || '')
-  const needsCar = !['reorder', 'fileLink', 'calendarConnect', 'calendarOff', 'link', 'duty', 'calendarAll'].includes(b.action)
+  const needsCar = !['fileLink', 'link', 'duty'].includes(b.action)
   if (needsCar && !CODE.test(code)) return fail('Bad car code')
   try {
     switch (b.action) {
-      // prazo, dias, notas, build em curso, mapa instalado
-      case 'set': {
-        const p = b.patch || {}, patch: Record<string, unknown> = {}
-        for (const k of ['deadline', 'scheduled_from', 'scheduled_to']) if (k in p) { if (p[k] && !DAY.test(p[k])) return fail('Bad date'); patch[k] = p[k] || null }
-        if ('scheduled_from' in patch) { if (!patch.scheduled_from) patch.scheduled_to = null; else if (!patch.scheduled_to || String(patch.scheduled_to) < String(patch.scheduled_from)) patch.scheduled_to = patch.scheduled_from }
-        if ('notes' in p) patch.notes = String(p.notes || '').slice(0, 4000) || null
-        if ('active_build_no' in p) patch.active_build_no = Number(p.active_build_no) || null
-        if ('installed_path' in p) { patch.installed_path = p.installed_path ? String(p.installed_path) : null; patch.installed_at = p.installed_path ? new Date().toISOString() : null }
-        if (!Object.keys(patch).length) return fail('Nothing to save')
-        await saveState(code, patch, w.by)
-        let calendar: boolean | string = false
-        if ('scheduled_from' in patch || 'deadline' in patch || 'notes' in patch) calendar = await syncEvent(code).catch(e => String(e instanceof Error ? e.message : e))
-        return NextResponse.json({ ok: true, calendar: calendar === true, calendarError: typeof calendar === 'string' ? calendar : null })
-      }
-      // a ordem inteira da lista, de uma vez: posição 1..n
-      case 'reorder': {
-        const codes: string[] = (Array.isArray(b.codes) ? b.codes : []).map(String)
-        if (!codes.length || codes.length > 200 || codes.some(c => !CODE.test(c))) return fail('Bad list')
-        const { error } = await usDb().from('tuning_cars').upsert(codes.map((ride_code, i) => ({ ride_code, queue_pos: i + 1, updated_by: w.by, updated_at: new Date().toISOString() })), { onConflict: 'ride_code' })
-        if (error) throw new Error(error.message)
-        return NextResponse.json({ ok: true })
-      }
       // a prioridade mora na duty: muda nela
       case 'priority': {
         if (!(String(b.priority) in PRIORITY_RANK)) return fail('Bad priority')
@@ -139,20 +117,6 @@ export async function POST(req: NextRequest) {
         if (error) throw new Error(error.message)
         return data?.length ? NextResponse.json({ ok: true }) : fail('Pull not found', 404)
       }
-      // GOOGLE: quem entra na conta é o Heraldo, na página do Google — o app só recebe a permissão de eventos da agenda
-      case 'calendarConnect': {
-        if (!(await platformOn('GOOGLE')) || !process.env.GOOGLE_CLIENT_ID) return fail('Google connection is off on the server', 503)
-        const { state, challenge } = await mintState(usDb(), 'GOOGLE', 'tuning-console', true)
-        const u = new URL('https://accounts.google.com/o/oauth2/v2/auth')
-        for (const [k, v] of Object.entries({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: callbackUrl(req.nextUrl.origin, 'GOOGLE'), response_type: 'code', scope: 'openid email https://www.googleapis.com/auth/calendar.events', access_type: 'offline', prompt: 'consent select_account', state, code_challenge: challenge!, code_challenge_method: 'S256' })) u.searchParams.set(k, v)
-        return NextResponse.json({ ok: true, url: u.toString() })
-      }
-      case 'calendarOff': {
-        const row = await calendarRow()
-        if (row) { const { error } = await usDb().from('social_auth').delete().eq('id', row.id); if (error) throw new Error(error.message) }
-        return NextResponse.json({ ok: true })
-      }
-      case 'calendarAll': return NextResponse.json({ ok: true, n: await syncAllEvents() })
       case 'link': return w.staff ? NextResponse.json({ ok: true, path: `/tuning/self/${await tuningToken()}` }) : fail('unauthorized', 401)
       default: return fail('Unknown action')
     }
