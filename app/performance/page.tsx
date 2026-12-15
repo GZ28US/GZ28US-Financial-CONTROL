@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
+import TuningConsole from '@/components/TuningConsole'
 import { supabase } from '@/lib/supabase'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { BASE_PATH, isBaselineName } from '@/lib/utils'
@@ -9,7 +10,8 @@ import { BASE_PATH, isBaselineName } from '@/lib/utils'
 // O placar da casa: quem é o carro mais forte que já passou por aqui, US e BR na
 // mesma tabela. As outras provas (arrancada, retomada) ainda não têm registro
 // nenhum no app — as abas existem para não parecer que a página está incompleta.
-const TABS = ['DYNO', '1/4 MILE', '1/8 MILE', '100-200'] as const
+// TUNING CONSOLE é a 1ª aba e a que abre (Márcio, 15/12/2026): a lista de calibrações do Heraldo.
+const TABS = ['TUNING CONSOLE', 'DYNO', '1/4 MILE', '1/8 MILE', '100-200'] as const
 type Tab = typeof TABS[number]
 
 // FILTRO PELO DONO DO CARRO, NÃO PELO DINAMÔMETRO. `dyno_pulls.origin` diz onde a
@@ -128,7 +130,7 @@ async function readBrRides(codes: string[]): Promise<{ data: RideName[]; error: 
 }
 
 export default function PerformancePage() {
-  const [tab, setTab] = useState<Tab>('DYNO')
+  const [tab, setTab] = useState<Tab>('TUNING CONSOLE')
   // ABRE NA CASA (Márcio, 28/ago/2026: "a exibição padrão no US é só US e no BR só BR,
   // o usuário alterna os filtros se quiser"). O banco de passadas é um só e serve os dois
   // apps — mas quem entra aqui está na oficina de Orlando e quer ver a frota daqui
@@ -293,15 +295,15 @@ export default function PerformancePage() {
           <button
             key={t}
             onClick={() => setTab(t)}
-            title={t === 'DYNO' ? undefined : 'No runs recorded in the app yet'}
-            className={`px-5 py-3 rounded-2xl font-bold ${tab === t ? 'bg-white text-black' : `bg-gray-800 hover:bg-gray-700 text-gray-200${t === 'DYNO' ? '' : ' opacity-50'}`}`}
+            title={t === 'DYNO' || t === 'TUNING CONSOLE' ? undefined : 'No runs recorded in the app yet'}
+            className={`px-5 py-3 rounded-2xl font-bold ${tab === t ? 'bg-white text-black' : `bg-gray-800 hover:bg-gray-700 text-gray-200${t === 'DYNO' || t === 'TUNING CONSOLE' ? '' : ' opacity-50'}`}`}
           >
             {t}
           </button>
         ))}
       </div>
 
-      {tab === 'DYNO' ? (
+      {tab === 'TUNING CONSOLE' ? <TuningConsole /> : tab === 'DYNO' ? (
         <>
           <div className="flex items-center gap-2 mb-8 flex-wrap">
             {SCOPES.map((s) => (

@@ -19,7 +19,6 @@ const MENU: MenuItem[] = [
       ['/future', 'FUTURE Flow'],
       ['/gz-flow', 'GZ28US vs GZ28LEGACY + GZ28BR Flow'],
       ['/duties', 'Staff DUTIES'],
-      ['/tuning', 'TUNING Console'],
     ],
   },
   {

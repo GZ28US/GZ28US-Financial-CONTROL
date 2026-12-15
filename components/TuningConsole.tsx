@@ -1,7 +1,7 @@
 'use client'
 
 // TUNING CONSOLE (15/12/2026, Márcio: «um Tuning Console pro Heraldo, onde ele tenha todas as infos possíveis, possa manejar, agendar»).
-// A mesma tela serve o app (/tuning, logado) e o link pessoal do Heraldo (/tuning/self/<token>). Tudo entra e sai por /api/tuning.
+// A mesma tela serve o app (1ª aba de /performance, logado) e o link pessoal do Heraldo (/tuning/self/<token>). Tudo entra e sai por /api/tuning.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
@@ -96,7 +96,7 @@ export default function TuningConsole({ token }: { token?: string }) {
   return (
     <div>
       <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-        <h1 className="text-4xl font-bold">TUNING CONSOLE</h1>
+        {token ? <h1 className="text-4xl font-bold">TUNING CONSOLE</h1> : <span />}
         <div className="flex gap-2 flex-wrap items-center">
           {!token && <button onClick={copyLink} className={`${BTN} bg-gray-800 hover:bg-gray-700 border border-gray-700`}>🔗 COPY HERALDO’S LINK</button>}
         </div>

@@ -1,11 +1,4 @@
-import Header from '@/components/Header'
-import TuningConsole from '@/components/TuningConsole'
+import { redirect } from 'next/navigation'
 
-export default function TuningPage() {
-  return (
-    <main className="min-h-screen bg-black text-white p-4 md:p-8">
-      <Header />
-      <TuningConsole />
-    </main>
-  )
-}
+// O console mora na 1ª aba da PERFORMANCE (Márcio, 15/12/2026); o endereço antigo leva para lá.
+export default function TuningPage() { redirect('/performance') }
