@@ -103,13 +103,14 @@ Rules:
     const runs = (Array.isArray(parsed.runs) ? parsed.runs : [])
       .map((r: any) => ({ power: num(r?.power), torque: num(r?.torque), correction: num(r?.correction), timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(r?.timestamp || '')) ? String(r.timestamp) : '' }))
       .filter((r: any) => r.power != null && r.power > 0)
+    let time = runs.length === 1 ? runs[0].timestamp.slice(11, 16) : ''
     if (runs.length > 1) {
       const comHora = runs.filter((r: any) => r.timestamp)
       const ultima = comHora.length === runs.length ? [...runs].sort((a: any, b: any) => a.timestamp.localeCompare(b.timestamp))[runs.length - 1] : runs[runs.length - 1]
       parsed.power = ultima.power
       if (ultima.torque != null) parsed.torque = ultima.torque
       if (ultima.correction != null) parsed.correction = ultima.correction
-      if (ultima.timestamp) parsed.date = ultima.timestamp.slice(0, 10)
+      if (ultima.timestamp) { parsed.date = ultima.timestamp.slice(0, 10); time = ultima.timestamp.slice(11, 16) }
     }
 
     // ---- POWER → hp (in code) ----
@@ -153,6 +154,7 @@ Rules:
       torque_unit_printed: torqueUnit,
       unit_note: unitNote,
       date: typeof parsed.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date) ? parsed.date : '',
+      time,   // hora da puxada impressa na folha (HH:MM) — é ela que diz que mapa estava no carro (Tuning Console, 15/12/2026)
       dyno,
       correction_factor: cfStd != null ? String(cfStd) : '',   // STD
       correction_printed: cfPrinted != null ? String(cfPrinted) : '',

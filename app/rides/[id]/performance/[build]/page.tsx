@@ -51,7 +51,16 @@ function applyLoss(wheel: string, loss: string): number | null {
 
 // `borrowed` = a BoneStock do carro EMPRESTADA de outro build: aparece na tabela como a
 // linha de base, mas não é editável nem removível daqui — a dona é o build de origem.
-type DynoPull = { id: string; ride_code?: string; build_no?: number; pack: string | null; whp: number | null; wnm: number | null; loss_pct: number | null; bhp: number | null; bnm: number | null; pull_date: string | null; dyno: string | null; document_url: string | null; origin?: string | null; correction_factor?: number | null; imported_from?: string | null; foreign?: boolean; borrowed?: boolean; linked?: string; linkedName?: string }
+type DynoPull = { id: string; ride_code?: string; build_no?: number; pack: string | null; whp: number | null; wnm: number | null; loss_pct: number | null; bhp: number | null; bnm: number | null; pull_date: string | null; dyno: string | null; document_url: string | null; pull_time?: string | null; tune_path?: string | null; log_path?: string | null; origin?: string | null; correction_factor?: number | null; imported_from?: string | null; foreign?: boolean; borrowed?: boolean; linked?: string; linkedName?: string }
+
+// O MAPA de cada puxada (15/12/2026): o Tuning Console descobre e grava em tune_path/log_path; aqui só se lê.
+// «… US.037 - HellMonster HBT07.hpt» → «HBT07»; nome sem padrão = os últimos 24 caracteres, com o nome inteiro no title.
+const mapName = (path?: string | null) => {
+  if (!path) return '—'
+  const n = (path.split('/').pop() || '').replace(/\.hp[tl]$/i, '')
+  const m = n.match(/(?:claudinha\s*\d+|hbt\s*\d+(?:\.\d+)?|\b4t\d+|\br(?:ev)?\s?\d+)/gi)
+  return m ? m[m.length - 1].toUpperCase() : n.length > 24 ? `…${n.slice(-24)}` : n
+}
 
 // BR-recorded pulls store UNCORRECTED wheel figures, torque in kgf·m and an SAE correction
 // factor; this app shows corrected STD figures with torque in lb·ft. Convert once at load —
@@ -245,6 +254,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
   const [scannedFile, setScannedFile] = useState<File | null>(null)
   const scanInputRef = useRef<HTMLInputElement>(null)
   const scannedCf = useRef<string>('')
+  const scannedTime = useRef<string>('')
   const [client, setClient] = useState<{ name: string | null; email: string | null; phone: string | null; country: string | null; preferred_message_method: string | null; instagram: string | null; facebook: string | null } | null>(null)
   const [sendingId, setSendingId] = useState<string | null>(null)
   // After a pull is saved, ask whether to report it on WhatsApp (and optionally to the client).
@@ -299,6 +309,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
       if (!res.ok || data.error) { alert(data.error || 'Scan failed.'); return }
       const m = String(data.date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
       scannedCf.current = String(data.correction_factor || '')
+      scannedTime.current = String(data.time || '')
 
       // BONESTOCK É 100% PELO SCAN (só neste caso; packs normais seguem o fluxo manual).
       // A perda não se chuta, se DEDUZ: o BoneStock É o carro de fábrica, então o bhp da
@@ -639,6 +650,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
         dyno: vals.dyno || null,
         document_url: documentUrl,
         correction_factor: vals.cf ? parseFloat(vals.cf) : (scannedCf.current ? parseFloat(scannedCf.current) : null),
+        pull_time: scannedTime.current || null,
       }]).select().single()
       if (error) { alert(error.message); return }
 
@@ -653,6 +665,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
       setForm({ pack: packName || '', whp: '', wnm: '', loss: '', dmonth: '', dday: '', dyear: '', dyno: 'GZ28US DynoJet' })
       setScannedFile(null)
       scannedCf.current = ''
+      scannedTime.current = ''
       load()
       // Ask whether to report it (instead of auto-sending).
       setReportToClient(false)
@@ -1071,6 +1084,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
         <td className="py-3 pr-4"></td>
         <td className="py-3 pr-4"></td>
         <td className="py-3 pr-4"></td>
+        <td className="py-3 pr-4"></td>
         <td className="py-3"></td>
       </tr>
     )
@@ -1306,6 +1320,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
                 <th className="py-2 pr-4 font-bold">BTQ (lb·ft)</th>
                 <th className="py-2 pr-4 font-bold">DATE</th>
                 <th className="py-2 pr-4 font-bold">DYNO</th>
+                <th className="py-2 pr-4 font-bold">MAP</th>
                 <th className="py-2 pr-4 font-bold">DOC</th>
                 <th className="py-2"></th>
               </tr>
@@ -1339,6 +1354,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
                       {DYNO_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </td>
+                  <td className="py-2 pr-2" title={p.tune_path || undefined}>{mapName(p.tune_path)}</td>
                   <td className="py-2 pr-2">{p.document_url ? <a href={p.document_url} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline font-bold">VIEW</a> : '—'}</td>
                   <td className="py-2 text-right">
                     <div className="flex gap-1 justify-end">
@@ -1354,8 +1370,9 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
                   <td className="py-3 pr-4">{p.wnm != null ? `${p.wnm.toFixed(2)} lb·ft` : '—'}</td>
                   <td className="py-3 pr-4">{p.bhp != null ? `${p.bhp.toFixed(2)} bhp` : '—'}</td>
                   <td className="py-3 pr-4">{p.bnm != null ? `${p.bnm.toFixed(2)} lb·ft` : '—'}</td>
-                  <td className="py-3 pr-4 text-gray-400">{fmtDate(p.pull_date)}</td>
+                  <td className="py-3 pr-4 text-gray-400">{fmtDate(p.pull_date)}{p.pull_time ? ` ${p.pull_time.slice(0, 5)}` : ''}</td>
                   <td className="py-3 pr-4">{p.dyno || '—'}</td>
+                  <td className="py-3 pr-4 font-bold whitespace-nowrap" title={p.tune_path || undefined}>{mapName(p.tune_path)}</td>
                   <td className="py-3 pr-4">{p.document_url ? <a href={p.document_url} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline font-bold">VIEW</a> : '—'}</td>
                   <td className="py-3 text-right">
                     <div className="flex gap-2 justify-end">

@@ -21,7 +21,7 @@ import { seal, unseal } from './socialCrypto.server'
 import { settingOn } from './appSettings.server'
 
 export type Platform = 'META' | 'YOUTUBE' | 'TIKTOK' | 'GOOGLE' | 'EBAY'
-export type Kind = 'META_USER' | 'FB_PAGE' | 'IG_ACCOUNT' | 'YT_CHANNEL' | 'TT_ACCOUNT' | 'GOOGLE_ACCOUNT' | 'EBAY_USER'
+export type Kind = 'META_USER' | 'FB_PAGE' | 'IG_ACCOUNT' | 'YT_CHANNEL' | 'TT_ACCOUNT' | 'GOOGLE_ACCOUNT' | 'EBAY_USER' | 'TUNING_CALENDAR'
 
 export const SWITCH: Record<Platform, string> = {
   META: 'social.meta.enabled',

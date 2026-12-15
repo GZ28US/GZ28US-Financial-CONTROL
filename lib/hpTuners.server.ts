@@ -45,6 +45,15 @@ export async function syncTuningFiles(db: SupabaseClient, maxPages = 6) {
         path_lower: e.path_lower, path_display: e.path_display, root, ext: e.name.toLowerCase().endsWith('.hpt') ? 'hpt' : 'hpl',
         ride_code: (String(e.path_display).match(/\/((?:US|BR)\.\d{3})\s*-/) || [])[1] || null,
         client_modified: e.client_modified, server_modified: e.server_modified, size: e.size ?? null, seen_at: new Date().toISOString() }))
+      // APAGADO OU RENOMEADO (15/12/2026): sai do índice — o console de calibração mostra o mapa que está na pasta, não o que já esteve.
+      for (const e of (r.data.entries || []).filter((x: any) => x['.tag'] === 'deleted')) {
+        const isFile = /\.(hpt|hpl)$/i.test(e.path_lower)
+        if (!isFile && /\.[a-z0-9]{2,5}$/i.test(e.path_lower)) continue
+        const del = db.from('tuning_files').delete()
+        const { error } = await (isFile ? del.eq('path_lower', e.path_lower) : del.gte('path_lower', e.path_lower + '/').lt('path_lower', e.path_lower + '0'))
+        if (error) { st.error = error.message; break }
+      }
+      if (st.error) break
       if (rows.length) { const { error } = await db.from('tuning_files').upsert(rows, { onConflict: 'path_lower' }); if (error) { st.error = error.message; break } }
       st.files += rows.length
       cursor = r.data.cursor
