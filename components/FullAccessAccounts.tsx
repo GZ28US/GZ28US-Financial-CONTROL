@@ -17,9 +17,7 @@ const message = (s: S, email: string) => `Oi, ${s.nickname || s.name.split(' ')[
 3. Senha provisória: {PASSWORD}
 
 Assim que você entrar, o app vai pedir para você criar a sua própria senha, com pelo menos 10 caracteres. Feito isso, o app abre inteiro para você.
-${s.staff_code === 'US.004' ? `
-O seu Tuning Console fica em HOME → TUNING Console: a lista dos carros para calibrar, com prioridade, prazo, builds, mapas e puxadas. Lá você também agenda as calibrações e conecta a sua Google Agenda.
-` : ''}
+
 Qualquer dúvida, é só chamar. Obrigada!
 
 — *Claudinha* 👩🏻‍💻`
