@@ -53,13 +53,19 @@ async function all(q: (from: number, to: number) => any): Promise<any[]> {
   }
 }
 
+// QUEM ENTRA NA LISTA (Márcio, 15/12/2026: «SOMENTE os que tem Duty do Heraldo, MAIS ABSOLUTAMENTE NADA! … SOMENTE CARROS US»): carro US.NNN —
+// o serviço pode estar no app US ou no BR — com duty de calibração aberta DELE: responsável = Heraldo, ou o nome dele no texto da duty
+// («Calibrar (Heraldo)», como o app BR escreve). Duty sem responsável não é dele. BR.NNN, SC.NNN e quote avulsa (US.QT) nunca entram.
+const US_CAR = /^US\.\d+$/
+const isHeraldo = (d: any) => d.staff_id ? d.staff_id === HERALDO.US || d.staff_id === HERALDO.BR : /heraldo/i.test(String(d.description || ''))
+
 async function dutiesOf(db: SupabaseClient, app: 'US' | 'BR'): Promise<any[]> {
   const rows = await all((a, b) => db.from('invoice_duties')
     .select('id, description, priority, staff_id, estimated_seconds, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
     .eq('done', false).or('description.ilike.%calibr%,description.ilike.%tuning%,description.ilike.%tune%').order('id').range(a, b))
   const { data: staff } = await db.from('staff').select('id, name')
   const names = new Map((staff || []).map((s: any) => [s.id, String(s.name || '').split(' ')[0]]))
-  return rows.filter(d => IS_TUNE(String(d.description || '')) && d.invoices?.rides?.project_code && !/^(US|BR)\.QT/.test(d.invoices.rides.project_code))
+  return rows.filter(d => IS_TUNE(String(d.description || '')) && US_CAR.test(String(d.invoices?.rides?.project_code || '')) && isHeraldo(d))
     .map(d => ({ ...d, app, owner: d.staff_id ? names.get(d.staff_id) || null : null }))
 }
 
@@ -116,10 +122,8 @@ function carLoss(pulls: { base: boolean; loss: number | null }[], builds: any[],
 export async function board(): Promise<TBoard> {
   const us = usDb(), br = supabaseBRService()
   if (!br) throw new Error('BR database key missing on the server')
-  const [dUS, dBR, st, recent, cal] = await Promise.all([
+  const [dUS, dBR, st, cal] = await Promise.all([
     dutiesOf(us, 'US'), dutiesOf(br, 'BR'), us.from('tuning_cars').select('*'),
-    us.from('tuning_files').select('ride_code, path_display, client_modified').eq('ext', 'hpt').not('ride_code', 'is', null)
-      .gte('client_modified', new Date(Date.now() - 30 * 864e5).toISOString()).order('client_modified', { ascending: false }).limit(1000),
     calendarRow(),
   ])
   if (st.error) throw new Error(st.error.message)
@@ -165,7 +169,7 @@ export async function board(): Promise<TBoard> {
     const dones = pulls.filter(p => !p.base && p.whp != null && (active == null || p.build === active)).map(p => p.whp!)
     return {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
-      quote: !approved.length, mine: ds.some(d => !d.staff_id || d.staff_id === HERALDO.US || d.staff_id === HERALDO.BR), owners: [...new Set(ds.map(d => String(d.owner || 'Heraldo')))],
+      quote: !approved.length,
       priority: duties.map(d => d.priority).sort((a, b) => (PRIORITY_RANK[a] ?? 4) - (PRIORITY_RANK[b] ?? 4))[0], queuePos: s?.queue_pos ?? null, hours: r2(duties.reduce((t, d) => t + d.hours, 0)), duties,
       // invoice do US: a data é o PROMETIDO ao cliente. Invoice do BR: é o PRONTO — o dia em que o carro fica livre para o Heraldo.
       deadline: s?.deadline ?? null, promised: firstDate(ds.filter(d => d.app === 'US')), readyOn: firstDate(ds.filter(d => d.app === 'BR')),
@@ -177,20 +181,8 @@ export async function board(): Promise<TBoard> {
   })
   cars.sort(naturalOrder)
 
-  // mapa gravado nos últimos 30 dias em carro sem duty de calibração aberta: trabalho que a lista não vê
-  const loose = new Map<string, { map: string; at: string; n: number }>()
-  for (const f of recent.data || []) {
-    if (groups.has(f.ride_code) || isStock(f.path_display)) continue
-    const p = loose.get(f.ride_code)
-    if (p) p.n++; else loose.set(f.ride_code, { map: f.path_display.split('/').pop()!, at: f.client_modified, n: 1 })
-  }
-  const lc = [...loose.keys()], nm = new Map<string, string>()
-  if (lc.length) for (const db of [us, br]) {
-    const { data } = await db.from('rides').select('project_code, project_name').in('project_code', lc)
-    for (const r of data || []) nm.set(r.project_code, r.project_name || '')
-  }
   return {
-    cars, loose: lc.map(code => ({ code, name: nm.get(code) || '', ...loose.get(code)! })),
+    cars,
     calendar: { connected: cal?.status === 'CONNECTED', account: cal?.account ?? null, error: cal && cal.status !== 'CONNECTED' ? cal.last_error || cal.status : null },
   }
 }

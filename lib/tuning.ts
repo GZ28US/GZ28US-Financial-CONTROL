@@ -77,14 +77,14 @@ export const SHEET_KEYS: { key: string; label: string }[] = [
 export type TBuild = { no: number; name: string; label: string; base: boolean; target: number | null; targetWhp: number | null; loss: number | null; sheet: Record<string, string | null> | null }
 export type TDuty = { id: string; app: 'US' | 'BR'; text: string; priority: string; owner: string | null; hours: number; invoice: string; quote: boolean }
 export type TCar = {
-  code: string; name: string; rideId: string; app: 'US' | 'BR'; model: string; quote: boolean; mine: boolean; owners: string[]
+  code: string; name: string; rideId: string; app: 'US' | 'BR'; model: string; quote: boolean;
   priority: string; queuePos: number | null; hours: number; duties: TDuty[]
   deadline: string | null; promised: string | null; readyOn: string | null; from: string | null; to: string | null; onCalendar: boolean
   notes: string; activeBuild: number | null; builds: TBuild[]; files: TFile[]; installed: string | null; installedBy: 'newest' | 'chosen' | null; pulls: TPull[]
   ready: { base: boolean; stock: boolean; build: boolean; sheet: boolean; map: boolean }
   best: number | null
 }
-export type TBoard = { cars: TCar[]; loose: { code: string; name: string; map: string; at: string; n: number }[]; calendar: { connected: boolean; account: string | null; error: string | null } }
+export type TBoard = { cars: TCar[]; calendar: { connected: boolean; account: string | null; error: string | null } }
 
 export const PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, STANDBY: 5 }
 export const dueOf = (c: TCar) => c.deadline || c.promised

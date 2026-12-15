@@ -42,11 +42,9 @@ export default function TuningConsole({ token }: { token?: string }) {
   const [err, setErr] = useState('')
   const [toast, setToast] = useState('')
   const [order, setOrder] = useState<Order>('priority')
-  const [zone, setZone] = useState<'ALL' | 'US' | 'BR'>('ALL')
   const [focus, setFocus] = useState<Focus>('all')
   const [q, setQ] = useState('')
   const [quotes, setQuotes] = useState(false)
-  const [others, setOthers] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [drag, setDrag] = useState<string | null>(null)
 
@@ -75,16 +73,16 @@ export default function TuningConsole({ token }: { token?: string }) {
   }, [api, load, say])
 
   const natural = useMemo(() => [...(data?.cars || [])].sort(naturalOrder), [data])
-  const base = useMemo(() => natural.filter(c => (quotes || !c.quote) && (others || c.mine)), [natural, quotes, others])
+  const base = useMemo(() => natural.filter(c => quotes || !c.quote), [natural, quotes])
   const alerts = useMemo(() => new Map(base.map(c => [c.code, alertsOf(c, base)])), [base])
   const rank = useMemo(() => new Map(base.map((c, i) => [c.code, i + 1])), [base])
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase()
-    const l = base.filter(c => (zone === 'ALL' || c.code.startsWith(zone)) && (!t || `${c.code} ${c.name} ${c.model}`.toLowerCase().includes(t))
+    const l = base.filter(c => (!t || `${c.code} ${c.name} ${c.model}`.toLowerCase().includes(t))
       && (focus === 'all' || (focus === 'ready' ? isReady(c) : focus === 'free' ? !c.from : alerts.get(c.code)!.some(a => a.bad))))
     const key = (c: TCar) => order === 'deadline' ? dueOf(c) || (c.readyOn ? `9998${c.readyOn}` : '9999') : c.from || '9999'
     return order === 'priority' ? l : [...l].sort((a, b) => key(a).localeCompare(key(b)) || naturalOrder(a, b))
-  }, [base, zone, q, focus, order, alerts])
+  }, [base, q, focus, order, alerts])
 
   const schedule = (c: TCar, from: string) => act({ action: 'set', code: c.code, patch: { scheduled_from: from, scheduled_to: addDays(from, c.from && c.to ? diff(c.to, c.from) : daysNeeded(c) - 1) } }, `${c.name} — ${day(from)}${data?.calendar.connected ? ' · on Google Calendar' : ''}`)
   // largar em cima de outro carro = entrar na frente dele (e na prioridade dele)
@@ -116,7 +114,7 @@ export default function TuningConsole({ token }: { token?: string }) {
     ['all', 'CARS', base.length, 'text-white'], ['ready', 'READY TO TUNE', base.filter(isReady).length, 'text-green-400'],
     ['risk', 'DEADLINE AT RISK', base.filter(c => alerts.get(c.code)!.some(a => a.bad)).length, 'text-red-400'], ['free', 'NOT SCHEDULED', base.filter(c => !c.from).length, 'text-amber-300'],
   ]
-  const nQuotes = natural.filter(c => c.quote && (others || c.mine)).length, nOthers = natural.filter(c => !c.mine && (quotes || !c.quote)).length
+  const nQuotes = natural.filter(c => c.quote).length
   const seg = (on: boolean) => `px-3 py-2 text-sm font-bold ${on ? 'bg-white text-black' : 'bg-gray-900 text-gray-300 hover:bg-gray-700'}`
 
   return (
@@ -143,10 +141,8 @@ export default function TuningConsole({ token }: { token?: string }) {
 
       <div className="flex gap-3 flex-wrap items-center mb-4">
         <div className="flex rounded-xl overflow-hidden border border-gray-700">{(['priority', 'deadline', 'schedule'] as Order[]).map(o => <button key={o} onClick={() => setOrder(o)} className={seg(order === o)}>{o.toUpperCase()}</button>)}</div>
-        <div className="flex rounded-xl overflow-hidden border border-gray-700">{(['ALL', 'US', 'BR'] as const).map(z => <button key={z} onClick={() => setZone(z)} className={seg(zone === z)}>{z}</button>)}</div>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a car…" className={`${INPUT} !w-48`} />
         {nQuotes > 0 && <label className="text-sm text-gray-300 flex items-center gap-2"><input type="checkbox" checked={quotes} onChange={e => setQuotes(e.target.checked)} /> Still in quote ({nQuotes})</label>}
-        {nOthers > 0 && <label className="text-sm text-gray-300 flex items-center gap-2"><input type="checkbox" checked={others} onChange={e => setOthers(e.target.checked)} /> Tuned by someone else ({nOthers})</label>}
       </div>
 
       <div className="space-y-2">
@@ -160,12 +156,6 @@ export default function TuningConsole({ token }: { token?: string }) {
         ))}
       </div>
 
-      {data.loose.length > 0 && (
-        <details className="mt-8 text-sm text-gray-300">
-          <summary className="cursor-pointer font-bold">Maps saved in the last 30 days on {data.loose.length} car(s) with no open calibration duty</summary>
-          <ul className="mt-3 space-y-1">{data.loose.map(l => <li key={l.code}><b>{l.code} — {l.name}</b> · {l.n} map(s) · last: {short(l.map)} · {stamp(l.at, l.code.startsWith('BR'))}</li>)}</ul>
-        </details>
-      )}
       {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-white text-black font-bold px-5 py-3 rounded-2xl shadow-xl max-w-[90vw]">{toast}</div>}
     </div>
   )
@@ -219,7 +209,7 @@ function Row({ c, pos, alerts, open, onOpen, onDrag, movable, onStep, onPriority
       </div>
       <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[2.2fr_1fr_1fr_1.1fr_1.2fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
-          <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}{!c.mine && <span className="ml-2 text-xs text-cyan-300">{c.owners.join(' + ')}</span>}</span>
+          <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
           {alerts.map(a => <span key={a.t} className={`inline-block mr-2 text-[11px] font-bold ${a.bad ? 'text-red-400' : 'text-amber-300'}`}>{a.t}</span>)}
         </span>

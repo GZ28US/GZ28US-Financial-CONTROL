@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
-const CODE = /^(US|BR|SC)\.\d{3,4}$/
+const CODE = /^US\.\d{3,4}$/   // só carro US (Márcio, 15/12/2026)
 const DYNOS = ['GZ28US DynoJet', 'DynoSolutions DynoJet', 'GZ28BR ServiTec', 'ArteCarros ServiTec', 'Absoluto']
 const fail = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status })
 
