@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { setViewOnly, onViewOnlyBlock } from '@/lib/viewOnly'
+import NewPassword from '@/components/NewPassword'
 
 // Routes that are PUBLIC by design — no login. The client self-service form
 // (/clients/self/[id]) is sent to clients so they fill in their own info;
@@ -16,7 +17,7 @@ const PUBLIC_PREFIXES = ['/q/', '/join/', '/clients/self/', '/rides/self/', '/co
 // dashboard. No roles yet: any signed-in user has full access.
 export default function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const [status, setStatus] = useState<'loading' | 'in' | 'out'>('loading')
+  const [status, setStatus] = useState<'loading' | 'in' | 'out' | 'newpw'>('loading')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -40,6 +41,8 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       let role: string | null = null
       try { const { data, error } = await supabase.rpc('my_app_role'); if (!error) role = (data as string | null) || null } catch { /* network: staff path; the DB still refuses a viewer */ }
       if (role === 'blocked') { await supabase.auth.signOut(); if (mounted) setStatus('out'); return }
+      // PROVISIONAL PASSWORD (15/12/2026): the account opens nothing until the person creates their own (DB and API refuse it too)
+      if (role === 'must_change' || (session as { user?: { app_metadata?: { must_change_password?: boolean } } }).user?.app_metadata?.must_change_password === true) { if (mounted) setStatus('newpw'); return }
       setViewOnly(role === 'viewer')
       if (mounted) { setViewer(role === 'viewer'); setStatus('in') }
     }
@@ -102,6 +105,8 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   if (status === 'loading') {
     return <div className="min-h-screen bg-black" />
   }
+
+  if (status === 'newpw') return <NewPassword />
 
   if (status === 'out') {
     return (

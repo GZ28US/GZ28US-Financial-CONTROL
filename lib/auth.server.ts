@@ -20,6 +20,7 @@ export async function requireUserRole(req: NextRequest): Promise<'staff' | 'view
     const anon = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { auth: { persistSession: false } })
     const { data, error } = await anon.auth.getUser(token)
     if (error || !data.user) return null
+    if (data.user.app_metadata?.must_change_password === true) return null   // provisional password (15/12/2026): nothing until they create their own
     // VIEWER (10/11/2026): read-only account — no non-GET, no paid/outside-service GET, nothing when blocked
     const role = await viewerRole(String(data.user.email || ''))
     if (!role) return 'staff'
@@ -46,6 +47,7 @@ export async function requireStaff(req: NextRequest): Promise<{ email: string } 
     const email = String(data?.user?.email || '').toLowerCase()
     if (error || !email) return null
     if (machineAccounts().includes(email)) return null
+    if (data.user?.app_metadata?.must_change_password === true) return null   // same rule as requireUserRole
     if (!(await viewerGate(email, req.method, req.nextUrl?.pathname || ''))) return null
     return { email }
   } catch { return null }

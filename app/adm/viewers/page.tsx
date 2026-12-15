@@ -8,6 +8,7 @@ import Header from '@/components/Header'
 import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { fmtStamp } from '@/lib/orlando'
+import FullAccessAccounts from '@/components/FullAccessAccounts'
 
 export default function ViewersAdmin() {
   const [d, setD] = useState<any | null>(null)
@@ -41,6 +42,7 @@ export default function ViewersAdmin() {
   const inp = 'bg-gray-900 border border-gray-700 rounded-xl px-3 py-2'
   return <div className="min-h-screen bg-black text-white"><Header />
     <div className="max-w-4xl mx-auto p-4">
+      <FullAccessAccounts />
       <h1 className="text-2xl font-bold">VIEW-ONLY ACCOUNTS</h1>
       <p className="text-sm text-gray-400 mt-1">Every screen visible, nothing can be changed, nothing goes out. The account is created by the invited person on the invite link (one per e-mail, single use, 7 days — or no expiry when ticked). Sign-in: {d?.app_url || 'https://www.gz28us.com/ca'}</p>
       {err && <p className="text-red-400 mt-3">{err}</p>}
