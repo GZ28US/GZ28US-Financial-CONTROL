@@ -4887,7 +4887,6 @@ export default function EditInvoicePage() {
                             : <p className={`text-base font-bold truncate ${d.done ? 'text-green-400 line-through' : dutyTextColor(d.priority)}`} title={d.description}>{d.description}</p>}
                           </div>
                           <p className="text-sm text-purple-300">👤 {staffName(d.staff_id)}{isHeraldoDuty(d.staff_id, d.description) ? <span className="text-gray-400"> · {d.description}</span> : null}</p>
-                          {isHeraldoDuty(d.staff_id, d.description) && <div className="mt-3"><TuningTimeline log={d.tuning_log || []} promised={d.tuning_promised ?? null} invoicePromised={expectedConclusionDate || deliveryDate || null} crank={crank} onLog={(log) => void setTuningLog(d.id, log)} onPromised={(p) => void setTuningPromised(d.id, p)} /></div>}
                         </div>
                         {/* Coluna do TEMPO PREVISTO, igual à do pack. */}
                         <span className="w-20 shrink-0 text-right text-sm font-bold text-gray-200 tabular-nums" title="Estimated time">{fmtDutyEst(d.estimated_seconds)}</span>
@@ -4896,6 +4895,7 @@ export default function EditInvoicePage() {
                           <button onClick={() => startEditDuty(index)} className="bg-blue-700 hover:bg-blue-600 px-3 py-1 rounded-xl font-bold text-sm">EDIT</button>
                           <button onClick={() => removeDuty(index)} className="bg-red-700 hover:bg-red-600 px-3 py-1 rounded-xl font-bold text-sm">REMOVE</button>
                         </div>
+                        {isHeraldoDuty(d.staff_id, d.description) && <div className="w-full"><TuningTimeline log={d.tuning_log || []} promised={d.tuning_promised ?? null} invoicePromised={expectedConclusionDate || deliveryDate || null} crank={crank} onLog={(log) => void setTuningLog(d.id, log)} onPromised={(p) => void setTuningPromised(d.id, p)} /></div>}
                       </div>
                     )}
                   </div>
