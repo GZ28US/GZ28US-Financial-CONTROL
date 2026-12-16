@@ -396,6 +396,25 @@ export const insuresCar = (scope: string | null | undefined) => scope === 'OWN' 
 // porque agora três telas mostram duty — a invoice, o quadro /duties e o PACK
 // (Márcio, 26/ago/2026) — e cor divergente entre elas seria mentira visual.
 export const DUTY_PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, 'STANDBY': 5 }
+// A FILA DITADA (Márcio, 19/10/2026: «fix it»): duty com «· FILA DO <NOME>: Nº» (ou, em inglês, «· <NAME>'S QUEUE: N») segue o Nº da
+// fila dela, por cima do carro. Uma regra só para /duties e para a página pessoal do homem (Márcio, 16/12/2026: «na ordem que eu falei»).
+export const dutyQueueOf = (desc: string): { nome: string; n: number } | null => {
+  const m = /(?:FILA DO ([^:]+)|·\s*([^·:]+?)(?:['’]S)? QUEUE):\s*(\d+)/i.exec(desc || '')
+  return m ? { nome: (m[1] || m[2]).trim().toUpperCase(), n: parseInt(m[3], 10) } : null
+}
+// PRIORITY first (P0 → StandBy); na mesma prioridade as de fila vêm primeiro, agrupadas por nome e na ordem do Nº; o resto fica junto
+// por carro e depois por descrição (ordem total, sem ciclo).
+export function dutyOrder(a: { priority: string; carLabel: string; description: string }, b: { priority: string; carLabel: string; description: string }): number {
+  const pr = (DUTY_PRIORITY_RANK[a.priority] ?? 0) - (DUTY_PRIORITY_RANK[b.priority] ?? 0)
+  if (pr !== 0) return pr
+  const fa = dutyQueueOf(a.description), fb = dutyQueueOf(b.description)
+  if (fa && !fb) return -1
+  if (!fa && fb) return 1
+  if (fa && fb) { const nome = fa.nome.localeCompare(fb.nome); if (nome !== 0) return nome; if (fa.n !== fb.n) return fa.n - fb.n }
+  const car = (a.carLabel || '').localeCompare(b.carLabel || '')
+  if (car !== 0) return car
+  return (a.description || '').localeCompare(b.description || '')
+}
 export const dutyPriorityBadge = (p: string) => (
   p === 'STANDBY' ? { label: 'STANDBY', cls: 'bg-gray-700 text-gray-300' }
   : p === '4' ? { label: 'P4', cls: 'bg-blue-900 text-blue-300' }

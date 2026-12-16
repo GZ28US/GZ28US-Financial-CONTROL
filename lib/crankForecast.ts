@@ -3,6 +3,7 @@
 // jornada da season dele. O crank é o dia em que a última duty mecânica do carro termina. Sem hora estimada, sem dono, dono fora dos EUA,
 // peça por comprar ou STANDBY não há data honesta: a previsão volta vazia dizendo o que falta.
 import type { Crank } from './tuningStatus'
+import { dutyQueueOf } from './utils'
 export type FDuty = { id: string; car: string; text: string; staff: string | null; priority: string; est: number | null; worked: number; heraldo: boolean }
 export type FStaff = { name: string; active: boolean; hoursPerDay: number; daysPerWeek: number }
 
@@ -10,7 +11,7 @@ const BUY = /\b(comprar|buy|order|lista de (compras|pe[cç]as))\b/i
 // o que acontece depois (ou por fora) do 1º crank
 const AFTER = /calibra|tuning|\btune\b|embarque|entregar|carregar pra|fotos?\b|anunciar|\btitle\b|placas|faixas|detail|polir|adesivo|cambagem|tape[cç]aria|estofamento|bancos?\b|rodas|welds/i
 const RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4 }
-const queueNo = (t: string) => Number(/FILA DO [^:]+:\s*(\d+)/i.exec(t)?.[1] ?? 9999)
+const queueNo = (t: string) => dutyQueueOf(t)?.n ?? 9999
 const orderNo = (t: string) => Number(/^(\d+)[.)]/.exec(t)?.[1] ?? 9999)
 const short = (t: string) => { const s = t.replace(/^\d+[.)]\s*/, '').replace(/\s*·\s*FILA.*$/i, ''); return s.length > 48 ? s.slice(0, 47) + '…' : s }
 

@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
-import { BASE_PATH, fmtDutyEst } from '@/lib/utils'
+import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder, fmtDutyEst } from '@/lib/utils'
 import { isHeraldoDuty, HERALDO_DUTY_TEXT, logOf, type TEntry } from '@/lib/tuningStatus'
 import TuningStatusField from '@/components/TuningStatusField'
 import { sessionHeaders } from '@/lib/sessionHeaders'
@@ -56,25 +56,7 @@ function fmtDT(iso: string): string {
 }
 
 // Priority: 0 (highest, above P1) → 4, then StandBy. Drives the row color and sort order.
-const DUTY_PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, 'STANDBY': 5 }
 
-// Ordering rule: PRIORITY first (P1 → StandBy); WITHIN the same priority, every duty of
-// the SAME CAR stays together (grouped by carLabel), then by description for a stable
-// order. So on a P1 (urgent) band, all of one car's duties show back-to-back.
-const filaDe = (desc: string): { nome: string; n: number } | null => { const m = /FILA DO ([^:]+):\s*(\d+)/i.exec(desc || ''); return m ? { nome: m[1].trim().toUpperCase(), n: parseInt(m[2], 10) } : null }
-function dutyOrder(a: { priority: string; carLabel: string; description: string }, b: { priority: string; carLabel: string; description: string }): number {
-  const pr = (DUTY_PRIORITY_RANK[a.priority] ?? 0) - (DUTY_PRIORITY_RANK[b.priority] ?? 0)
-  if (pr !== 0) return pr
-  // A FILA DITADA (Márcio, 19/10/2026: «fix it»): duty com «· FILA DO <NOME>: Nº» segue o Nº da fila dela, por cima do carro. Na mesma
-  // prioridade, as de fila vêm primeiro, agrupadas por nome e na ordem do Nº; o resto segue carro → descrição (ordem total, sem ciclo).
-  const fa = filaDe(a.description), fb = filaDe(b.description)
-  if (fa && !fb) return -1
-  if (!fa && fb) return 1
-  if (fa && fb) { const nome = fa.nome.localeCompare(fb.nome); if (nome !== 0) return nome; if (fa.n !== fb.n) return fa.n - fb.n }
-  const car = (a.carLabel || '').localeCompare(b.carLabel || '')
-  if (car !== 0) return car
-  return (a.description || '').localeCompare(b.description || '')
-}
 const dutyPriorityBadge = (p: string) => (
   p === 'STANDBY' ? { label: 'STANDBY', cls: 'bg-gray-700 text-gray-300' }
   : p === '4' ? { label: 'P4', cls: 'bg-blue-900 text-blue-300' }

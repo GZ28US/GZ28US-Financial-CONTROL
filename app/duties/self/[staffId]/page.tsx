@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { BASE_PATH } from '@/lib/utils'
+import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder } from '@/lib/utils'
 import { GENERIC_DUTIES, isGenericId, genericDesc, type GenericId } from '@/lib/genericDuties'
 
 // ── DUTIES GENÉRICAS — the permanent cards (lib/genericDuties) ───────────────
@@ -34,17 +34,6 @@ type Duty = {
   sharedWith: string[]
 }
 
-const DUTY_PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, 'STANDBY': 5 }
-
-// Same rule as the DUTIES list: priority first, then keep the SAME CAR's duties together
-// within a priority band, then by description.
-function dutyOrder(a: { priority: string; carLabel: string; description: string }, b: { priority: string; carLabel: string; description: string }): number {
-  const pr = (DUTY_PRIORITY_RANK[a.priority] ?? 0) - (DUTY_PRIORITY_RANK[b.priority] ?? 0)
-  if (pr !== 0) return pr
-  const car = (a.carLabel || '').localeCompare(b.carLabel || '')
-  if (car !== 0) return car
-  return (a.description || '').localeCompare(b.description || '')
-}
 const dutyPriorityBadge = (p: string) => (
   p === 'STANDBY' ? { label: 'STANDBY', cls: 'bg-gray-700 text-gray-300' }
   : p === '4' ? { label: 'P4', cls: 'bg-blue-900 text-blue-300' }
