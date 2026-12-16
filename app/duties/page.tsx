@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH, fmtDutyEst } from '@/lib/utils'
+import { isHeraldoDuty, HERALDO_DUTY_TEXT } from '@/lib/tuningStatus'
+import TuningStatusField from '@/components/TuningStatusField'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 
 type Duty = {
@@ -16,6 +18,8 @@ type Duty = {
   // enquanto ninguém deu START. O 1º START é de quem apertou (RPC duty_take) e a lista some.
   shared_staff_ids: string[]
   description: string
+  tuning_status: string | null
+  tuning_status_at: string | null
   done: boolean
   priority: string
   // BLOQUEIO (17/10/2026): STANDBY esperando peça chegar / outra duty fechar — o robô libera sozinho (lib/dutyRelease.server).
@@ -183,6 +187,8 @@ export default function StaffDutiesPage() {
         staff_id: d.staff_id,
         shared_staff_ids: Array.isArray(d.shared_staff_ids) ? d.shared_staff_ids.map(String) : [],
         description: d.description || '',
+        tuning_status: d.tuning_status ?? null,
+        tuning_status_at: d.tuning_status_at ?? null,
         done: !!d.done,
         priority: String(d.priority || '1'),
         blockedLabel: (() => {
@@ -317,6 +323,11 @@ export default function StaffDutiesPage() {
   const stripDutyOrder = (desc: string) => (desc || '').replace(/^\d{1,2}[.)]\s*/, '')
   const withDutyOrder = (order: string, desc: string) => order ? `${order}. ${stripDutyOrder(desc).trim()}` : desc.trim()
 
+  async function setTuningStatus(id: string, tuning_status: string | null, tuning_status_at: string | null) {
+    const { error } = await supabase.from('invoice_duties').update({ tuning_status, tuning_status_at }).eq('id', id)
+    if (error) { alert(error.message); return }
+    setDuties(prev => prev.map(x => x.id === id ? { ...x, tuning_status, tuning_status_at } : x))
+  }
   function startEdit(d: Duty) {
     const order = dutyOrderOf(d.description)
     setEditingId(d.id)
@@ -324,9 +335,9 @@ export default function StaffDutiesPage() {
   }
   async function saveEdit() {
     if (!editingId) return
-    if (!editingDuty.description.trim()) { alert('Enter the duty description'); return }
+    if (!isHeraldoDuty(editingDuty.staff_id, editingDuty.description) && !editingDuty.description.trim()) { alert('Enter the duty description'); return }
     if (!editingDuty.staff_id) { alert('Pick the STAFF member who will execute it'); return }
-    const desc = withDutyOrder(editingDuty.order, editingDuty.description)
+    const desc = withDutyOrder(editingDuty.order, editingDuty.description.trim() || HERALDO_DUTY_TEXT)
     const shared = (editingDuty.shared || []).filter(x => x && x !== editingDuty.staff_id)
     const { error } = await supabase.from('invoice_duties').update({ description: desc, staff_id: editingDuty.staff_id, priority: editingDuty.priority, shared_staff_ids: shared.length ? shared : null }).eq('id', editingId)
     if (error) { alert(error.message); return }
@@ -487,7 +498,9 @@ export default function StaffDutiesPage() {
                           <option value="">—</option>
                           {Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(2, '0')).map(o => <option key={o} value={o}>{o}</option>)}
                         </select>
-                        <input type="text" list="duty-options" value={editingDuty.description} onChange={(e) => setEditingDuty({ ...editingDuty, description: e.target.value })} className={`${inputClass} flex-1 min-w-0`} />
+                        {isHeraldoDuty(editingDuty.staff_id, editingDuty.description)
+                          ? <div className="flex-1 self-center"><TuningStatusField status={d.tuning_status} at={d.tuning_status_at} onChange={(st, at) => setTuningStatus(d.id, st, at)} title={d.description} /></div>
+                          : <input type="text" list="duty-options" value={editingDuty.description} onChange={(e) => setEditingDuty({ ...editingDuty, description: e.target.value })} className={`${inputClass} flex-1 min-w-0`} />}
                       </div>
                       <div className="flex gap-3">
                         <select value={editingDuty.staff_id} onChange={(e) => setEditingDuty({ ...editingDuty, staff_id: e.target.value })} className={`${inputClass} flex-1 min-w-0`}>
@@ -520,11 +533,12 @@ export default function StaffDutiesPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className={`px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${dutyPriorityBadge(d.priority).cls}`}>{dutyPriorityBadge(d.priority).label}</span>
-                          <p className={`text-base font-bold truncate ${d.done ? 'text-green-400 line-through' : dutyTextColor(d.priority)}`} title={d.description}>{d.description}</p>
+                          {isHeraldoDuty(d.staff_id, d.description) ? <TuningStatusField status={d.tuning_status} at={d.tuning_status_at} onChange={(st, at) => setTuningStatus(d.id, st, at)} title={d.description} /> : <p className={`text-base font-bold truncate ${d.done ? 'text-green-400 line-through' : dutyTextColor(d.priority)}`} title={d.description}>{d.description}</p>}
                           {d.estimated_seconds ? <span className="px-2 py-0.5 rounded-full text-xs font-bold shrink-0 bg-gray-700 text-gray-200" title="Estimated time">⏱ {fmtDutyEst(d.estimated_seconds)}</span> : null}
                         </div>
                         {!d.done && d.blockedLabel && <p className="text-xs text-sky-300 truncate" title={d.blockedLabel}>{d.blockedLabel}</p>}
                         {!d.done && d.releaseIssue && <p className="text-xs text-amber-400 truncate" title={d.releaseIssue}>⚠ {d.releaseIssue}</p>}
+                        {isHeraldoDuty(d.staff_id, d.description) && <p className="text-sm text-gray-400 truncate" title={d.description}>{d.description}</p>}
                         <p className="text-sm text-gray-400">
                           <a href={`${BASE_PATH}${d.href}`} className="text-gray-500 hover:text-blue-400 hover:underline">{d.invoiceCode}</a>
                           {d.carLabel ? ` · ${d.carLabel}` : ''}

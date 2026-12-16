@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // TUNING CONSOLE — servidor (15/12/2026). NÃO TEM BANCO PRÓPRIO (Márcio: «isso é só leitura de um banco que já existe»): lê as duties,
-// invoices, builds, build sheets e dyno_pulls dos DOIS apps + tuning_files. Prioridade e fila = na duty; prazo = na invoice.
+// invoices, builds, build sheets e dyno_pulls do app US + tuning_files. Prioridade e fila = na duty; prazo = na invoice.
 import { createHmac, timingSafeEqual } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabaseBRService } from './supabaseBR.server'
@@ -53,14 +53,14 @@ async function all(q: (from: number, to: number) => any): Promise<any[]> {
 }
 
 // QUEM ENTRA NA LISTA (Márcio, 15/12/2026: «SOMENTE os que tem Duty do Heraldo, MAIS ABSOLUTAMENTE NADA! … SOMENTE CARROS US»): carro US.NNN —
-// o serviço pode estar no app US ou no BR — com duty de calibração aberta DELE: responsável = Heraldo, ou o nome dele no texto da duty
+// com invoice no APP DO US (a do app BR não entra) e duty de calibração aberta DELE: responsável = Heraldo, ou o nome dele no texto da duty
 // («Calibrar (Heraldo)», como o app BR escreve). Duty sem responsável não é dele. BR.NNN, SC.NNN e quote avulsa (US.QT) nunca entram.
 const US_CAR = /^US\.\d+$/
 const isHeraldo = (d: any) => d.staff_id ? d.staff_id === HERALDO.US || d.staff_id === HERALDO.BR : /heraldo/i.test(String(d.description || ''))
 
 async function dutiesOf(db: SupabaseClient, app: 'US' | 'BR'): Promise<any[]> {
   const rows = await all((a, b) => db.from('invoice_duties')
-    .select('id, description, priority, staff_id, estimated_seconds, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
+    .select('id, description, priority, staff_id, estimated_seconds, tuning_status, tuning_status_at, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
     .eq('done', false).or('description.ilike.%calibr%,description.ilike.%tuning%,description.ilike.%tune%').order('id').range(a, b))
   const { data: staff } = await db.from('staff').select('id, name')
   const names = new Map((staff || []).map((s: any) => [s.id, String(s.name || '').split(' ')[0]]))
@@ -115,11 +115,11 @@ function carLoss(pulls: { base: boolean; loss: number | null }[], builds: any[],
 }
 
 export async function board(): Promise<TBoard> {
-  const us = usDb(), br = supabaseBRService()
-  if (!br) throw new Error('BR database key missing on the server')
-  const [dUS, dBR] = await Promise.all([dutiesOf(us, 'US'), dutiesOf(br, 'BR')])
+  const us = usDb()
+  // SÓ O APP DO US (Márcio, 15/12/2026: «somente carros do app do US no TUNING CONSOLE»): duty no banco do BR não entra.
+  const dUS = await dutiesOf(us, 'US')
   const groups = new Map<string, any[]>()
-  for (const d of [...dUS, ...dBR]) { const c = d.invoices.rides.project_code; groups.set(c, [...(groups.get(c) || []), d]) }
+  for (const d of dUS) { const c = d.invoices.rides.project_code; groups.set(c, [...(groups.get(c) || []), d]) }
   const codes = [...groups.keys()]
   const [perf, fileRows] = await Promise.all([
     perfOf(codes),
@@ -161,8 +161,8 @@ export async function board(): Promise<TBoard> {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
       quote: !approved.length,
       priority: duties.map(d => d.priority).sort((a, b) => (PRIORITY_RANK[a] ?? 4) - (PRIORITY_RANK[b] ?? 4))[0], queuePos: duties.map(d => queueIn(d.text)).find(n => n != null) ?? null, hours: r2(duties.reduce((t, d) => t + d.hours, 0)), duties,
-      // invoice do US: a data é o PROMETIDO ao cliente. Invoice do BR: é o PRONTO — o dia em que o carro fica livre para o Heraldo.
-      promised: firstDate(ds.filter(d => d.app === 'US')), readyOn: firstDate(ds.filter(d => d.app === 'BR')),
+      // Data da invoice = PROMETIDO ao cliente; carro PRONTO = o dia do status Ready-To-Tune na duty.
+      promised: firstDate(ds), readyOn: ds.filter(d => d.tuning_status === 'READY_TO_TUNE' && d.tuning_status_at).map(d => String(d.tuning_status_at)).sort()[0] || null,
       activeBuild: active, builds, files, installed, pulls,
       ready: { base: baseNo != null, stock: !!stockPath, build: !!act, sheet: !!act?.sheet?.pcm_os, map: !!installed },
       best: dones.length ? Math.max(...dones) : null,

@@ -10,6 +10,8 @@ import { flTaxStatus, invoiceMoney, FL_TAX_STATUS_LABEL, FL_TAX_RATE_LABEL, type
 import { servicesHours, fmtServiceHours } from '@/lib/serviceHours'
 import { formatUSD, BASE_PATH, pad3, CODE_PREFIX, partMatches, toWaNumber, partStatusBadge, dutyEstSeconds, dutyEstHours, fmtDutyEst } from '@/lib/utils'
 import { nextFreeCode } from '@/lib/rideCodes'
+import { isHeraldoDuty, HERALDO_DUTY_TEXT } from '@/lib/tuningStatus'
+import TuningStatusField from '@/components/TuningStatusField'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { enrollParts, normPN } from '@/lib/partsDb'
 import { loadFixedMember, staffCostOf, sumEstimatedSeconds, type FixedMember } from '@/lib/laborCost'
@@ -502,11 +504,11 @@ export default function EditInvoicePage() {
   // DUTIES — tasks on this invoice, each matched to the STAFF member who will
   // execute it. CRUD persists immediately (not deferred to SAVE CHANGES).
   const [staffList, setStaffList] = useState<{ id: string; name: string }[]>([])
-  const [duties, setDuties] = useState<{ id: string; staff_id: string | null; description: string; done: boolean; priority: string; estimated_seconds: number | null; service_id?: string | null }[]>([])
+  const [duties, setDuties] = useState<{ id: string; staff_id: string | null; description: string; done: boolean; priority: string; estimated_seconds: number | null; service_id?: string | null; tuning_status?: string | null; tuning_status_at?: string | null }[]>([])
   // MÃO DE OBRA DA CASA — a taxa/hora do membro fixo, lida da season corrente
   // dele. Não existe cópia na invoice: mudou o salário, o markup se corrige.
   const [fixedMember, setFixedMember] = useState<FixedMember | null>(null)
-  const [newDuty, setNewDuty] = useState<{ order: string; description: string; staff_id: string; priority: string; est: string }>({ order: '', description: '', staff_id: '', priority: '1', est: '' })
+  const [newDuty, setNewDuty] = useState<{ order: string; description: string; staff_id: string; priority: string; est: string; tuning_status?: string | null; tuning_status_at?: string | null }>({ order: '', description: '', staff_id: '', priority: '1', est: '' })
   const [editingDutyIndex, setEditingDutyIndex] = useState<number | null>(null)
   const [editingDuty, setEditingDuty] = useState<{ order: string; description: string; staff_id: string; priority: string; est: string }>({ order: '', description: '', staff_id: '', priority: '1', est: '' })
   // Every duty description ever written (all invoices, deduped) — powers the
@@ -721,7 +723,7 @@ export default function EditInvoicePage() {
       supabase.from('staff').select('id, name').order('name'),
       supabase.from('invoice_duties').select('description').order('created_at', { ascending: false }).limit(2000),
     ])
-    if (dutiesData) setDuties(sortDuties(dutiesData.map((d: any) => ({ id: d.id, staff_id: d.staff_id, description: d.description || '', done: !!d.done, priority: String(d.priority || '1'), estimated_seconds: Number(d.estimated_seconds) > 0 ? Math.round(Number(d.estimated_seconds)) : null, service_id: d.service_id ?? null })), (staffData || []) as { id: string; name: string }[]))
+    if (dutiesData) setDuties(sortDuties(dutiesData.map((d: any) => ({ id: d.id, staff_id: d.staff_id, description: d.description || '', done: !!d.done, priority: String(d.priority || '1'), estimated_seconds: Number(d.estimated_seconds) > 0 ? Math.round(Number(d.estimated_seconds)) : null, service_id: d.service_id ?? null, tuning_status: d.tuning_status ?? null, tuning_status_at: d.tuning_status_at ?? null })), (staffData || []) as { id: string; name: string }[]))
     if (staffData) setStaffList(staffData as { id: string; name: string }[])
     if (allDutyDescs) setDutySuggestions([...new Set(allDutyDescs.map((d: any) => String(d.description || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)))
 
@@ -2450,7 +2452,7 @@ export default function EditInvoicePage() {
   // Keep each member's duties together (rows from different members are never
   // mixed); within the member: TO DO first, DONE after, each block in
   // ALPHANUMERICAL order by description (Márcio, 31/jul/2026).
-  const sortDuties = (list: { id: string; staff_id: string | null; description: string; done: boolean; priority: string; estimated_seconds: number | null }[], staff: { id: string; name: string }[]) => {
+  const sortDuties = (list: { id: string; staff_id: string | null; description: string; done: boolean; priority: string; estimated_seconds: number | null; tuning_status?: string | null; tuning_status_at?: string | null }[], staff: { id: string; name: string }[]) => {
     const rank = new Map<string, number>(staff.map((s, i) => [s.id, i]))
     return [...list].sort((a, b) => {
       const sa = a.staff_id && rank.has(a.staff_id) ? (rank.get(a.staff_id) as number) : 999
@@ -2467,12 +2469,13 @@ export default function EditInvoicePage() {
   const withDutyOrder = (order: string, desc: string) => order ? `${order}. ${stripDutyOrder(desc).trim()}` : desc.trim()
 
   async function addDuty() {
-    if (!newDuty.description.trim()) { alert('Enter the duty description'); return }
+    const heraldo = isHeraldoDuty(newDuty.staff_id)
+    if (!heraldo && !newDuty.description.trim()) { alert('Enter the duty description'); return }
     if (!newDuty.staff_id) { alert('Pick the STAFF member who will execute it'); return }
-    const desc = withDutyOrder(newDuty.order, newDuty.description)
-    const { data, error } = await supabase.from('invoice_duties').insert([{ invoice_id: invoiceId, staff_id: newDuty.staff_id, description: desc, done: false, priority: newDuty.priority, estimated_seconds: dutyEstSeconds(newDuty.est) }]).select().single()
+    const desc = withDutyOrder(newDuty.order, newDuty.description.trim() || HERALDO_DUTY_TEXT)
+    const { data, error } = await supabase.from('invoice_duties').insert([{ invoice_id: invoiceId, staff_id: newDuty.staff_id, description: desc, done: false, priority: newDuty.priority, estimated_seconds: dutyEstSeconds(newDuty.est), tuning_status: heraldo ? newDuty.tuning_status ?? null : null, tuning_status_at: heraldo ? newDuty.tuning_status_at ?? null : null }]).select().single()
     if (error || !data) { alert(error?.message || 'Error adding duty'); return }
-    setDuties(sortDuties([...duties, { id: data.id, staff_id: data.staff_id, description: data.description, done: false, priority: String(data.priority || '1'), estimated_seconds: Number(data.estimated_seconds) > 0 ? Math.round(Number(data.estimated_seconds)) : null }], staffList))
+    setDuties(sortDuties([...duties, { id: data.id, staff_id: data.staff_id, description: data.description, done: false, priority: String(data.priority || '1'), estimated_seconds: Number(data.estimated_seconds) > 0 ? Math.round(Number(data.estimated_seconds)) : null, tuning_status: data.tuning_status ?? null, tuning_status_at: data.tuning_status_at ?? null }], staffList))
     if (!dutySuggestions.includes(data.description)) setDutySuggestions([...dutySuggestions, data.description].sort((a, b) => a.localeCompare(b)))
     setNewDuty({ order: '', description: '', staff_id: '', priority: '1', est: '' })
   }
@@ -2482,6 +2485,13 @@ export default function EditInvoicePage() {
     if (error) { alert(error.message); return }
     const a = [...duties]; a[index] = { ...d, done: !d.done }; setDuties(sortDuties(a, staffList))
   }
+  // Duty do Heraldo: o status da calibração e o dia em que o carro entrou nele (lib/tuningStatus).
+  async function setTuningStatus(index: number, status: string | null, at: string | null) {
+    const d = duties[index]
+    const { error } = await supabase.from('invoice_duties').update({ tuning_status: status, tuning_status_at: at }).eq('id', d.id)
+    if (error) { alert(error.message); return }
+    setDuties(prev => prev.map(x => x.id === d.id ? { ...x, tuning_status: status, tuning_status_at: at } : x))
+  }
   function startEditDuty(index: number) {
     const desc = duties[index].description
     const order = dutyOrderOf(desc)
@@ -2490,10 +2500,10 @@ export default function EditInvoicePage() {
   }
   async function saveEditDuty() {
     if (editingDutyIndex === null) return
-    if (!editingDuty.description.trim()) { alert('Enter the duty description'); return }
+    if (!isHeraldoDuty(editingDuty.staff_id, editingDuty.description) && !editingDuty.description.trim()) { alert('Enter the duty description'); return }
     if (!editingDuty.staff_id) { alert('Pick the STAFF member who will execute it'); return }
     const d = duties[editingDutyIndex]
-    const desc = withDutyOrder(editingDuty.order, editingDuty.description)
+    const desc = withDutyOrder(editingDuty.order, editingDuty.description.trim() || HERALDO_DUTY_TEXT)
     const { error } = await supabase.from('invoice_duties').update({ description: desc, staff_id: editingDuty.staff_id, priority: editingDuty.priority, estimated_seconds: dutyEstSeconds(editingDuty.est) }).eq('id', d.id)
     if (error) { alert(error.message); return }
     const a = [...duties]; a[editingDutyIndex] = { ...d, description: desc, staff_id: editingDuty.staff_id, priority: editingDuty.priority, estimated_seconds: dutyEstSeconds(editingDuty.est) }; setDuties(sortDuties(a, staffList))
@@ -4796,7 +4806,9 @@ export default function EditInvoicePage() {
                 <option value="">—</option>
                 {Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(2, '0')).map(o => <option key={o} value={o}>{o}</option>)}
               </select>
-              <input type="text" list="duty-options" placeholder="Duty description — type to search" value={newDuty.description} onChange={(e) => setNewDuty({ ...newDuty, description: e.target.value })} className={`${smallInputClass} flex-1 min-w-[14rem]`} />
+              {isHeraldoDuty(newDuty.staff_id)
+                ? <TuningStatusField status={newDuty.tuning_status} at={newDuty.tuning_status_at} onChange={(tuning_status, tuning_status_at) => setNewDuty({ ...newDuty, tuning_status, tuning_status_at })} />
+                : <input type="text" list="duty-options" placeholder="Duty description — type to search" value={newDuty.description} onChange={(e) => setNewDuty({ ...newDuty, description: e.target.value })} className={`${smallInputClass} flex-1 min-w-[14rem]`} />}
               <input type="text" inputMode="decimal" placeholder="Est. h" value={newDuty.est} onChange={(e) => setNewDuty({ ...newDuty, est: e.target.value })} className={`${smallInputClass} w-24`} title="Estimated hours for this duty" />
               <datalist id="duty-options">{dutySuggestions.map(d => <option key={d} value={d} />)}</datalist>
               <select value={newDuty.staff_id} onChange={(e) => setNewDuty({ ...newDuty, staff_id: e.target.value })} className={`${selectClass} min-w-[12rem]`}>
@@ -4824,7 +4836,7 @@ export default function EditInvoicePage() {
                             <option value="">—</option>
                             {Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(2, '0')).map(o => <option key={o} value={o}>{o}</option>)}
                           </select>
-                          <input type="text" list="duty-options" value={editingDuty.description} onChange={(e) => setEditingDuty({ ...editingDuty, description: e.target.value })} className={`${smallInputClass} flex-1`} />
+                          {isHeraldoDuty(editingDuty.staff_id, editingDuty.description) ? <div className="flex-1 self-center"><TuningStatusField status={d.tuning_status} at={d.tuning_status_at} onChange={(st, at) => setTuningStatus(index, st, at)} title={d.description} /></div> : <input type="text" list="duty-options" value={editingDuty.description} onChange={(e) => setEditingDuty({ ...editingDuty, description: e.target.value })} className={`${smallInputClass} flex-1`} />}
                           <input type="text" inputMode="decimal" placeholder="Est. h" value={editingDuty.est} onChange={(e) => setEditingDuty({ ...editingDuty, est: e.target.value })} className={`${smallInputClass} w-24 shrink-0`} title="Estimated hours for this duty" />
                         </div>
                         <div className="flex gap-3">
@@ -4847,13 +4859,14 @@ export default function EditInvoicePage() {
                         </div>
                       </div>
                     ) : (
-                      <div className={`flex items-center justify-between gap-4 px-4 py-3 ${index < duties.length - 1 ? 'border-b border-gray-700' : ''}`}>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 min-w-0">
+                      <div className={`flex items-center justify-between gap-4 px-4 py-3 ${isHeraldoDuty(d.staff_id, d.description) ? 'flex-wrap' : ''} ${index < duties.length - 1 ? 'border-b border-gray-700' : ''}`}>
+                        <div className={isHeraldoDuty(d.staff_id, d.description) ? 'flex-1 min-w-[22rem]' : 'flex-1 min-w-0'}>
+                          <div className={`flex items-center gap-2 min-w-0 ${isHeraldoDuty(d.staff_id, d.description) ? 'flex-wrap mb-1' : ''}`}>
                             <span className={`px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${dutyPriorityBadge(d.priority).cls}`}>{dutyPriorityBadge(d.priority).label}</span>
-                            <p className={`text-base font-bold truncate ${d.done ? 'text-green-400 line-through' : dutyTextColor(d.priority)}`} title={d.description}>{d.description}</p>
+                            {isHeraldoDuty(d.staff_id, d.description) ? <TuningStatusField status={d.tuning_status} at={d.tuning_status_at} onChange={(st, at) => setTuningStatus(index, st, at)} title={d.description} />
+                            : <p className={`text-base font-bold truncate ${d.done ? 'text-green-400 line-through' : dutyTextColor(d.priority)}`} title={d.description}>{d.description}</p>}
                           </div>
-                          <p className="text-sm text-purple-300">👤 {staffName(d.staff_id)}</p>
+                          <p className="text-sm text-purple-300">👤 {staffName(d.staff_id)}{isHeraldoDuty(d.staff_id, d.description) ? <span className="text-gray-400"> · {d.description}</span> : null}</p>
                         </div>
                         {/* Coluna do TEMPO PREVISTO, igual à do pack. */}
                         <span className="w-20 shrink-0 text-right text-sm font-bold text-gray-200 tabular-nums" title="Estimated time">{fmtDutyEst(d.estimated_seconds)}</span>
