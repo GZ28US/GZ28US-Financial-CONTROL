@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH, fmtDutyEst } from '@/lib/utils'
-import { isHeraldoDuty, HERALDO_DUTY_TEXT } from '@/lib/tuningStatus'
+import { isHeraldoDuty, HERALDO_DUTY_TEXT, logOf, type TEntry } from '@/lib/tuningStatus'
 import TuningStatusField from '@/components/TuningStatusField'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 
@@ -18,8 +18,7 @@ type Duty = {
   // enquanto ninguém deu START. O 1º START é de quem apertou (RPC duty_take) e a lista some.
   shared_staff_ids: string[]
   description: string
-  tuning_status: string | null
-  tuning_status_at: string | null
+  tuning_log: TEntry[]
   done: boolean
   priority: string
   // BLOQUEIO (17/10/2026): STANDBY esperando peça chegar / outra duty fechar — o robô libera sozinho (lib/dutyRelease.server).
@@ -187,8 +186,7 @@ export default function StaffDutiesPage() {
         staff_id: d.staff_id,
         shared_staff_ids: Array.isArray(d.shared_staff_ids) ? d.shared_staff_ids.map(String) : [],
         description: d.description || '',
-        tuning_status: d.tuning_status ?? null,
-        tuning_status_at: d.tuning_status_at ?? null,
+        tuning_log: logOf(d.tuning_log),
         done: !!d.done,
         priority: String(d.priority || '1'),
         blockedLabel: (() => {
@@ -323,10 +321,11 @@ export default function StaffDutiesPage() {
   const stripDutyOrder = (desc: string) => (desc || '').replace(/^\d{1,2}[.)]\s*/, '')
   const withDutyOrder = (order: string, desc: string) => order ? `${order}. ${stripDutyOrder(desc).trim()}` : desc.trim()
 
-  async function setTuningStatus(id: string, tuning_status: string | null, tuning_status_at: string | null) {
-    const { error } = await supabase.from('invoice_duties').update({ tuning_status, tuning_status_at }).eq('id', id)
+  async function setTuningLog(id: string, log: TEntry[]) {
+    const { data, error } = await supabase.from('invoice_duties').update({ tuning_log: log.length ? log : null }).eq('id', id).select('done, work_ended_at, time_started_at, time_seconds').single()
     if (error) { alert(error.message); return }
-    setDuties(prev => prev.map(x => x.id === id ? { ...x, tuning_status, tuning_status_at } : x))
+    // o gatilho do banco acompanha: status Done = duty DONE
+    setDuties(prev => prev.map(x => x.id === id ? { ...x, tuning_log: log, done: !!data.done, work_ended_at: data.work_ended_at, time_started_at: data.time_started_at, time_seconds: Number(data.time_seconds) || 0 } : x))
   }
   function startEdit(d: Duty) {
     const order = dutyOrderOf(d.description)
@@ -499,7 +498,7 @@ export default function StaffDutiesPage() {
                           {Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(2, '0')).map(o => <option key={o} value={o}>{o}</option>)}
                         </select>
                         {isHeraldoDuty(editingDuty.staff_id, editingDuty.description)
-                          ? <div className="flex-1 self-center"><TuningStatusField status={d.tuning_status} at={d.tuning_status_at} onChange={(st, at) => setTuningStatus(d.id, st, at)} title={d.description} /></div>
+                          ? <div className="flex-1 self-center"><TuningStatusField log={d.tuning_log} onChange={(log) => void setTuningLog(d.id, log)} title={d.description} /></div>
                           : <input type="text" list="duty-options" value={editingDuty.description} onChange={(e) => setEditingDuty({ ...editingDuty, description: e.target.value })} className={`${inputClass} flex-1 min-w-0`} />}
                       </div>
                       <div className="flex gap-3">
@@ -533,7 +532,7 @@ export default function StaffDutiesPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className={`px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${dutyPriorityBadge(d.priority).cls}`}>{dutyPriorityBadge(d.priority).label}</span>
-                          {isHeraldoDuty(d.staff_id, d.description) ? <TuningStatusField status={d.tuning_status} at={d.tuning_status_at} onChange={(st, at) => setTuningStatus(d.id, st, at)} title={d.description} /> : <p className={`text-base font-bold truncate ${d.done ? 'text-green-400 line-through' : dutyTextColor(d.priority)}`} title={d.description}>{d.description}</p>}
+                          {isHeraldoDuty(d.staff_id, d.description) ? <TuningStatusField log={d.tuning_log} onChange={(log) => void setTuningLog(d.id, log)} title={d.description} /> : <p className={`text-base font-bold truncate ${d.done ? 'text-green-400 line-through' : dutyTextColor(d.priority)}`} title={d.description}>{d.description}</p>}
                           {d.estimated_seconds ? <span className="px-2 py-0.5 rounded-full text-xs font-bold shrink-0 bg-gray-700 text-gray-200" title="Estimated time">⏱ {fmtDutyEst(d.estimated_seconds)}</span> : null}
                         </div>
                         {!d.done && d.blockedLabel && <p className="text-xs text-sky-300 truncate" title={d.blockedLabel}>{d.blockedLabel}</p>}

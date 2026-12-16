@@ -5,11 +5,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
-import { SHEET_KEYS, dueOf, naturalOrder, type TBoard, type TCar, type TFile, type TPull } from '@/lib/tuning'
+import TuningStatusField, { TuningTimeline } from '@/components/TuningStatusField'
+import { nextStep, statusLabel, statusOf, stepVerdict, type TEntry } from '@/lib/tuningStatus'
+import { SHEET_KEYS, dueOf, naturalOrder, planOf, type TBoard, type TCar, type TFile, type TPull } from '@/lib/tuning'
 
 type Api = (body: Record<string, unknown>) => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
 type Order = 'priority' | 'deadline'
-type Focus = 'all' | 'ready' | 'risk'
+type Focus = 'all' | 'risk' | 'done'
 
 const PRIOS = ['0', '1', '2', '3', '4', 'STANDBY']
 const PRIO_CLS: Record<string, string> = { '0': 'bg-red-600 text-white', '1': 'bg-red-900 text-red-200', '2': 'bg-orange-900 text-orange-200', '3': 'bg-yellow-900 text-yellow-200', '4': 'bg-blue-900 text-blue-200', STANDBY: 'bg-gray-700 text-gray-300' }
@@ -27,12 +29,14 @@ const daysNeeded = (c: TCar) => Math.max(1, Math.ceil(c.hours / 8))
 
 function alertsOf(c: TCar, cars: TCar[]): { t: string; bad: boolean }[] {
   const out: { t: string; bad: boolean }[] = [], due = dueOf(c), t = today()
-  if (due && due < t) out.push({ t: `LATE ${diff(t, due)}d`, bad: true })
-  if (due && due >= t && diff(due, t) < daysNeeded(c)) out.push({ t: `NEEDS ${daysNeeded(c)}d, HAS ${diff(due, t)}d`, bad: true })
+  if (c.finalMapMissing) out.push({ t: 'FINAL MAP IS NOT IN THE FOLDER', bad: false })
+  if (c.done) return out
+  for (const s of planOf(c).steps) if (!s.real && s.state === 'late') out.push({ t: `${s.label} ${s.off}d LATE`, bad: true })
+  if (c.promised && c.promised >= t && diff(c.promised, t) < daysNeeded(c)) out.push({ t: `NEEDS ${daysNeeded(c)}d, HAS ${diff(c.promised, t)}d`, bad: true })
+  if (statusOf(c.log)?.s === 'BACK_FROM_REPAIR') out.push({ t: 'BACK FROM REPAIR — GOES FIRST', bad: true })
   if (due) { const n = cars.slice(0, cars.indexOf(c)).filter(o => { const d = dueOf(o); return d && d > due }).length; if (n) out.push({ t: `DUE BEFORE ${n} CAR${n > 1 ? 'S' : ''} AHEAD OF IT`, bad: false }) }
   return out
 }
-const isReady = (c: TCar) => Object.values(c.ready).every(Boolean)
 
 export default function TuningConsole({ token }: { token?: string }) {
   const [data, setData] = useState<TBoard | null>(null)
@@ -69,16 +73,19 @@ export default function TuningConsole({ token }: { token?: string }) {
   }, [api, load, say])
 
   const natural = useMemo(() => [...(data?.cars || [])].sort(naturalOrder), [data])
-  const base = useMemo(() => natural.filter(c => quotes || !c.quote), [natural, quotes])
-  const alerts = useMemo(() => new Map(base.map(c => [c.code, alertsOf(c, base)])), [base])
+  const base = useMemo(() => natural.filter(c => !c.done && (quotes || !c.quote)), [natural, quotes])
+  // concluídos: o mais recente primeiro
+  const finished = useMemo(() => natural.filter(c => c.done).sort((a, b) => statusOf(b.log)!.at.localeCompare(statusOf(a.log)!.at)), [natural])
+  const alerts = useMemo(() => new Map([...base, ...finished].map(c => [c.code, alertsOf(c, base)])), [base, finished])
   const rank = useMemo(() => new Map(base.map((c, i) => [c.code, i + 1])), [base])
+  const found = useCallback((c: TCar) => { const t = q.trim().toLowerCase(); return !t || `${c.code} ${c.name} ${c.model}`.toLowerCase().includes(t) }, [q])
+  const doneRows = useMemo(() => focus === 'risk' ? [] : finished.filter(found), [finished, found, focus])
   const rows = useMemo(() => {
-    const t = q.trim().toLowerCase()
-    const l = base.filter(c => (!t || `${c.code} ${c.name} ${c.model}`.toLowerCase().includes(t))
-      && (focus === 'all' || (focus === 'ready' ? isReady(c) : alerts.get(c.code)!.some(a => a.bad))))
-    const key = (c: TCar) => dueOf(c) || (c.readyOn ? `9998${c.readyOn}` : '9999')
+    if (focus === 'done') return []
+    const l = base.filter(c => found(c) && (focus === 'all' || alerts.get(c.code)!.some(a => a.bad)))
+    const key = (c: TCar) => dueOf(c) || '9999'
     return order === 'priority' ? l : [...l].sort((a, b) => key(a).localeCompare(key(b)) || naturalOrder(a, b))
-  }, [base, q, focus, order, alerts])
+  }, [base, found, focus, order, alerts])
 
   async function copyLink() {
     try { const j = await api({ action: 'link' }); await navigator.clipboard.writeText(`${location.origin}${BASE_PATH}${j.path}`); say("Heraldo's personal link copied — whoever has it opens this console, and nothing else of the app.") } catch (e) { say(e instanceof Error ? e.message : String(e)) }
@@ -87,8 +94,8 @@ export default function TuningConsole({ token }: { token?: string }) {
   if (err && !data) return <p className="text-xl text-red-300 p-4">{err}</p>
   if (!data) return <p className="text-xl text-gray-400 p-4">Loading the cars…</p>
   const kpi: [Focus, string, number, string][] = [
-    ['all', 'CARS', base.length, 'text-white'], ['ready', 'READY TO TUNE', base.filter(isReady).length, 'text-green-400'],
-    ['risk', 'DEADLINE AT RISK', base.filter(c => alerts.get(c.code)!.some(a => a.bad)).length, 'text-red-400'],
+    ['all', 'TO DO', base.length, 'text-white'], ['risk', 'LATE OR AT RISK', base.filter(c => alerts.get(c.code)!.some(a => a.bad)).length, 'text-red-400'],
+    ['done', 'DONE', finished.length, 'text-green-400'],
   ]
   const nQuotes = natural.filter(c => c.quote).length
   const seg = (on: boolean) => `px-3 py-2 text-sm font-bold ${on ? 'bg-white text-black' : 'bg-gray-900 text-gray-300 hover:bg-gray-700'}`
@@ -117,10 +124,17 @@ export default function TuningConsole({ token }: { token?: string }) {
       </div>
 
       <div className="space-y-2">
-        {rows.length === 0 && <p className="text-lg text-gray-400 py-6">No car here — clear the filters to see the full list.</p>}
+        {rows.length === 0 && focus !== 'done' && <p className="text-lg text-gray-400 py-6">No car here — clear the filters to see the full list.</p>}
         {rows.map(c => (
           <div key={c.code} className={`rounded-2xl border ${open === c.code ? 'border-gray-500 bg-gray-900' : 'border-gray-800 bg-gray-900/70'}`}>
             <Row c={c} pos={rank.get(c.code)!} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onPriority={p => void act({ action: 'priority', code: c.code, priority: p })} />
+            {open === c.code && <Detail key={c.code} c={c} api={api} act={act} say={say} load={load} staff={!token} />}
+          </div>
+        ))}
+        {doneRows.length > 0 && <h2 className="text-xl font-bold pt-6">DONE <span className="text-gray-400 text-sm font-normal">delivered calibrations, newest first</span></h2>}
+        {doneRows.map(c => (
+          <div key={c.code} className={`rounded-2xl border ${open === c.code ? 'border-gray-500 bg-gray-900' : 'border-gray-800 bg-gray-900/70'}`}>
+            <Row c={c} pos={null} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onPriority={() => {}} />
             {open === c.code && <Detail key={c.code} c={c} api={api} act={act} say={say} load={load} staff={!token} />}
           </div>
         ))}
@@ -133,25 +147,27 @@ export default function TuningConsole({ token }: { token?: string }) {
 
 const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['stock', 'BoneStock file'], ['build', 'New build'], ['sheet', 'Build sheet with PCM OS'], ['map', 'Current map']]
 
-function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: number; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void }) {
-  const due = dueOf(c), act = c.builds.find(b => b.no === c.activeBuild), inst = c.files.find(f => f.path === c.installed)
-  const pct = c.best && act?.targetWhp ? Math.min(100, Math.round(c.best / act.targetWhp * 100)) : null
+function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: number | null; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void }) {
+  const { steps } = planOf(c), now = statusOf(c.log), next = c.done ? steps[2] : nextStep(steps), verdict = next ? stepVerdict(next) : null
+  const act = c.builds.find(b => b.no === c.activeBuild), inst = c.files.find(f => f.path === c.installed)
+  const pct = c.last && act?.targetWhp ? Math.min(100, Math.round(c.last / act.targetWhp * 100)) : null
   return (
     <div className="flex items-center gap-3 p-3 flex-wrap lg:flex-nowrap">
       <div className="flex items-center gap-1 shrink-0">
-        <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos}</span>
-        <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>
+        <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos ?? '✓'}</span>
+        {pos != null && <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>}
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[2.2fr_1fr_1.1fr_1.2fr] gap-x-4 gap-y-2 items-center">
+      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.9fr_1.5fr_1.6fr_0.9fr_1.1fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
           {alerts.map(a => <span key={a.t} className={`inline-block mr-2 text-[11px] font-bold ${a.bad ? 'text-red-400' : 'text-amber-300'}`}>{a.t}</span>)}
         </span>
-        <Cell label={c.promised ? 'PROMISED TO CLIENT' : c.readyOn ? 'CAR READY — NO DEADLINE' : 'DEADLINE'}>{due ? <>{day(due)} <span className="text-gray-400 text-xs">{diff(due, today())}d</span></> : c.readyOn ? <span className="text-gray-300">{day(c.readyOn)}</span> : <span className="text-gray-500">not set</span>}</Cell>
-        <Cell label="MAP IN THE CAR">{inst ? <span title={inst.name}>{inst.rev || <span className="text-sm truncate block">{short(inst.name)}</span>}</span> : <span className="text-gray-500">none yet</span>}</Cell>
+        <Cell label="STATUS">{statusLabel(now?.s)}{now && <span className="block text-xs text-gray-400 font-normal">since {day(now.at)}</span>}</Cell>
+        {next && verdict && <Cell label={`${next.label} — DEADLINE`}>{next.due ? day(next.due) : <span className="text-gray-400">not set</span>}<span className={`block text-xs ${verdict.cls}`}>{verdict.text}{next.real ? ` · finished ${day(next.real)}` : ''}</span></Cell>}
+        <Cell label="LAST MAP IN THE FOLDER">{inst ? <span title={inst.name}>{inst.rev || <span className="text-sm truncate block">{short(inst.name)}</span>}</span> : <span className="text-gray-500">none yet</span>}</Cell>
         <span className="min-w-0">
-          <span className="block text-sm font-bold">{c.best ? `${Math.round(c.best)}` : '—'}<span className="text-gray-400 font-normal"> / {act?.targetWhp ? Math.round(act.targetWhp) : '—'} whp</span></span>
+          <span className="block text-sm font-bold">{c.last ? `${Math.round(c.last)}` : '—'}<span className="text-gray-400 font-normal"> / {act?.targetWhp ? Math.round(act.targetWhp) : '—'} whp</span></span>
           {pct != null && <span className="block h-1.5 rounded bg-gray-800 mt-1"><span className={`block h-1.5 rounded ${pct >= 100 ? 'bg-green-500' : 'bg-amber-400'}`} style={{ width: `${pct}%` }} /></span>}
           <span className="flex gap-1 mt-1.5">{CHECKS.map(([k, l]) => <span key={k} title={`${l}: ${c.ready[k] ? 'ok' : 'missing'}`} className={`h-2 w-5 rounded-sm ${c.ready[k] ? 'bg-green-600' : 'bg-gray-700'}`} />)}</span>
         </span>
@@ -177,6 +193,7 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
   const perf = `${br ? 'https://www.gz28br.com/ca' : BASE_PATH}/rides/${c.rideId}/performance`
   const name = (p: string | null) => { const f = c.files.find(x => x.path === p); return f ? f.rev || short(f.name) : null }
 
+  const saveLog = (log: TEntry[]) => { if (statusOf(log)?.s === 'DONE' && !c.done && !confirm(`Finish the calibration of ${c.name}?\n\nThe car goes to the DONE list.`)) return; void act({ action: 'status', id: c.dutyId, log }, 'Saved') }
   async function openFile(path: string) {
     const w = window.open('', '_blank')
     try { const j = await api({ action: 'fileLink', path }); if (w) w.location.href = j.url } catch (e) { w?.close(); say(e instanceof Error ? e.message : String(e)) }
@@ -196,18 +213,24 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
     setBusy('')
     await load()
   }
-  const gUrl = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `🏁 ${c.name} (${c.code}) — calibration`, dates: `${calDay.replace(/-/g, '')}/${addDays(calDay || today(), daysNeeded(c)).replace(/-/g, '')}`, details: [c.model, build?.name, dueOf(c) ? `Deadline: ${dueOf(c)}` : ''].filter(Boolean).join('\n') })}`
+  const gUrl = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `🏁 ${c.name} (${c.code}) — calibration`, dates: `${calDay.replace(/-/g, '')}/${addDays(calDay || today(), daysNeeded(c)).replace(/-/g, '')}`, details: [c.model, build?.name, c.promised ? `Promised: ${c.promised}` : ''].filter(Boolean).join('\n') })}`
 
   return (
     <div className="border-t border-gray-800 p-4 space-y-6">
+      <section>
+        <H>STATUS AND DEADLINES</H>
+        <div className="mb-3"><TuningStatusField log={c.log} onChange={saveLog} title={c.duties.find(d => d.id === c.dutyId)?.text} /></div>
+        <TuningTimeline log={c.log} promised={c.ownPromised} invoicePromised={c.invoicePromised} crank={c.crank} onLog={saveLog} onPromised={p => void act({ action: 'status', id: c.dutyId, promised: p }, 'Saved')} />
+      </section>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* O MAPA NO CARRO */}
+        {/* O MAPA */}
         <section>
-          <H>MAP IN THE CAR NOW</H>
+          <H>LAST MAP IN THE FOLDER</H>
           {inst ? <>
             <p className="text-3xl font-bold">{inst.rev || short(inst.name)}</p>
             <p className="text-sm text-gray-300 break-words">{inst.name}</p>
-            <p className="text-xs text-gray-400 mb-3">saved {stamp(inst.at, br)} · newest map in the folder</p>
+            <p className="text-xs text-gray-400 mb-3">saved {stamp(inst.at, br)}</p>
+            {c.finalMapMissing && <p className="text-sm text-amber-300 mb-3">The last pull is newer than this map: the final map was not saved in the folder.</p>}
             <button onClick={() => void openFile(inst.path)} className={`${BTN} bg-gray-700 hover:bg-gray-600 mr-2`}>DOWNLOAD</button>
           </> : <p className="text-gray-400 mb-3">No map yet. Save the base map in the car’s HB Tuning folder and it shows up here by itself within 5 minutes.</p>}
           <label onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void upload([...e.dataTransfer.files], false) }}
@@ -219,10 +242,8 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
 
         {/* QUANDO */}
         <section>
-          <H>WHEN</H>
+          <H>CALENDAR</H>
           <p className="text-sm text-gray-300">
-            {c.promised && <>Promised to the client: <b>{day(c.promised)}</b><br /></>}
-            {c.readyOn && <>Car ready for tuning: <b>{day(c.readyOn)}</b><br /></>}
             Planned work: <b>{c.hours ? `${c.hours} h (${daysNeeded(c)} day${daysNeeded(c) > 1 ? 's' : ''})` : 'no estimate'}</b>
           </p>
           <div className="flex gap-2 mt-3 flex-wrap items-center">
@@ -231,10 +252,7 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
           </div>
           <H className="mt-5">DUTIES</H>
           {c.duties.map(d => (
-            <div key={d.id} className="flex items-start justify-between gap-2 mb-2">
-              <p className="text-sm text-gray-200">{d.text} <span className="text-gray-500">{d.invoice}{d.owner ? ` · ${d.owner}` : ''}</span></p>
-              <button onClick={() => { if (confirm(`Mark as done?\n\n${d.text}\n\nWhen the last calibration duty is done, ${c.name} leaves this list.`)) void act({ action: 'duty', id: d.id, app: d.app }, 'Done') }} className={`${BTN} bg-green-800 hover:bg-green-700 shrink-0`}>DONE</button>
-            </div>
+            <p key={d.id} className="text-sm text-gray-200 mb-2">{d.text} <span className="text-gray-400">{d.invoice}{d.owner ? ` · ${d.owner}` : ''}</span></p>
           ))}
         </section>
 
@@ -271,7 +289,7 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
         {pulls.length === 0 ? <p className="text-sm text-gray-400">No pull on this build yet.</p> : (
           <div className="overflow-x-auto"><table className="w-full text-sm">
             <thead><tr className="text-left text-xs text-gray-500">{['DATE', 'WHP', 'BHP', 'WTQ', 'MAP', 'LOG', 'CHART', 'DYNO'].map(h => <th key={h} className="py-2 pr-4">{h}</th>)}</tr></thead>
-            <tbody>{pulls.map(p => <PullRow key={p.id} p={p} best={p.whp != null && p.whp === c.best} c={c} maps={maps} logs={logs} name={name} onOpen={openFile} onLink={patch => void act({ action: 'linkPull', code: c.code, id: p.id, ...patch }, 'Linked')} />)}</tbody>
+            <tbody>{pulls.map(p => <PullRow key={p.id} p={p} best={!p.base && p.whp != null && p.whp === Math.max(...pulls.filter(x => !x.base).map(x => x.whp || 0))} c={c} maps={maps} logs={logs} name={name} onOpen={openFile} onLink={patch => void act({ action: 'linkPull', code: c.code, id: p.id, ...patch }, 'Linked')} />)}</tbody>
           </table></div>
         )}
       </section>

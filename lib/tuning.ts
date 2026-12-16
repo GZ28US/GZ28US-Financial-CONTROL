@@ -1,5 +1,7 @@
 // TUNING CONSOLE — regras puras (15/12/2026, Márcio: «um Tuning Console pro Heraldo… um compilado de recursos em uma área só»).
 // Nada aqui lê banco: que arquivo é mapa de fábrica, que revisão um nome carrega, que mapa estava em cada puxada.
+import { tuningSteps, nextStep, statusOf, tuningToday, type Crank, type TEntry } from './tuningStatus'
+
 export type TFile = { path: string; display: string; name: string; ext: 'hpt' | 'hpl'; at: string; build: number | null; stock: boolean; dead: boolean; rev: string | null }
 export type TPull = {
   id: string; build: number | null; pack: string | null; base: boolean; whp: number | null; wtq: number | null; bhp: number | null; loss: number | null
@@ -79,18 +81,25 @@ export type TDuty = { id: string; app: 'US' | 'BR'; text: string; priority: stri
 export type TCar = {
   code: string; name: string; rideId: string; app: 'US' | 'BR'; model: string; quote: boolean;
   priority: string; queuePos: number | null; hours: number; duties: TDuty[]
-  promised: string | null; readyOn: string | null; activeBuild: number | null; builds: TBuild[]; files: TFile[]; installed: string | null; pulls: TPull[]
+  /** a duty que carrega o status, a história dela e o que o app prevê */
+  dutyId: string; log: TEntry[]; promised: string | null; ownPromised: string | null; invoicePromised: string | null; crank: Crank; done: boolean
+  activeBuild: number | null; builds: TBuild[]; files: TFile[]; installed: string | null; pulls: TPull[]
   ready: { base: boolean; stock: boolean; build: boolean; sheet: boolean; map: boolean }
-  best: number | null
+  last: number | null; finalMapMissing: boolean
 }
 export type TBoard = { cars: TCar[] }
 
 export const PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, STANDBY: 5 }
 /** «· FILA DO DYNO: Nº», escrito na duty: a ordem dentro da mesma prioridade. */
 export const queueIn = (text: string): number | null => { const m = /FILA DO [^:]+:\s*(\d+)/i.exec(text); return m ? Number(m[1]) : null }
-export const dueOf = (c: TCar) => c.promised
+export const planOf = (c: TCar) => tuningSteps(c.log, c.promised, c.crank, tuningToday())
+/** O próximo prazo em aberto: base-tune, início ou entrega. */
+export const dueOf = (c: TCar) => c.done ? null : nextStep(planOf(c).steps)?.due ?? null
+// Voltou do reparo = na frente de todos (Márcio, 15/12/2026: «imediatamente à frente de qualquer outro status»); em reparo = não dá pra trabalhar, vai pro fim.
+const stateRank = (c: TCar) => { const s = statusOf(c.log)?.s; return s === 'BACK_FROM_REPAIR' ? 0 : s === 'IN_REPAIR' ? 2 : 1 }
+const since = (c: TCar) => statusOf(c.log)?.at || '9999'
 export function naturalOrder(a: TCar, b: TCar): number {
-  return (PRIORITY_RANK[a.priority] ?? 4) - (PRIORITY_RANK[b.priority] ?? 4)
+  return stateRank(a) - stateRank(b) || (PRIORITY_RANK[a.priority] ?? 4) - (PRIORITY_RANK[b.priority] ?? 4)
     || (a.queuePos ?? 9999) - (b.queuePos ?? 9999)
-    || (dueOf(a) || a.readyOn || '9999').localeCompare(dueOf(b) || b.readyOn || '9999') || a.code.localeCompare(b.code)
+    || (dueOf(a) || '9999').localeCompare(dueOf(b) || '9999') || since(a).localeCompare(since(b)) || a.code.localeCompare(b.code)
 }

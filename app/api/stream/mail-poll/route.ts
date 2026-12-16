@@ -115,6 +115,7 @@ async function run(force: boolean): Promise<NextResponse> {
   // TUNING CONSOLE (15/12/2026): liga cada puxada ao mapa e ao log, e põe o gráfico na pasta de trabalho
   let tuning: unknown = null
   try { const { runTuningRobot } = await import('@/lib/tuning.server'); tuning = await runTuningRobot() } catch (e) { console.error('[tuning]', e) }
+  try { const { autoTuningStatus } = await import('@/lib/tuning.server'); const st = await autoTuningStatus(); if (st.length) console.log('[tuning-status]', st.join(' | ')) } catch (e) { console.error('[tuning-status]', e) }
   if (tuning) console.log('[tuning]', JSON.stringify(tuning))
   let home: unknown = null
   try { const { runHomeRobot } = await import('@/lib/homeRobot.server'); home = await runHomeRobot(db) } catch (e) { console.error('[home-robot]', e) }

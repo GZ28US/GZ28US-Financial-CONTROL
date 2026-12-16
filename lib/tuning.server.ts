@@ -8,6 +8,8 @@ import { socialDb } from './social.server'
 import { readSetting, writeSetting } from './appSettings.server'
 import { dbxAccessToken, dbx, ROOTS, findFolderByCode, ensureSubfolders, sanitize } from './dropboxRides.server'
 import { buildDisplayLabel, buildFolderName, isBaselineName, packTargetBhp } from './utils'
+import { crankForecast, isMechanical, type FDuty, type FStaff } from './crankForecast'
+import { isHeraldoDuty, logOf, statusOf, sortLog, tuningToday } from './tuningStatus'
 import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, queueIn, SHEET_KEYS, PRIORITY_RANK, type TBoard, type TBuild, type TCar, type TDuty, type TFile, type TPull } from './tuning'
 
 export const HERALDO = { US: '1239f0ec-3864-4db4-b78d-645d6fdb5b82', BR: '80a54e38-4091-4e93-9dad-b2fe4750f21a' }
@@ -60,11 +62,12 @@ const isHeraldo = (d: any) => d.staff_id ? d.staff_id === HERALDO.US || d.staff_
 
 async function dutiesOf(db: SupabaseClient, app: 'US' | 'BR'): Promise<any[]> {
   const rows = await all((a, b) => db.from('invoice_duties')
-    .select('id, description, priority, staff_id, estimated_seconds, tuning_status, tuning_status_at, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
-    .eq('done', false).or('description.ilike.%calibr%,description.ilike.%tuning%,description.ilike.%tune%').order('id').range(a, b))
+    .select('id, description, priority, staff_id, estimated_seconds, done, tuning_log, tuning_promised, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, expected_conclusion_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
+    .or('done.eq.false,tuning_log.not.is.null').or('description.ilike.%calibr%,description.ilike.%tuning%,description.ilike.%tune%').order('id').range(a, b))
   const { data: staff } = await db.from('staff').select('id, name')
   const names = new Map((staff || []).map((s: any) => [s.id, String(s.name || '').split(' ')[0]]))
-  return rows.filter(d => IS_TUNE(String(d.description || '')) && US_CAR.test(String(d.invoices?.rides?.project_code || '')) && isHeraldo(d))
+  // concluída só entra com a história do status: é dela que sai o relatório de prazo
+  return rows.filter(d => (!d.done || statusOf(logOf(d.tuning_log))?.s === 'DONE') && IS_TUNE(String(d.description || '')) && US_CAR.test(String(d.invoices?.rides?.project_code || '')) && isHeraldo(d))
     .map(d => ({ ...d, app, owner: d.staff_id ? names.get(d.staff_id) || null : null }))
 }
 
@@ -114,6 +117,26 @@ function carLoss(pulls: { base: boolean; loss: number | null }[], builds: any[],
   return num(builds.find(b => b.build_no === buildNo)?.loss_pct) ?? pulls.find(p => p.base && p.loss != null)?.loss ?? pulls.find(p => p.loss != null)?.loss ?? null
 }
 
+/** Todas as duties abertas da oficina US + quem está aqui agora → a previsão do 1º crank de cada carro. */
+async function shop(us: SupabaseClient) {
+  const today = tuningToday()
+  const [rows, staffR, seasonR] = await Promise.all([
+    all((a, b) => us.from('invoice_duties').select('id, description, staff_id, priority, estimated_seconds, time_seconds, invoices!inner(is_quote, rides!inner(project_code))').eq('done', false).order('id').range(a, b)),
+    us.from('staff').select('id, name'),
+    us.from('seasons').select('staff_id, date_entry, date_conclusion, hours_per_day, days_per_week').lte('date_entry', today),
+  ])
+  if (staffR.error || seasonR.error) throw new Error((staffR.error || seasonR.error)!.message)
+  const staff = new Map<string, FStaff>((staffR.data || []).map((s: any) => {
+    const now = (seasonR.data || []).find((x: any) => x.staff_id === s.id && (!x.date_conclusion || x.date_conclusion >= today))
+    return [s.id, { name: String(s.name || '').split(' ')[0], active: !!now, hoursPerDay: num(now?.hours_per_day) || 8, daysPerWeek: num(now?.days_per_week) || 5 }]
+  }))
+  const duties: FDuty[] = rows.filter(d => !d.invoices.is_quote).map(d => ({
+    id: d.id, car: d.invoices.rides.project_code, text: String(d.description || ''), staff: d.staff_id, priority: String(d.priority || '4'),
+    est: num(d.estimated_seconds) ? Number(d.estimated_seconds) / 3600 : null, worked: (num(d.time_seconds) || 0) / 3600, heraldo: isHeraldoDuty(d.staff_id, d.description),
+  }))
+  return { duties, crank: crankForecast(duties, staff, today) }
+}
+
 export async function board(): Promise<TBoard> {
   const us = usDb()
   // SÓ O APP DO US (Márcio, 15/12/2026: «somente carros do app do US no TUNING CONSOLE»): duty no banco do BR não entra.
@@ -121,14 +144,19 @@ export async function board(): Promise<TBoard> {
   const groups = new Map<string, any[]>()
   for (const d of dUS) { const c = d.invoices.rides.project_code; groups.set(c, [...(groups.get(c) || []), d]) }
   const codes = [...groups.keys()]
-  const [perf, fileRows] = await Promise.all([
+  const [{ crank }, perf, fileRows] = await Promise.all([
+    shop(us),
     perfOf(codes),
     all((a, b) => us.from('tuning_files').select('path_lower, path_display, ext, ride_code, client_modified').in('ride_code', codes).order('path_lower').range(a, b)),
   ])
 
   const cars: TCar[] = codes.map(code => {
     const approved = groups.get(code)!.filter(d => !d.invoices.is_quote)
-    const ds = approved.length ? approved : groups.get(code)!
+    const pool = approved.length ? approved : groups.get(code)!
+    const openOnes = pool.filter(d => !d.done)
+    // calibração concluída só aparece se o carro não tem outra aberta: a mais recente
+    const ds = openOnes.length ? openOnes : [...pool].sort((a, b) => statusOf(logOf(b.tuning_log))!.at.localeCompare(statusOf(logOf(a.tuning_log))!.at)).slice(0, 1)
+    const lead = ds.find(d => logOf(d.tuning_log).length) || ds[0]
     const ride = ds[0].invoices.rides
     const files = filesOf(fileRows.filter(f => f.ride_code === code)).sort((a, b) => b.at.localeCompare(a.at))
     const bRows = perf.builds.filter(b => b.ride_code === code)
@@ -155,17 +183,20 @@ export async function board(): Promise<TBoard> {
     const installed = installedOf(files)
     const act = builds.find(b => b.no === active)
     const duties: TDuty[] = ds.map(d => ({ id: d.id, app: d.app, text: String(d.description), priority: String(d.priority || '4'), owner: d.owner, hours: Math.round((d.estimated_seconds || 0) / 360) / 10, invoice: d.invoices.invoice_code, quote: !!d.invoices.is_quote }))
-    const firstDate = (rows: any[]): string | null => rows.filter(d => !d.invoices.conclusion_date && d.invoices.delivery_date).map(d => String(d.invoices.delivery_date)).sort()[0] || null
-    const dones = pulls.filter(p => !p.base && p.whp != null && (active == null || p.build === active)).map(p => p.whp!)
+    // O PROMETIDO ao cliente: EXPECTED CONCLUSION da invoice (senão a DELIVERY DATE); a duty só carrega data quando a calibração tem outra.
+    const ownPromised: string | null = lead.tuning_promised || null, invoicePromised: string | null = lead.invoices.expected_conclusion_date || lead.invoices.delivery_date || null
+    const last = pulls.find(p => !p.base && p.whp != null && (active == null || p.build === active)) || null
+    const mapAt = files.find(f => f.path === installed)?.at, done = !openOnes.length
     return {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
       quote: !approved.length,
       priority: duties.map(d => d.priority).sort((a, b) => (PRIORITY_RANK[a] ?? 4) - (PRIORITY_RANK[b] ?? 4))[0], queuePos: duties.map(d => queueIn(d.text)).find(n => n != null) ?? null, hours: r2(duties.reduce((t, d) => t + d.hours, 0)), duties,
-      // Data da invoice = PROMETIDO ao cliente; carro PRONTO = o dia do status Ready-To-Tune na duty.
-      promised: firstDate(ds), readyOn: ds.filter(d => d.tuning_status === 'READY_TO_TUNE' && d.tuning_status_at).map(d => String(d.tuning_status_at)).sort()[0] || null,
+      dutyId: lead.id, log: logOf(lead.tuning_log), promised: ownPromised || invoicePromised, ownPromised, invoicePromised, crank: crank(code), done,
       activeBuild: active, builds, files, installed, pulls,
       ready: { base: baseNo != null, stock: !!stockPath, build: !!act, sheet: !!act?.sheet?.pcm_os, map: !!installed },
-      best: dones.length ? Math.max(...dones) : null,
+      last: last?.whp ?? null,
+      // terminou, e o mapa mais novo da pasta é de antes do dia da última puxada: o mapa final não foi salvo
+      finalMapMissing: done && !!last?.date && (!mapAt || mapAt.slice(0, 10) < last.date),
     }
   })
   cars.sort(naturalOrder)
@@ -313,6 +344,44 @@ export async function runTuningRobot(): Promise<{ linked: number; filed: number 
       if (patch.tune_path || patch.log_path) out.linked++
       if (Object.keys(patch).length) { const { error } = await db.from('dyno_pulls').update(patch).eq('id', p.id); if (error) console.error('[tuning] link', p.id, error.message) }
     }
+  }
+  return out
+}
+
+/** STATUS QUE O APP SABE SOZINHO (Márcio, 15/12/2026: «isso o app também tem condições de saber pelas duties dos outros»). Roda a cada 5 min e só ACRESCENTA:
+ *  sem status + BoneStock e Build Sheet prontos (e nenhum mapa ainda) → Ready for Base-Tune; base feita + mecânica toda concluída → Ready-To-Tune;
+ *  em reparo + duty concluída depois da parada e nada aberto → Back from Repair. */
+export async function autoTuningStatus(): Promise<string[]> {
+  const us = usDb(), out: string[] = []
+  const cars = (await board()).cars.filter(c => !c.done && !c.quote)
+  if (!cars.length) return out
+  const { duties } = await shop(us)
+  const etDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(iso))
+  const lastFinished = async (rideId: string): Promise<string | null> => {
+    const { data, error } = await us.from('invoice_duties').select('description, staff_id, work_ended_at, invoices!inner(ride_id, is_quote)').eq('done', true).eq('invoices.ride_id', rideId).not('work_ended_at', 'is', null).order('work_ended_at', { ascending: false }).limit(50)
+    if (error) throw new Error(error.message)
+    const d = (data || []).find((x: any) => !x.invoices.is_quote && isMechanical({ text: String(x.description || ''), heraldo: isHeraldoDuty(x.staff_id, x.description) }))
+    return d ? etDay(d.work_ended_at as string) : null
+  }
+  for (const c of cars) {
+    const now = statusOf(c.log)
+    const openWork = duties.some(d => d.car === c.code && !d.heraldo && isMechanical(d))
+    let add: { s: string; at: string } | null = null
+    if (!now) {
+      if (c.ready.stock && c.ready.sheet && !c.ready.map) {
+        const { data: sh } = await us.from('ride_build_sheets').select('created_at').eq('ride_code', c.code).eq('build_no', c.activeBuild!).maybeSingle()
+        const { data: f } = await us.from('tuning_files').select('server_modified').eq('path_lower', c.files.find(x => x.stock)!.path).maybeSingle()
+        const days = [sh?.created_at, f?.server_modified].filter(Boolean).map(x => etDay(String(x))).sort()
+        if (days.length === 2) add = { s: 'READY_FOR_BASE_TUNE', at: days[1] }
+      }
+    } else if (!openWork && (now.s === 'BASE_TUNE_DONE' || now.s === 'IN_REPAIR')) {
+      const end = await lastFinished(c.rideId)
+      if (end && now.s === 'BASE_TUNE_DONE') add = { s: 'READY_TO_TUNE', at: end > now.at ? end : now.at }
+      if (end && now.s === 'IN_REPAIR' && end >= now.at) add = { s: 'BACK_FROM_REPAIR', at: end }
+    }
+    if (!add) continue
+    const { error } = await us.from('invoice_duties').update({ tuning_log: sortLog([...c.log, add]) }).eq('id', c.dutyId).eq('done', false)
+    if (error) console.error('[tuning] status', c.code, error.message); else out.push(`${c.code} ${add.s} ${add.at}`)
   }
   return out
 }

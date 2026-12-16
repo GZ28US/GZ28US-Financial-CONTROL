@@ -7,6 +7,7 @@ import { selfCallHeaders } from '@/lib/apiAuth.server'
 import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { syncTuningFiles } from '@/lib/hpTuners.server'
 import { PRIORITY_RANK, SHEET_KEYS } from '@/lib/tuning'
+import { logOf, sortLog } from '@/lib/tuningStatus'
 import { board, ensureBaseline, addBuild, uploadLink, copyStockToRepo, fileLink, addPull, tokenOk, tuningToken, usDb, perfDb } from '@/lib/tuning.server'
 
 export const dynamic = 'force-dynamic'
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
   if (!w) return fail('unauthorized', 401)
   const b: any = await req.json().catch(() => ({}))
   const code = String(b.code || '')
-  const needsCar = !['fileLink', 'link', 'duty'].includes(b.action)
+  const needsCar = !['fileLink', 'link', 'status'].includes(b.action)
   if (needsCar && !CODE.test(code)) return fail('Bad car code')
   try {
     switch (b.action) {
@@ -51,11 +52,22 @@ export async function POST(req: NextRequest) {
         }
         return NextResponse.json({ ok: true })
       }
-      case 'duty': {
-        const app = b.app === 'BR' ? 'BR' : 'US'
-        const open = (await board()).cars.flatMap(c => c.duties).find(d => d.id === b.id && d.app === app)
-        if (!open) return fail('Duty not found', 404)
-        const { error } = await (app === 'US' ? usDb() : supabaseBRService()!).from('invoice_duties').update({ done: true, work_ended_at: new Date().toISOString() }).eq('id', open.id)
+      // o status da calibração mora na duty (tuning_log); o gatilho do banco acompanha o DONE dela
+      case 'status': {
+        const car = (await board()).cars.find(c => c.dutyId === b.id)
+        if (!car) return fail('Duty not found', 404)
+        const patch: Record<string, unknown> = {}
+        if ('log' in b) {
+          const log = sortLog(logOf(b.log))
+          if (!Array.isArray(b.log) || log.length !== b.log.length) return fail('Bad status or date')
+          patch.tuning_log = log.length ? log : null
+        }
+        if ('promised' in b) {
+          if (b.promised && !DAY.test(String(b.promised))) return fail('Bad date')
+          patch.tuning_promised = b.promised || null
+        }
+        if (!Object.keys(patch).length) return fail('Nothing to save')
+        const { error } = await usDb().from('invoice_duties').update(patch).eq('id', car.dutyId)
         if (error) throw new Error(error.message)
         return NextResponse.json({ ok: true })
       }
