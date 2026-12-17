@@ -9,6 +9,7 @@ import { readSetting, writeSetting } from './appSettings.server'
 import { dbxAccessToken, dbx, ROOTS, findFolderByCode, ensureSubfolders, sanitize } from './dropboxRides.server'
 import { buildDisplayLabel, buildFolderName, isBaselineName, packTargetBhp } from './utils'
 import { crankForecast, isMechanical, type FDuty, type FStaff } from './crankForecast'
+import { syncTuningFiles } from './hpTuners.server'
 import { isHeraldoDuty, logOf, statusOf, sortLog, tuningToday } from './tuningStatus'
 import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, queueIn, notesOf, SHEET_KEYS, PRIORITY_RANK, type TBoard, type TBuild, type TCar, type TDuty, type TFile, type TPull } from './tuning'
 
@@ -234,6 +235,30 @@ export async function addBuild(code: string, name: string): Promise<number> {
   const { error } = await db.from('ride_builds').insert({ ride_code: code, build_no: no, name })
   if (error) throw new Error(error.message)
   return no
+}
+
+/** RENOMEAR O BUILD (Márcio, 17/12/2026: «se eu clicar aqui, tenho que poder editar o nome do build»). O nome é o pack — dele sai a
+ *  meta em bhp. Leva junto a subpasta «HB Tuning/NN - Pack» no Dropbox e o pack das puxadas desse build que tinham o nome antigo. */
+export async function renameBuild(code: string, no: number, name: string): Promise<void> {
+  const db = perfDb(code)
+  const { data: builds, error: e0 } = await db.from('ride_builds').select('build_no, name').eq('ride_code', code)
+  if (e0) throw new Error(e0.message)
+  const b = builds?.find(x => x.build_no === no)
+  if (!b) throw new Error('Build not found')
+  if (isBaselineName(b.name) || isBaselineName(name)) throw new Error('The BoneStock build keeps its name')
+  if (b.name === name) return
+  const baseNo = builds?.find(x => isBaselineName(x.name))?.build_no ?? null
+  const { error } = await db.from('ride_builds').update({ name }).eq('ride_code', code).eq('build_no', no)
+  if (error) throw new Error(error.message)
+  await db.from('dyno_pulls').update({ pack: name }).eq('ride_code', code).eq('build_no', no).eq('pack', b.name)
+  // a pasta: se existir com o nome velho, passa a ter o novo (os mapas e logs vão junto)
+  const tok = await dbxAccessToken(), ride = await rideOf(code), root = ROOTS[code.startsWith('BR.') ? 'BR' : 'US']
+  const folder = await findFolderByCode(tok, root, code, ride.project_name || '')
+  if (folder) {
+    const from = `${root}/${folder}/HB Tuning/${buildFolderName(no, b.name, baseNo)}`, to = `${root}/${folder}/HB Tuning/${buildFolderName(no, name, baseNo)}`
+    if (from !== to) await dbx(tok, 'files/move_v2', { from_path: from, to_path: to, autorename: false })   // sem pasta velha = nada a mover
+    await syncTuningFiles(usDb())
+  }
 }
 
 async function rideOf(code: string): Promise<any> {

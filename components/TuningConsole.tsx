@@ -127,14 +127,14 @@ export default function TuningConsole({ token }: { token?: string }) {
         {rows.length === 0 && focus !== 'done' && <p className="text-lg text-gray-400 py-6">No car here — clear the filters to see the full list.</p>}
         {rows.map(c => (
           <div key={c.code} className={`rounded-2xl border ${open === c.code ? 'border-gray-500 bg-gray-900' : 'border-gray-800 bg-gray-900/70'}`}>
-            <Row c={c} pos={rank.get(c.code)!} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onPriority={p => void act({ action: 'priority', code: c.code, priority: p })} />
+            <Row c={c} pos={rank.get(c.code)!} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onPriority={p => void act({ action: 'priority', code: c.code, priority: p })} onRename={(no, name) => void act({ action: 'renameBuild', code: c.code, build: no, name }, 'Build renamed')} />
             {open === c.code && <Detail key={c.code} c={c} api={api} act={act} say={say} load={load} staff={!token} />}
           </div>
         ))}
         {doneRows.length > 0 && <h2 className="text-xl font-bold pt-6">DONE <span className="text-gray-400 text-sm font-normal">delivered calibrations, newest first</span></h2>}
         {doneRows.map(c => (
           <div key={c.code} className={`rounded-2xl border ${open === c.code ? 'border-gray-500 bg-gray-900' : 'border-gray-800 bg-gray-900/70'}`}>
-            <Row c={c} pos={null} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onPriority={() => {}} />
+            <Row c={c} pos={null} alerts={alerts.get(c.code)!} open={open === c.code} onOpen={() => setOpen(open === c.code ? null : c.code)} onPriority={() => {}} onRename={(no, name) => void act({ action: 'renameBuild', code: c.code, build: no, name }, 'Build renamed')} />
             {open === c.code && <Detail key={c.code} c={c} api={api} act={act} say={say} load={load} staff={!token} />}
           </div>
         ))}
@@ -150,7 +150,8 @@ const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['
 // «DODGE CHALLENGER» → «Dodge Challenger»; sigla curta ou com número/barra (R/T, SRT, 6.4) fica como está.
 const niceModel = (m: string) => m.split(' ').map(w => /^[A-Z]{4,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w).join(' ')
 
-function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: number | null; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void }) {
+function Row({ c, pos, alerts, open, onOpen, onPriority, onRename }: { c: TCar; pos: number | null; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void; onRename: (no: number, name: string) => void }) {
+  const [editing, setEditing] = useState(false)
   const { steps } = planOf(c), now = statusOf(c.log), next = c.done ? steps[2] : nextStep(steps), verdict = next ? stepVerdict(next) : null
   const act = c.builds.find(b => b.no === c.activeBuild)
   // META × ALCANÇADO (Márcio, 17/12/2026: «TARGET: XXXwhp/XXXbhp REACHED: XXXwhp/XXXbhp, target met + XX%»). O bhp alcançado sai da
@@ -165,12 +166,14 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
         <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos ?? '✓'}</span>
         {pos != null && <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>}
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[17.75rem_8rem_18rem_1fr] lg:gap-x-10 gap-x-4 gap-y-2 items-center">
+      <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen() } }} aria-expanded={open} className="cursor-pointer basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[17.75rem_8rem_18rem_1fr] lg:gap-x-10 gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           {/* O CARRO EM CIMA DO APELIDO (Márcio, 17/12/2026: «above it, write Dodge Challenger...»). Ano + marca + modelo + versão do ride. */}
           {c.model && <span className="block text-xs text-gray-400 truncate">{niceModel(c.model)}</span>}
           <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
-          <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
+          {/* O NOME DO BUILD SE EDITA AQUI (Márcio, 17/12/2026: «se eu clicar aqui, tenho que poder editar o nome do build»). Enter salva, Esc desiste. */}
+          {editing && act ? <input autoFocus defaultValue={act.name} onClick={e => e.stopPropagation()} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setEditing(false); if (e.key === 'Enter') { const v = e.currentTarget.value.trim(); setEditing(false); if (v && v !== act.name) onRename(act.no, v) } }} onBlur={e => { const v = e.currentTarget.value.trim(); setEditing(false); if (v && v !== act.name) onRename(act.no, v) }} className="block w-full rounded bg-gray-900 border border-gray-600 px-1 text-sm text-white" />
+            : <span onClick={e => { if (act && !act.base) { e.stopPropagation(); setEditing(true) } }} title={act && !act.base ? 'Click to rename the build' : undefined} className={`block text-sm text-gray-400 truncate ${act && !act.base ? 'hover:text-white hover:underline decoration-dotted' : ''}`}>{act?.name || c.model || '—'}</span>}
           {alerts.map(a => <span key={a.t} className={`inline-block mr-2 text-[11px] font-bold ${a.bad ? 'text-red-400' : 'text-amber-300'}`}>{a.t}</span>)}
         </span>
         {/* STATUS e PRAZO num quadro só, na ordem que ele ditou (Márcio, 17/12/2026): «DEADLINE Nov 26 / Done since Dec 2 / 6 days LATE» */}
@@ -202,7 +205,7 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
           <span className="block text-[10px] font-bold text-gray-500">NOTES</span>
           {c.notes.length ? c.notes.map((n, i) => <span key={i} className="block mb-1 last:mb-0"><span className="font-bold text-amber-300">{n.title}</span>{n.text && <span className="block text-gray-300 leading-snug">{n.text}</span>}</span>) : <span className="text-gray-600">—</span>}
         </span>
-      </button>
+      </div>
     </div>
   )
 }

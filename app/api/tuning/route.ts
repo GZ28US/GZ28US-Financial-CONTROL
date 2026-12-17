@@ -8,7 +8,7 @@ import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { syncTuningFiles } from '@/lib/hpTuners.server'
 import { PRIORITY_RANK, SHEET_KEYS, notesOf } from '@/lib/tuning'
 import { logOf, sortLog } from '@/lib/tuningStatus'
-import { board, ensureBaseline, addBuild, uploadLink, copyStockToRepo, fileLink, addPull, tokenOk, tuningToken, usDb, perfDb } from '@/lib/tuning.server'
+import { board, ensureBaseline, addBuild, uploadLink, copyStockToRepo, fileLink, addPull, renameBuild, tokenOk, tuningToken, usDb, perfDb } from '@/lib/tuning.server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -78,6 +78,12 @@ export async function POST(req: NextRequest) {
         if (!name) return fail('Name the pack (e.g. Z1250sc GoldenEye Pack)')
         await ensureBaseline(code)
         return NextResponse.json({ ok: true, build: await addBuild(code, name) })
+      }
+      case 'renameBuild': {
+        const name = String(b.name || '').trim().slice(0, 80), no = Number(b.build)
+        if (!name || !no) return fail('Name the pack (e.g. Z750 Swinger Pack)')
+        await renameBuild(code, no, name)
+        return NextResponse.json({ ok: true })
       }
       case 'sheet': {
         const key = String(b.key || ''), no = Number(b.build)
