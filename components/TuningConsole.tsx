@@ -181,7 +181,7 @@ function Row({ c, pos, alerts, open, onOpen, onPriority, onRename }: { c: TCar; 
         </span>
         {/* STATUS e PRAZO num quadro só, na ordem que ele ditou (Márcio, 17/12/2026): «DEADLINE Nov 26 / Done since Dec 2 / 6 days LATE» */}
         <span className="min-w-0 text-sm">
-          <span className="block"><span className="text-[10px] font-bold text-gray-500">{c.done ? 'DEADLINE' : next.key === 'shop' ? 'SHOP RELEASE DEADLINE' : 'HERALDO DEADLINE'} </span><span className="font-bold">{next.plan ? day(next.plan) : <span className="text-gray-400">not set</span>}</span></span>
+          <span className="block"><span className="text-[10px] font-bold text-gray-500">{c.done ? 'DEADLINE' : next.key === 'shop' ? 'SHOP RELEASE DEADLINE' : next.key === 'heraldo' ? 'HERALDO DEADLINE' : 'CLIENT DEADLINE'} </span><span className="font-bold">{next.plan ? day(next.plan) : <span className="text-gray-400">not set</span>}</span></span>
           <span className="block"><span className="font-bold text-base">{statusLabel(now?.s)}</span>{now && <span className="text-gray-400"> since {day(now.at)}</span>}</span>
           <span className={`block font-bold ${verdict.cls}`}>{verdict.text}</span>
           {!c.done && k.client.plan && k.client.state === 'late' && <span className="block text-xs font-bold text-red-400">CLIENT: {clockVerdict(k.client).text}</span>}

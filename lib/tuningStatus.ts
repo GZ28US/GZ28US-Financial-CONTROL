@@ -99,4 +99,5 @@ export function clockVerdict(c: TClock): { text: string; cls: string } {
   return { text: 'no deadline', cls: 'text-gray-400' }
 }
 /** O relógio que está correndo agora: a oficina até liberar, o Heraldo até entregar. */
-export const currentClock = (k: TClocks): TClock => k.done ? k.client : k.released ? k.heraldo : k.shop
+// sem prazo próprio (duty sem horas) vale a promessa ao cliente — o SpitFire, 17/12/2026: liberado, entrega no domingo, sem horas na duty
+export const currentClock = (k: TClocks): TClock => k.done ? k.client : k.released ? (k.heraldo.plan ? k.heraldo : k.client) : (k.shop.plan ? k.shop : k.client)
