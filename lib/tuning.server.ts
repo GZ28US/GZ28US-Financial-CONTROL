@@ -193,8 +193,9 @@ export async function board(): Promise<TBoard> {
     const duties: TDuty[] = ds.map(d => ({ id: d.id, app: d.app, text: String(d.description), priority: String(d.priority || '4'), owner: d.owner, hours: Math.round((d.estimated_seconds || 0) / 360) / 10, invoice: d.invoices.invoice_code, quote: !!d.invoices.is_quote }))
     // O PROMETIDO ao cliente: EXPECTED CONCLUSION da invoice (senão a DELIVERY DATE); a duty só carrega data quando a calibração tem outra.
     const ownPromised: string | null = lead.tuning_promised || null, invoicePromised: string | null = lead.invoices.expected_conclusion_date || lead.invoices.delivery_date || null
-    // REACHED = a MELHOR puxada do build em curso (a mesma que o placar DYNO estampa), não a última gravada
-    const last = pulls.filter(p => !p.base && p.whp != null && (active == null || p.build === active)).sort((a, b) => (b.whp ?? 0) - (a.whp ?? 0))[0] || null
+    // REACHED = a ÚLTIMA puxada do build em curso pela DATA DA PUXADA (o mapa entregue), não a última digitada nem a melhor de todas:
+    // o Swinger 1 fez 764 whp em 30/11 com falta de combustível e foi entregue limitado, 684 em 02/12. Mesma data = a gravada por último.
+    const last = pulls.filter(p => !p.base && p.whp != null && (active == null || p.build === active)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0] || null
     const mapAt = files.find(f => f.path === installed)?.at, done = !openOnes.length
     return {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
