@@ -218,14 +218,11 @@ function Row({ c, pos, alerts, open, onOpen, onPriority, onRename }: { c: TCar; 
 
 function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b: Record<string, unknown>, done?: string) => Promise<boolean>; say: (t: string) => void; load: () => Promise<void>; staff: boolean }) {
   const [busy, setBusy] = useState('')
-  const [calDay, setCalDay] = useState(today)   // só escolhe o dia que abre no Google; o console não guarda agenda
   const [bNo, setBNo] = useState<number | null>(c.activeBuild)
   const [pullOpen, setPullOpen] = useState(false)
-  const [over, setOver] = useState(false)
   const br = c.code.startsWith('BR.')
   const viewNo = c.builds.some(b => b.no === bNo) ? bNo : c.activeBuild
   const build = c.builds.find(b => b.no === viewNo) || null
-  const logs = c.files.filter(f => f.ext === 'hpl')
   const stock = c.files.find(f => f.stock)
   const pulls = c.pulls.filter(p => p.base || p.build === viewNo)
   const perf = `${br ? 'https://www.gz28br.com/ca' : BASE_PATH}/rides/${c.rideId}/performance`
@@ -251,7 +248,6 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
     setBusy('')
     await load()
   }
-  const gUrl = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `🏁 ${c.name} (${c.code}) — calibration`, dates: `${calDay.replace(/-/g, '')}/${addDays(calDay || today(), daysNeeded(c)).replace(/-/g, '')}`, details: [c.model, build?.name, c.promised ? `Promised: ${c.promised}` : ''].filter(Boolean).join('\n') })}`
 
   return (
     <div className="border-t border-gray-800 p-4 space-y-6">
@@ -260,51 +256,23 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
         <div className="mb-3"><TuningStatusField log={c.log} onChange={saveLog} title={c.duties.find(d => d.id === c.dutyId)?.text} /></div>
         <TuningTimeline log={c.log} promised={c.ownPromised} invoicePromised={c.invoicePromised} crank={c.crank} hours={c.hours} onLog={saveLog} onPromised={p => void act({ action: 'status', id: c.dutyId, promised: p }, 'Saved')} />
       </section>
+      {/* O QUE A OFICINA ENTREGA PRA LIBERAR O CARRO (Márcio, 17/12/2026: LOGS, CALENDAR e DUTIES saíram — «what's the point?»; os logs e a sequência de evolução ficam na pasta) */}
+      <section>
+        <H>TO RELEASE THE CAR — SHOP</H>
+        <ul className="space-y-2 text-sm">
+          <Check ok={c.ready.base} label="BoneStock build">{!c.ready.base && <button onClick={() => void act({ action: 'baseline', code: c.code }, 'BoneStock build created')} className={`${BTN} bg-green-800 hover:bg-green-700`}>CREATE</button>}</Check>
+          <Check ok={c.ready.stock} label="BoneStock file" sub={stock?.name}>
+            {stock ? <button onClick={() => void openFile(stock.path)} className={`${BTN} bg-gray-700 hover:bg-gray-600`}>DOWNLOAD</button>
+              : <label className={`${BTN} bg-green-800 hover:bg-green-700 cursor-pointer`}>UPLOAD<input type="file" accept=".hpt" hidden onChange={e => { void upload([...(e.target.files || [])], true); e.target.value = '' }} /></label>}
+          </Check>
+          <Check ok={c.ready.build} label="New build" sub={c.builds.find(b => b.no === c.activeBuild)?.name}>{!c.ready.build && <button onClick={() => { const n = prompt('Pack name (e.g. Z1250sc GoldenEye Pack):'); if (n?.trim()) void act({ action: 'build', code: c.code, name: n }, 'Build created') }} className={`${BTN} bg-green-800 hover:bg-green-700`}>CREATE</button>}</Check>
+          <Check ok={c.ready.sheet} label="Build sheet" sub={c.ready.sheet ? `PCM OS ${c.builds.find(b => b.no === c.activeBuild)?.sheet?.pcm_os}` : c.builds.find(b => b.no === c.activeBuild)?.sheet ? 'PCM OS is empty' : 'not filled'} />
+        </ul>
+      </section>
       <section>
         <H>NOTES</H>
         <NotesEditor notes={c.notes} onSave={n => void act({ action: 'status', id: c.dutyId, notes: n }, 'Saved')} />
       </section>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* OS LOGS (os mapas ficam com o Heraldo — 17/12/2026) */}
-        <section>
-          <H>LOGS</H>
-          <label onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void upload([...e.dataTransfer.files], false) }}
-            className={`block mt-3 rounded-xl border-2 border-dashed px-3 py-4 text-center text-sm cursor-pointer ${over ? 'border-white bg-gray-800' : 'border-gray-700 text-gray-400 hover:border-gray-500'}`}>
-            {busy || 'Drop a log (.hpl) here, or tap to pick it'}
-            <input type="file" accept=".hpl" multiple hidden disabled={!!busy} onChange={e => { void upload([...(e.target.files || [])], false); e.target.value = '' }} />
-          </label>
-        </section>
-
-        {/* QUANDO */}
-        <section>
-          <H>CALENDAR</H>
-          <p className="text-sm text-gray-300">
-            Planned work: <b>{c.hours ? `${c.hours} h (${daysNeeded(c)} day${daysNeeded(c) > 1 ? 's' : ''})` : 'no estimate'}</b>
-          </p>
-          <div className="flex gap-2 mt-3 flex-wrap items-center">
-            <input type="date" value={calDay} onChange={e => setCalDay(e.target.value)} aria-label="First day of the calibration" className={`${INPUT} !w-40`} />
-            {calDay && <a href={gUrl} target="_blank" rel="noreferrer" className={`${BTN} bg-blue-700 hover:bg-blue-600`}>📅 ADD TO GOOGLE CALENDAR</a>}
-          </div>
-          <H className="mt-5">DUTIES</H>
-          {c.duties.map(d => (
-            <p key={d.id} className="text-sm text-gray-200 mb-2">{d.text} <span className="text-gray-400">{d.invoice}{d.owner ? ` · ${d.owner}` : ''}</span></p>
-          ))}
-        </section>
-
-        {/* O QUE FALTA */}
-        <section>
-          <H>CHECKLIST</H>
-          <ul className="space-y-2 text-sm">
-            <Check ok={c.ready.base} label="BoneStock build">{!c.ready.base && <button onClick={() => void act({ action: 'baseline', code: c.code }, 'BoneStock build created')} className={`${BTN} bg-green-800 hover:bg-green-700`}>CREATE</button>}</Check>
-            <Check ok={c.ready.stock} label="BoneStock file" sub={stock?.name}>
-              {stock ? <button onClick={() => void openFile(stock.path)} className={`${BTN} bg-gray-700 hover:bg-gray-600`}>DOWNLOAD</button>
-                : <label className={`${BTN} bg-green-800 hover:bg-green-700 cursor-pointer`}>UPLOAD<input type="file" accept=".hpt" hidden onChange={e => { void upload([...(e.target.files || [])], true); e.target.value = '' }} /></label>}
-            </Check>
-            <Check ok={c.ready.build} label="New build" sub={c.builds.find(b => b.no === c.activeBuild)?.name}>{!c.ready.build && <button onClick={() => { const n = prompt('Pack name (e.g. Z1250sc GoldenEye Pack):'); if (n?.trim()) void act({ action: 'build', code: c.code, name: n }, 'Build created') }} className={`${BTN} bg-green-800 hover:bg-green-700`}>CREATE</button>}</Check>
-            <Check ok={c.ready.sheet} label="Build sheet" sub={c.ready.sheet ? `PCM OS ${c.builds.find(b => b.no === c.activeBuild)?.sheet?.pcm_os}` : c.builds.find(b => b.no === c.activeBuild)?.sheet ? 'PCM OS is empty' : 'not filled'} />
-          </ul>
-        </section>
-      </div>
 
       {c.builds.length > 0 && (
         <div className="flex gap-2 flex-wrap items-center">
@@ -322,17 +290,13 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
         {pullOpen && build && <AddPull c={c} build={build.no} needLoss={build.loss == null} api={api} say={say} onSaved={async () => { setPullOpen(false); say('Pull saved — the log is linked by itself'); await load() }} />}
         {pulls.length === 0 ? <p className="text-sm text-gray-400">No pull on this build yet.</p> : (
           <div className="overflow-x-auto"><table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-gray-500">{['DATE', 'WHP', 'BHP', 'WTQ', 'LOG', 'CHART', 'DYNO'].map(h => <th key={h} className="py-2 pr-4">{h}</th>)}</tr></thead>
-            <tbody>{pulls.map(p => <PullRow key={p.id} p={p} best={!p.base && p.whp != null && p.whp === Math.max(...pulls.filter(x => !x.base).map(x => x.whp || 0))} c={c} logs={logs} name={name} onOpen={openFile} onLink={patch => void act({ action: 'linkPull', code: c.code, id: p.id, ...patch }, 'Linked')} />)}</tbody>
+            <thead><tr className="text-left text-xs text-gray-500">{['DATE', 'WHP', 'BHP', 'WTQ', 'CHART', 'DYNO'].map(h => <th key={h} className="py-2 pr-4">{h}</th>)}</tr></thead>
+            <tbody>{pulls.map(p => <PullRow key={p.id} p={p} best={!p.base && p.whp != null && p.whp === Math.max(...pulls.filter(x => !x.base).map(x => x.whp || 0))} c={c} name={name} onOpen={openFile} onLink={patch => void act({ action: 'linkPull', code: c.code, id: p.id, ...patch }, 'Linked')} />)}</tbody>
           </table></div>
         )}
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section>
-          <H>BONESTOCK AND LOGS IN THE FOLDER</H>
-          <Files car={c.name} files={c.files.filter(f => (f.stock ? c.builds.find(b => b.no === viewNo)?.base : f.build === viewNo) || !build)} br={br} onOpen={openFile} />
-        </section>
+      <div>
         <section>
           <H>BUILD SHEET {build && <span className="text-gray-400 font-normal">{build.name}</span>}</H>
           {build ? <Sheet key={`${build.no}`} values={build.sheet} onSave={(key, value) => act({ action: 'sheet', code: c.code, build: build.no, key, value }, 'Saved')} /> : <p className="text-sm text-gray-400">Create the new build to fill its sheet.</p>}
@@ -373,45 +337,16 @@ const Check = ({ ok, label, sub, children }: { ok: boolean; label: string; sub?:
 )
 
 const HOW: Record<string, string> = { fixed: 'confirmed', 'log name': 'the log name says so', time: 'by the time of the pull', guess: 'best guess by date — tap to correct' }
-function PullRow({ p, best, c, logs, name, onOpen, onLink }: { p: TPull; best: boolean; c: TCar; logs: TFile[]; name: (p: string | null) => string | null; onOpen: (p: string) => void; onLink: (patch: Record<string, unknown>) => void }) {
-  const [edit, setEdit] = useState<'tune' | 'log' | null>(null)
-  const br = c.code.startsWith('BR.')
-  const cell = (kind: 'tune' | 'log', list: TFile[]) => {
-    const cur = kind === 'tune' ? p.tune : p.log
-    if (p.base) return kind === 'tune' && cur ? <button onClick={() => onOpen(cur)} className="text-purple-300 underline">BoneStock</button> : '—'
-    if (edit === kind) return <select autoFocus value={cur || ''} onBlur={() => setEdit(null)} onChange={e => { setEdit(null); onLink({ [kind]: e.target.value }) }} className={`${INPUT} min-w-56`}><option value="">— automatic —</option>{list.map(f => <option key={f.path} value={f.path}>{f.rev ? `${f.rev} — ` : ''}{short(f.name)} · {stamp(f.at, br)}</option>)}</select>
-    return <span className="flex items-center gap-2">
-      {cur ? <button onClick={() => onOpen(cur)} title={`${cur.split('/').pop()} — ${HOW[p.how || 'guess']}`} className={`font-bold underline max-w-56 truncate ${p.how === 'guess' ? 'text-amber-300' : 'text-blue-300'}`}>{p.how === 'guess' && kind === 'tune' ? '≈ ' : ''}{kind === 'tune' ? name(cur) : short(cur.split('/').pop()!)}</button> : <span className="text-gray-500">missing</span>}
-      <button onClick={() => setEdit(kind)} aria-label={`Change the ${kind === 'tune' ? 'map' : 'log'} of this pull`} className="text-gray-500 hover:text-white">✎</button>
-    </span>
-  }
+function PullRow({ p, best, c, name, onOpen, onLink }: { p: TPull; best: boolean; c: TCar; name: (p: string | null) => string | null; onOpen: (p: string) => void; onLink: (patch: Record<string, unknown>) => void }) {
   return (
     <tr className={`border-t border-gray-800 ${p.base ? 'text-purple-200' : ''}`}>
       <td className="py-2 pr-4 whitespace-nowrap">{p.date ? day(p.date) : p.base ? p.pack : '—'}{p.time && <span className="text-gray-400"> {p.time}</span>}</td>
       <td className="py-2 pr-4 font-bold whitespace-nowrap">{p.whp?.toFixed(1) ?? '—'}{best && ' 🏆'}</td>
       <td className="py-2 pr-4">{p.bhp?.toFixed(0) ?? '—'}</td><td className="py-2 pr-4">{p.wtq?.toFixed(0) ?? '—'}</td>
-      <td className="py-2 pr-4">{cell('log', logs)}</td>
       <td className="py-2 pr-4 whitespace-nowrap">{p.chart ? <a href={p.chart} target="_blank" rel="noreferrer" className="text-blue-300 underline">VIEW</a> : '—'}{p.chartFiled && <span title="Also saved in the working folder, next to the map"> 📁</span>}</td>
       <td className="py-2 pr-4 text-gray-400 whitespace-nowrap">{p.dyno || '—'}</td>
     </tr>
   )
-}
-
-function Files({ car, files, br, onOpen }: { car: string; files: TFile[]; br: boolean; onOpen: (p: string) => void }) {
-  const [all, setAll] = useState(false)
-  // «MOPAR 2024 RAM … US.037 - HellMonster HBT19» → «HBT19»: o que distingue um arquivo do outro é o fim do nome
-  const tail = (n: string) => { const i = n.toLowerCase().lastIndexOf(car.toLowerCase()), t = i >= 0 ? n.slice(i + car.length).trim() : ''; return t.length > 1 ? t : n }
-  if (!files.length) return <p className="text-sm text-gray-400">Nothing in the folder yet.</p>
-  return <>
-    <ul className="space-y-1.5 text-sm">{(all ? files : files.slice(0, 12)).map(f => {
-      return <li key={f.path} className={`flex items-baseline gap-2 ${f.dead ? 'opacity-50' : ''}`}>
-        <span className={`text-[10px] font-bold w-9 shrink-0 ${f.ext === 'hpt' ? 'text-green-400' : 'text-gray-500'}`}>{f.ext === 'hpt' ? 'STOCK' : 'LOG'}</span>
-        <button onClick={() => onOpen(f.path)} title={f.display} className="text-left truncate hover:underline flex-1 min-w-0">{tail(short(f.name))}</button>
-        <span className="text-xs text-gray-500 shrink-0">{stamp(f.at, br)}</span>
-      </li>
-    })}</ul>
-    {files.length > 12 && <button onClick={() => setAll(!all)} className="text-sm text-blue-400 underline mt-2">{all ? 'Show the latest 12' : `Show all ${files.length}`}</button>}
-  </>
 }
 
 function Sheet({ values, onSave }: { values: Record<string, string | null> | null; onSave: (k: string, v: string) => Promise<boolean> }) {

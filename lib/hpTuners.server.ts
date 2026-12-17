@@ -43,7 +43,8 @@ export async function syncTuningFiles(db: SupabaseClient, maxPages = 6) {
         if (/reset/.test(r.text)) { await writeSetting(key, null, 'hp-tuners-robot', 'cursor reset pelo Dropbox — relista'); cursor = undefined; continue }
         st.error = `${r.status} ${String(r.text).slice(0, 120)}`; break
       }
-      const rows = (r.data.entries || []).filter((e: any) => e['.tag'] === 'file' && (/\.hpl$/i.test(e.name) || (/\.hpt$/i.test(e.name) && isStock(e.path_display)))).map((e: any) => ({
+      // só o BoneStock (de fábrica) entra no índice: mapas, logs e a sequência de evolução ficam na pasta (Márcio, 17/12/2026)
+      const rows = (r.data.entries || []).filter((e: any) => e['.tag'] === 'file' && /\.hpt$/i.test(e.name) && isStock(e.path_display)).map((e: any) => ({
         path_lower: e.path_lower, path_display: e.path_display, root, ext: e.name.toLowerCase().endsWith('.hpt') ? 'hpt' : 'hpl',
         ride_code: (String(e.path_display).match(/\/((?:US|BR)\.\d{3})\s*-/) || [])[1] || null,
         client_modified: e.client_modified, server_modified: e.server_modified, size: e.size ?? null, seen_at: new Date().toISOString() }))

@@ -90,7 +90,7 @@ function pullOf(p: any): TPull & { raw: number | null } {
 
 function filesOf(rows: any[]): TFile[] {
   // OS MAPAS DO HERALDO NÃO SÃO DO APP (Márcio, 17/12/2026: «Heraldo will always keep the maps for himself, as a private intellectual property, ignore it, erase it from the app»). Só o BoneStock (fábrica) e os logs.
-  return rows.filter(f => f.ext !== 'hpt' || isStock(f.path_display)).map(f => {
+  return rows.filter(f => f.ext === 'hpt' && isStock(f.path_display)).map(f => {   // logs: «can stay in the folder, no need to be here» (17/12/2026)
     const name = String(f.path_display).split('/').pop()!
     return { path: f.path_lower, display: f.path_display, name, ext: f.ext, at: f.client_modified, build: folderNo(f.path_display), stock: f.ext === 'hpt' && isStock(f.path_display), dead: isDead(f.path_display), rev: revOf(name) }
   })
@@ -285,7 +285,7 @@ async function buildDir(tok: string, code: string, buildNo: number | null): Prom
 /** Link direto navegador → Dropbox (sem o teto de 4,5 MB da Vercel — log de estrada passa disso). */
 export async function uploadLink(code: string, buildNo: number | null, filename: string, stock: boolean, savedAt: number | null): Promise<{ url: string; path: string }> {
   const ext = (filename.split('.').pop() || '').toLowerCase()
-  if (stock ? ext !== 'hpt' : ext !== 'hpl') throw new Error(stock ? 'The BoneStock file must be a .hpt' : 'Only logs (.hpl) — the maps stay with Heraldo')
+  if (!stock || ext !== 'hpt') throw new Error('Only the BoneStock file (.hpt) goes through the app — maps and logs stay in the folder')
   if (!stock && buildNo == null) throw new Error('Create the new build first')
   const tok = await dbxAccessToken()
   const dir = await buildDir(tok, code, stock ? null : buildNo)
