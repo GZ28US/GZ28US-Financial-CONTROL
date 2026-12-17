@@ -169,11 +169,12 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
           {alerts.map(a => <span key={a.t} className={`inline-block mr-2 text-[11px] font-bold ${a.bad ? 'text-red-400' : 'text-amber-300'}`}>{a.t}</span>)}
         </span>
-        {/* STATUS e PRAZO num quadro só (Márcio, 17/12/2026: «these 2 frames could be merged in only one») */}
-        <Cell label="STATUS" wrap>{statusLabel(now?.s)}{now && <span className="text-xs text-gray-400 font-normal"> · since {day(now.at)}</span>}
-          {next && verdict && <span className="block text-xs font-normal"><span className="text-gray-400">{next.label} deadline </span><span className="font-bold text-white">{next.due ? day(next.due) : 'not set'}</span>
-            <span className={`block ${verdict.cls}`}>{verdict.text}{next.real ? ` · finished ${day(next.real)}` : ''}</span></span>}
-        </Cell>
+        {/* STATUS e PRAZO num quadro só, na ordem que ele ditou (Márcio, 17/12/2026): «DEADLINE Nov 26 / Done since Dec 2 / 6 days LATE» */}
+        <span className="min-w-0 text-sm">
+          <span className="block"><span className="text-[10px] font-bold text-gray-500">{next && !c.done ? `${next.label} DEADLINE` : 'DEADLINE'} </span><span className="font-bold">{next?.due ? day(next.due) : <span className="text-gray-400">not set</span>}</span></span>
+          <span className="block"><span className="font-bold text-base">{statusLabel(now?.s)}</span>{now && <span className="text-gray-400"> since {day(now.at)}</span>}</span>
+          {verdict && <span className={`block font-bold ${verdict.cls}`}>{verdict.text}</span>}
+        </span>
         <Cell label="LAST MAP IN THE FOLDER">{inst ? <span title={inst.name}>{inst.rev || <span className="text-sm truncate block">{short(inst.name)}</span>}</span> : <span className="text-gray-500">none yet</span>}</Cell>
         <span className="min-w-0 text-xs tabular-nums">
           <span className="grid grid-cols-[auto_1fr] gap-x-2 items-baseline">
