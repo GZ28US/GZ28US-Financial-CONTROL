@@ -104,7 +104,7 @@ async function perfOf(codes: string[]): Promise<Perf> {
   for (const [db, list] of [[usDb(), codes.filter(c => !c.startsWith('BR.'))], [supabaseBRService(), codes.filter(c => c.startsWith('BR.'))]] as [SupabaseClient | null, string[]][]) {
     if (!db || !list.length) continue
     const [b, s, p] = await Promise.all([
-      db.from('ride_builds').select('ride_code, build_no, name, loss_pct').in('ride_code', list).order('build_no'),
+      db.from('ride_builds').select('ride_code, build_no, name, loss_pct, created_at').in('ride_code', list).order('build_no'),
       db.from('ride_build_sheets').select('*').in('ride_code', list),
       all((x, y) => db.from('dyno_pulls').select('*').in('ride_code', list).order('created_at', { ascending: false }).order('id').range(x, y)),
     ])
@@ -166,7 +166,11 @@ export async function board(): Promise<TBoard> {
     const bRows = perf.builds.filter(b => b.ride_code === code)
     const baseNo: number | null = bRows.find(b => isBaselineName(b.name))?.build_no ?? null
     const packs = bRows.filter(b => !isBaselineName(b.name))
-    const active: number | null = packs[packs.length - 1]?.build_no ?? null
+    // O BUILD EM CURSO = o de puxada mais recente (data da puxada); build sem puxada vale pela data em que nasceu. O maior número
+    // não serve: o Poltergeist ganhou os builds 2–5 (Z900…Z1150, puxadas de 05/06) num import de 12/12, e o atual é o 1 (Z1200sc, 06/08).
+    const carPulls = perf.pulls.filter(p => p.ride_code === code && !isBaselineName(p.pack))
+    const whenOf = (b: any) => carPulls.filter(p => p.build_no === b.build_no).map(p => String(p.pull_date || p.created_at || '').slice(0, 10)).sort().pop() || String(b.created_at || '').slice(0, 10)
+    const active: number | null = [...packs].sort((a, b) => whenOf(a).localeCompare(whenOf(b)) || a.build_no - b.build_no).pop()?.build_no ?? null
     // pasta «NN - …» → o build do mesmo rótulo; arquivo solto ou pasta que o app não conhece → o build em curso
     const byLabel = new Map<number, number>(bRows.map(b => [isBaselineName(b.name) ? 0 : baseNo != null && baseNo < b.build_no ? b.build_no - 1 : b.build_no, b.build_no]))
     for (const f of files) f.build = f.stock ? baseNo : (f.build ? byLabel.get(f.build) : null) ?? active
@@ -189,7 +193,8 @@ export async function board(): Promise<TBoard> {
     const duties: TDuty[] = ds.map(d => ({ id: d.id, app: d.app, text: String(d.description), priority: String(d.priority || '4'), owner: d.owner, hours: Math.round((d.estimated_seconds || 0) / 360) / 10, invoice: d.invoices.invoice_code, quote: !!d.invoices.is_quote }))
     // O PROMETIDO ao cliente: EXPECTED CONCLUSION da invoice (senão a DELIVERY DATE); a duty só carrega data quando a calibração tem outra.
     const ownPromised: string | null = lead.tuning_promised || null, invoicePromised: string | null = lead.invoices.expected_conclusion_date || lead.invoices.delivery_date || null
-    const last = pulls.find(p => !p.base && p.whp != null && (active == null || p.build === active)) || null
+    // REACHED = a MELHOR puxada do build em curso (a mesma que o placar DYNO estampa), não a última gravada
+    const last = pulls.filter(p => !p.base && p.whp != null && (active == null || p.build === active)).sort((a, b) => (b.whp ?? 0) - (a.whp ?? 0))[0] || null
     const mapAt = files.find(f => f.path === installed)?.at, done = !openOnes.length
     return {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
