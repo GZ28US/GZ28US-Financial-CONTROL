@@ -86,7 +86,11 @@ export type TCar = {
   activeBuild: number | null; builds: TBuild[]; files: TFile[]; installed: string | null; pulls: TPull[]
   ready: { base: boolean; stock: boolean; build: boolean; sheet: boolean; map: boolean }
   last: number | null; finalMapMissing: boolean
+  /** APONTAMENTOS da calibração (17/12/2026): moram na duty, invoice_duties.tuning_notes */
+  notes: TNote[]
 }
+export type TNote = { title: string; text: string; at: string | null }
+export const notesOf = (v: unknown): TNote[] => Array.isArray(v) ? v.filter(n => n && typeof n === 'object' && String((n as TNote).title || (n as TNote).text || '').trim()).map(n => ({ title: String((n as TNote).title || '').trim().slice(0, 80), text: String((n as TNote).text || '').trim().slice(0, 600), at: /^\d{4}-\d{2}-\d{2}$/.test(String((n as TNote).at)) ? String((n as TNote).at) : null })) : []
 export type TBoard = { cars: TCar[] }
 
 export const PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, STANDBY: 5 }

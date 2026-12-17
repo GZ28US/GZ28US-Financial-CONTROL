@@ -6,7 +6,7 @@ import { requireUserRole, requireStaff } from '@/lib/auth.server'
 import { selfCallHeaders } from '@/lib/apiAuth.server'
 import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { syncTuningFiles } from '@/lib/hpTuners.server'
-import { PRIORITY_RANK, SHEET_KEYS } from '@/lib/tuning'
+import { PRIORITY_RANK, SHEET_KEYS, notesOf } from '@/lib/tuning'
 import { logOf, sortLog } from '@/lib/tuningStatus'
 import { board, ensureBaseline, addBuild, uploadLink, copyStockToRepo, fileLink, addPull, tokenOk, tuningToken, usDb, perfDb } from '@/lib/tuning.server'
 
@@ -66,6 +66,7 @@ export async function POST(req: NextRequest) {
           if (b.promised && !DAY.test(String(b.promised))) return fail('Bad date')
           patch.tuning_promised = b.promised || null
         }
+        if ('notes' in b) { const n = notesOf(b.notes); patch.tuning_notes = n.length ? n : null }
         if (!Object.keys(patch).length) return fail('Nothing to save')
         const { error } = await usDb().from('invoice_duties').update(patch).eq('id', car.dutyId)
         if (error) throw new Error(error.message)

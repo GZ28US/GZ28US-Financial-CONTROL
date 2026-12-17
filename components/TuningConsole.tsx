@@ -7,7 +7,7 @@ import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import TuningStatusField, { TuningTimeline } from '@/components/TuningStatusField'
 import { nextStep, statusLabel, statusOf, stepVerdict, type TEntry } from '@/lib/tuningStatus'
-import { SHEET_KEYS, dueOf, naturalOrder, planOf, type TBoard, type TCar, type TFile, type TPull } from '@/lib/tuning'
+import { SHEET_KEYS, dueOf, naturalOrder, planOf, type TBoard, type TCar, type TNote, type TFile, type TPull } from '@/lib/tuning'
 
 type Api = (body: Record<string, unknown>) => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
 type Order = 'priority' | 'deadline'
@@ -165,7 +165,7 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
         <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos ?? '✓'}</span>
         {pos != null && <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>}
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.7fr_2fr_1.8fr] gap-x-4 gap-y-2 items-center">
+      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.6fr_1.3fr_2fr_1.8fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           {/* O CARRO EM CIMA DO APELIDO (Márcio, 17/12/2026: «above it, write Dodge Challenger...»). Ano + marca + modelo + versão do ride. */}
           {c.model && <span className="block text-xs text-gray-400 truncate">{niceModel(c.model)}</span>}
@@ -178,6 +178,11 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
           <span className="block"><span className="text-[10px] font-bold text-gray-500">{next && !c.done ? `${next.label} DEADLINE` : 'DEADLINE'} </span><span className="font-bold">{next?.due ? day(next.due) : <span className="text-gray-400">not set</span>}</span></span>
           <span className="block"><span className="font-bold text-base">{statusLabel(now?.s)}</span>{now && <span className="text-gray-400"> since {day(now.at)}</span>}</span>
           {verdict && <span className={`block font-bold ${verdict.cls}`}>{verdict.text}</span>}
+        </span>
+        {/* NOTES = APONTAMENTOS da calibração (Márcio, 17/12/2026), invoice_duties.tuning_notes; edita-se no detalhe do carro. */}
+        <span className="min-w-0 text-xs">
+          <span className="block text-[10px] font-bold text-gray-500">NOTES</span>
+          {c.notes.length ? c.notes.map((n, i) => <span key={i} className="block mb-1 last:mb-0"><span className="font-bold text-amber-300">{n.title}</span>{n.text && <span className="block text-gray-300 leading-snug">{n.text}</span>}</span>) : <span className="text-gray-600">—</span>}
         </span>
         {/* LAST MAP IN THE FOLDER saiu da linha do carro (Márcio, 17/12/2026: «remove it»); o mapa continua no detalhe. */}
         <span className="min-w-0 text-xs tabular-nums">
@@ -246,6 +251,10 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
         <H>STATUS AND DEADLINES</H>
         <div className="mb-3"><TuningStatusField log={c.log} onChange={saveLog} title={c.duties.find(d => d.id === c.dutyId)?.text} /></div>
         <TuningTimeline log={c.log} promised={c.ownPromised} invoicePromised={c.invoicePromised} crank={c.crank} onLog={saveLog} onPromised={p => void act({ action: 'status', id: c.dutyId, promised: p }, 'Saved')} />
+      </section>
+      <section>
+        <H>NOTES</H>
+        <NotesEditor notes={c.notes} onSave={n => void act({ action: 'status', id: c.dutyId, notes: n }, 'Saved')} />
       </section>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* O MAPA */}
@@ -328,6 +337,31 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
           <H>BUILD SHEET {build && <span className="text-gray-400 font-normal">{build.name}</span>}</H>
           {build ? <Sheet key={`${build.no}`} values={build.sheet} onSave={(key, value) => act({ action: 'sheet', code: c.code, build: build.no, key, value }, 'Saved')} /> : <p className="text-sm text-gray-400">Create the new build to fill its sheet.</p>}
         </section>
+      </div>
+    </div>
+  )
+}
+
+// APONTAMENTOS: título curto + o que aconteceu; cada um com a data. Salva a lista inteira na duty.
+function NotesEditor({ notes, onSave }: { notes: TNote[]; onSave: (n: TNote[]) => void }) {
+  const [list, setList] = useState<TNote[]>(notes)
+  const dirty = JSON.stringify(list) !== JSON.stringify(notes)
+  const set = (i: number, k: keyof TNote, v: string) => setList(l => l.map((n, j) => j === i ? { ...n, [k]: v || (k === 'at' ? null : '') } : n))
+  return (
+    <div className="space-y-2">
+      {list.map((n, i) => (
+        <div key={i} className="grid grid-cols-1 lg:grid-cols-[1fr_9rem_auto] gap-2 items-start">
+          <span className="space-y-1">
+            <input value={n.title} onChange={e => set(i, 'title', e.target.value)} placeholder="Title (e.g. Needs a bigger pulley)" className="w-full rounded bg-gray-900 border border-gray-700 px-2 py-1 text-sm font-bold" />
+            <textarea value={n.text} onChange={e => set(i, 'text', e.target.value)} rows={2} placeholder="What happened" className="w-full rounded bg-gray-900 border border-gray-700 px-2 py-1 text-sm" />
+          </span>
+          <input type="date" value={n.at || ''} onChange={e => set(i, 'at', e.target.value)} className="rounded bg-gray-900 border border-gray-700 px-2 py-1 text-sm" />
+          <button onClick={() => setList(l => l.filter((_, j) => j !== i))} className="text-xs text-red-400 hover:underline px-2 py-1">remove</button>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <button onClick={() => setList(l => [...l, { title: '', text: '', at: today() }])} className="rounded-lg bg-gray-800 hover:bg-gray-700 px-3 py-1 text-xs font-bold">+ NOTE</button>
+        {dirty && <button onClick={() => onSave(list)} className="rounded-lg bg-white text-black px-3 py-1 text-xs font-bold">SAVE NOTES</button>}
       </div>
     </div>
   )

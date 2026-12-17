@@ -10,7 +10,7 @@ import { dbxAccessToken, dbx, ROOTS, findFolderByCode, ensureSubfolders, sanitiz
 import { buildDisplayLabel, buildFolderName, isBaselineName, packTargetBhp } from './utils'
 import { crankForecast, isMechanical, type FDuty, type FStaff } from './crankForecast'
 import { isHeraldoDuty, logOf, statusOf, sortLog, tuningToday } from './tuningStatus'
-import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, queueIn, SHEET_KEYS, PRIORITY_RANK, type TBoard, type TBuild, type TCar, type TDuty, type TFile, type TPull } from './tuning'
+import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, queueIn, notesOf, SHEET_KEYS, PRIORITY_RANK, type TBoard, type TBuild, type TCar, type TDuty, type TFile, type TPull } from './tuning'
 
 export const HERALDO = { US: '1239f0ec-3864-4db4-b78d-645d6fdb5b82', BR: '80a54e38-4091-4e93-9dad-b2fe4750f21a' }
 const KGFM_TO_LBFT = 9.80665 / 1.3558179
@@ -63,7 +63,7 @@ const isHeraldo = (d: any) => d.staff_id ? d.staff_id === HERALDO.US || d.staff_
 
 async function dutiesOf(db: SupabaseClient, app: 'US' | 'BR'): Promise<any[]> {
   const rows = await all((a, b) => db.from('invoice_duties')
-    .select('id, description, priority, staff_id, estimated_seconds, done, tuning_log, tuning_promised, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, expected_conclusion_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
+    .select('id, description, priority, staff_id, estimated_seconds, done, tuning_log, tuning_promised, tuning_notes, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, expected_conclusion_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
     .or('done.eq.false,tuning_log.not.is.null').or('description.ilike.%calibr%,description.ilike.%tuning%,description.ilike.%tune%').order('id').range(a, b))
   const { data: staff } = await db.from('staff').select('id, name')
   const names = new Map((staff || []).map((s: any) => [s.id, String(s.name || '').split(' ')[0]]))
@@ -194,6 +194,7 @@ export async function board(): Promise<TBoard> {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
       quote: !approved.length,
       priority: duties.map(d => d.priority).sort((a, b) => (PRIORITY_RANK[a] ?? 4) - (PRIORITY_RANK[b] ?? 4))[0], queuePos: duties.map(d => queueIn(d.text)).find(n => n != null) ?? null, hours: r2(duties.reduce((t, d) => t + d.hours, 0)), duties,
+      notes: notesOf(lead.tuning_notes),
       dutyId: lead.id, log: logOf(lead.tuning_log), promised: ownPromised || invoicePromised, ownPromised, invoicePromised, crank: crank(code), done,
       activeBuild: active, builds, files, installed, pulls,
       ready: { base: baseNo != null, stock: !!stockPath, build: !!act, sheet: !!act?.sheet?.pcm_os, map: !!installed },
