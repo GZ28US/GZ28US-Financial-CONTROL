@@ -25,7 +25,9 @@ const zonaDoCodigo = (c: string): 'US' | 'BR' => (/^(BR|GM)\./i.test(c) ? 'BR' :
 // A PASSADA É DE QUEM A GRAVOU (Márcio, 10/10/2026: «if the pulls were recorded in the BR app, they're BR's!»). O filtro
 // US/BR olha a ORIGEM da passada (dyno_pulls.origin), não o código do carro — que nunca muda. Um carro pode aparecer nos
 // dois filtros, com a melhor passada que cada casa fez nele; em ALL vale a melhor de todas.
-const originOf = (o: string | null | undefined): 'US' | 'BR' => (String(o || '').toUpperCase() === 'BR' ? 'BR' : 'US')
+// 17/12/2026 (Márcio): «whats defines if the car is shown in BR or US is not where it was tested, is in wich app the pull is in».
+// A lista US = puxadas gravadas no app do US (o Swinger 1, medido no BR, é US); a lista BR = puxadas gravadas no app do BR.
+const appOf = (p: { app?: 'US' | 'BR' }): 'US' | 'BR' => p.app ?? 'US'
 
 // ── O DIALETO DA CASA É O DO APP DO US ───────────────────────────────────────
 // A tela de dyno do ride US fala UMA língua: potência corrigida STD, torque em lb·ft,
@@ -50,6 +52,8 @@ type DynoPull = {
   // honestidade — diz que aquele número não é o que a folha imprimiu, é o que a
   // conversão fez com ele.
   foreign?: boolean
+  // `app` também não vem do banco: é QUAL BANCO guardava a puxada — o que decide a lista US ou BR (17/12/2026).
+  app?: 'US' | 'BR'
 }
 
 // CÓPIA DELIBERADA, palavra por palavra, da tela de dyno do ride US
@@ -156,7 +160,7 @@ export default function PerformancePage() {
       setErr(null)
       setNamesWarn(null)
       setUnranked([])
-      // dyno_pulls mora SÓ no banco do US — as passadas dos carros BR estão aqui também.
+      // DOIS BANCOS (17/12/2026): as puxadas do app do US aqui, as do app do BR pela rota do servidor (chave de serviço do BR).
       // loss_pct e correction_factor continuam no select mesmo sem coluna de fator na
       // tela: sem eles a passada BR não se converte. document_url é a FOLHA — a prova do
       // número, e a única saída pra quem quiser conferir uma linha sem fator declarado.
@@ -164,18 +168,24 @@ export default function PerformancePage() {
         .from('dyno_pulls')
         .select('id, ride_code, build_no, pack, whp, wnm, loss_pct, correction_factor, bhp, bnm, pull_date, dyno, origin, document_url')
       if (error) throw new Error(error.message)
-      setTotalPulls((raw || []).length)
+      const brRes = await fetch(`${BASE_PATH}/api/br-mirror/br-dyno`, { headers: await sessionHeaders() }).then(r => r.json()).catch(() => null)
+      if (!brRes?.ok) setNamesWarn(`BR app pulls couldn't be read — ${brRes?.error || 'no answer from the app server'}. Only the US list is complete.`)
+      const tagged = [
+        ...((raw || []) as DynoPull[]).map((p) => ({ ...p, app: 'US' as const })),
+        ...((brRes?.ok ? brRes.pulls : []) as DynoPull[]).map((p) => ({ ...p, app: 'BR' as const })),
+      ]
+      setTotalPulls(tagged.length)
 
       // A linha de base não é conquista: BoneStock/Stock/Prediction dizem de onde o
       // carro PARTIU, não onde ele chegou — fora do ranking.
-      const pulls = ((raw || []) as DynoPull[])
+      const pulls = tagged
         .filter((p) => p.ride_code && !isBaselineName(p.pack))
         .map(toLocalDialect)
 
       const codes = [...new Set(pulls.map((p) => String(p.ride_code)))]
       // SÉRIES (27/set/2026): SC/WV/PO/US.QT moram no app US como o US.### — só BR/GM são do BR.
       const usCodes = codes.filter((c) => zonaDoCodigo(c) === 'US')
-      const brCodes = codes.filter((c) => c.startsWith('BR.'))
+      const brCodes = codes.filter((c) => zonaDoCodigo(c) === 'BR')
 
       // O apelido do carro exige os DOIS bancos: o app US só guarda rides US. Os do BR
       // vêm pela rota do servidor (chave de serviço do BR). Se a leitura falhar, a
@@ -243,7 +253,7 @@ export default function PerformancePage() {
   const pick = (sc: Scope) => {
     const m = new Map<string, Entry>()
     for (const e of entries) {
-      if (sc !== 'ALL' && originOf(e.pull.origin) !== sc) continue
+      if (sc !== 'ALL' && appOf(e.pull) !== sc) continue
       const cur = m.get(e.code)
       if (cur && (cur.pull.bhp ?? 0) >= (e.pull.bhp ?? 0)) continue
       m.set(e.code, e)
@@ -266,7 +276,7 @@ export default function PerformancePage() {
   // fora do escopo está contando o que o leitor não pode ver.
   const noCf = shown.filter((e) => e.pull.correction_factor == null).length
   const assumedCf = shown.filter((e) => e.pull.correction_factor == null && e.pull.origin === 'BR').length
-  const unrankedShown = unranked.filter((c) => scope === 'ALL' || c.startsWith(`${scope}.`))
+  const unrankedShown = unranked.filter((c) => scope === 'ALL' || zonaDoCodigo(c) === scope)
   // Quantas linhas na tela não são leitura direta, e sim conversão feita aqui na entrada.
   const foreignShown = shown.filter((e) => e.pull.foreign).length
 
@@ -452,7 +462,7 @@ export default function PerformancePage() {
                   60% das linhas seria mentira; o selo 🇧🇷 e esta linha dizem a verdade. */}
               {foreignShown > 0 && (
                 <p className="text-xs text-gray-500 mt-1">
-                  A US car reads here exactly as on its own dyno page in this app. The {foreignShown} 🇧🇷 {foreignShown === 1 ? 'row was' : 'rows were'} recorded in the BR app and converted on the way in — that car reads differently over there, on the BR ruler.
+                  US list = pulls stored in the US app · BR list = pulls stored in the BR app. The {foreignShown} 🇧🇷 {foreignShown === 1 ? 'row was' : 'rows were'} measured on a Brazilian dyno and converted here to STD (SAE × 1.04) with torque in lb·ft — the BR app shows them in SAE.
                 </p>
               )}
               {/* O placar não esconde o que não sabe: quantas linhas vieram de folha
