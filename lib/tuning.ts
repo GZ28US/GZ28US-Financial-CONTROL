@@ -83,9 +83,9 @@ export type TCar = {
   priority: string; queuePos: number | null; hours: number; duties: TDuty[]
   /** a duty que carrega o status, a história dela e o que o app prevê */
   dutyId: string; log: TEntry[]; promised: string | null; ownPromised: string | null; invoicePromised: string | null; crank: Crank; done: boolean
-  activeBuild: number | null; builds: TBuild[]; files: TFile[]; installed: string | null; pulls: TPull[]
-  ready: { base: boolean; stock: boolean; build: boolean; sheet: boolean; map: boolean }
-  last: number | null; finalMapMissing: boolean
+  activeBuild: number | null; builds: TBuild[]; files: TFile[]; pulls: TPull[]
+  ready: { base: boolean; stock: boolean; build: boolean; sheet: boolean }
+  last: number | null
   /** APONTAMENTOS da calibração (17/12/2026): moram na duty, invoice_duties.tuning_notes */
   notes: TNote[]
 }

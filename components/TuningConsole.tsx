@@ -147,7 +147,7 @@ export default function TuningConsole({ token }: { token?: string }) {
   )
 }
 
-const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['stock', 'BoneStock file'], ['build', 'New build'], ['sheet', 'Build sheet with PCM OS'], ['map', 'Current map']]
+const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['stock', 'BoneStock file'], ['build', 'New build'], ['sheet', 'Build sheet with PCM OS']]
 
 // «DODGE CHALLENGER» → «Dodge Challenger»; sigla curta ou com número/barra (R/T, SRT, 6.4) fica como está.
 const niceModel = (m: string) => m.split(' ').map(w => /^[A-Z]{4,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w).join(' ')
@@ -225,8 +225,7 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
   const br = c.code.startsWith('BR.')
   const viewNo = c.builds.some(b => b.no === bNo) ? bNo : c.activeBuild
   const build = c.builds.find(b => b.no === viewNo) || null
-  const inst = c.files.find(f => f.path === c.installed)
-  const maps = c.files.filter(f => f.ext === 'hpt' && !f.stock), logs = c.files.filter(f => f.ext === 'hpl')
+  const logs = c.files.filter(f => f.ext === 'hpl')
   const stock = c.files.find(f => f.stock)
   const pulls = c.pulls.filter(p => p.base || p.build === viewNo)
   const perf = `${br ? 'https://www.gz28br.com/ca' : BASE_PATH}/rides/${c.rideId}/performance`
@@ -266,20 +265,13 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
         <NotesEditor notes={c.notes} onSave={n => void act({ action: 'status', id: c.dutyId, notes: n }, 'Saved')} />
       </section>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* O MAPA */}
+        {/* OS LOGS (os mapas ficam com o Heraldo — 17/12/2026) */}
         <section>
-          <H>LAST MAP IN THE FOLDER</H>
-          {inst ? <>
-            <p className="text-3xl font-bold">{inst.rev || short(inst.name)}</p>
-            <p className="text-sm text-gray-300 break-words">{inst.name}</p>
-            <p className="text-xs text-gray-400 mb-3">saved {stamp(inst.at, br)}</p>
-            {c.finalMapMissing && <p className="text-sm text-amber-300 mb-3">The last pull is newer than this map: the final map was not saved in the folder.</p>}
-            <button onClick={() => void openFile(inst.path)} className={`${BTN} bg-gray-700 hover:bg-gray-600 mr-2`}>DOWNLOAD</button>
-          </> : <p className="text-gray-400 mb-3">No map yet. Save the base map in the car’s HB Tuning folder and it shows up here by itself within 5 minutes.</p>}
+          <H>LOGS</H>
           <label onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void upload([...e.dataTransfer.files], false) }}
             className={`block mt-3 rounded-xl border-2 border-dashed px-3 py-4 text-center text-sm cursor-pointer ${over ? 'border-white bg-gray-800' : 'border-gray-700 text-gray-400 hover:border-gray-500'}`}>
-            {busy || 'Drop a map (.hpt) or log (.hpl) here, or tap to pick it'}
-            <input type="file" accept=".hpt,.hpl" multiple hidden disabled={!!busy} onChange={e => { void upload([...(e.target.files || [])], false); e.target.value = '' }} />
+            {busy || 'Drop a log (.hpl) here, or tap to pick it'}
+            <input type="file" accept=".hpl" multiple hidden disabled={!!busy} onChange={e => { void upload([...(e.target.files || [])], false); e.target.value = '' }} />
           </label>
         </section>
 
@@ -310,7 +302,6 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
             </Check>
             <Check ok={c.ready.build} label="New build" sub={c.builds.find(b => b.no === c.activeBuild)?.name}>{!c.ready.build && <button onClick={() => { const n = prompt('Pack name (e.g. Z1250sc GoldenEye Pack):'); if (n?.trim()) void act({ action: 'build', code: c.code, name: n }, 'Build created') }} className={`${BTN} bg-green-800 hover:bg-green-700`}>CREATE</button>}</Check>
             <Check ok={c.ready.sheet} label="Build sheet" sub={c.ready.sheet ? `PCM OS ${c.builds.find(b => b.no === c.activeBuild)?.sheet?.pcm_os}` : c.builds.find(b => b.no === c.activeBuild)?.sheet ? 'PCM OS is empty' : 'not filled'} />
-            <Check ok={c.ready.map} label="Current map" sub={inst?.rev || undefined} />
           </ul>
         </section>
       </div>
@@ -328,19 +319,19 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
           <H className="!mb-0">DYNO PULLS {build?.targetWhp && <span className="text-fuchsia-300">🎯 {Math.round(build.targetWhp)} whp / {build.target} bhp</span>}</H>
           {build && !build.base && <button onClick={() => setPullOpen(!pullOpen)} className={`${BTN} bg-green-700 hover:bg-green-600`}>{pullOpen ? 'CANCEL' : '+ ADD PULL'}</button>}
         </div>
-        {pullOpen && build && <AddPull c={c} build={build.no} needLoss={build.loss == null} api={api} say={say} onSaved={async () => { setPullOpen(false); say('Pull saved — map and log are linked by themselves'); await load() }} />}
+        {pullOpen && build && <AddPull c={c} build={build.no} needLoss={build.loss == null} api={api} say={say} onSaved={async () => { setPullOpen(false); say('Pull saved — the log is linked by itself'); await load() }} />}
         {pulls.length === 0 ? <p className="text-sm text-gray-400">No pull on this build yet.</p> : (
           <div className="overflow-x-auto"><table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-gray-500">{['DATE', 'WHP', 'BHP', 'WTQ', 'MAP', 'LOG', 'CHART', 'DYNO'].map(h => <th key={h} className="py-2 pr-4">{h}</th>)}</tr></thead>
-            <tbody>{pulls.map(p => <PullRow key={p.id} p={p} best={!p.base && p.whp != null && p.whp === Math.max(...pulls.filter(x => !x.base).map(x => x.whp || 0))} c={c} maps={maps} logs={logs} name={name} onOpen={openFile} onLink={patch => void act({ action: 'linkPull', code: c.code, id: p.id, ...patch }, 'Linked')} />)}</tbody>
+            <thead><tr className="text-left text-xs text-gray-500">{['DATE', 'WHP', 'BHP', 'WTQ', 'LOG', 'CHART', 'DYNO'].map(h => <th key={h} className="py-2 pr-4">{h}</th>)}</tr></thead>
+            <tbody>{pulls.map(p => <PullRow key={p.id} p={p} best={!p.base && p.whp != null && p.whp === Math.max(...pulls.filter(x => !x.base).map(x => x.whp || 0))} c={c} logs={logs} name={name} onOpen={openFile} onLink={patch => void act({ action: 'linkPull', code: c.code, id: p.id, ...patch }, 'Linked')} />)}</tbody>
           </table></div>
         )}
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section>
-          <H>MAPS AND LOGS IN THE FOLDER</H>
-          <Files car={c.name} files={c.files.filter(f => (f.stock ? c.builds.find(b => b.no === viewNo)?.base : f.build === viewNo) || !build)} br={br} installed={c.installed} pulls={c.pulls} onOpen={openFile} />
+          <H>BONESTOCK AND LOGS IN THE FOLDER</H>
+          <Files car={c.name} files={c.files.filter(f => (f.stock ? c.builds.find(b => b.no === viewNo)?.base : f.build === viewNo) || !build)} br={br} onOpen={openFile} />
         </section>
         <section>
           <H>BUILD SHEET {build && <span className="text-gray-400 font-normal">{build.name}</span>}</H>
@@ -382,7 +373,7 @@ const Check = ({ ok, label, sub, children }: { ok: boolean; label: string; sub?:
 )
 
 const HOW: Record<string, string> = { fixed: 'confirmed', 'log name': 'the log name says so', time: 'by the time of the pull', guess: 'best guess by date — tap to correct' }
-function PullRow({ p, best, c, maps, logs, name, onOpen, onLink }: { p: TPull; best: boolean; c: TCar; maps: TFile[]; logs: TFile[]; name: (p: string | null) => string | null; onOpen: (p: string) => void; onLink: (patch: Record<string, unknown>) => void }) {
+function PullRow({ p, best, c, logs, name, onOpen, onLink }: { p: TPull; best: boolean; c: TCar; logs: TFile[]; name: (p: string | null) => string | null; onOpen: (p: string) => void; onLink: (patch: Record<string, unknown>) => void }) {
   const [edit, setEdit] = useState<'tune' | 'log' | null>(null)
   const br = c.code.startsWith('BR.')
   const cell = (kind: 'tune' | 'log', list: TFile[]) => {
@@ -399,26 +390,23 @@ function PullRow({ p, best, c, maps, logs, name, onOpen, onLink }: { p: TPull; b
       <td className="py-2 pr-4 whitespace-nowrap">{p.date ? day(p.date) : p.base ? p.pack : '—'}{p.time && <span className="text-gray-400"> {p.time}</span>}</td>
       <td className="py-2 pr-4 font-bold whitespace-nowrap">{p.whp?.toFixed(1) ?? '—'}{best && ' 🏆'}</td>
       <td className="py-2 pr-4">{p.bhp?.toFixed(0) ?? '—'}</td><td className="py-2 pr-4">{p.wtq?.toFixed(0) ?? '—'}</td>
-      <td className="py-2 pr-4">{cell('tune', maps)}</td><td className="py-2 pr-4">{cell('log', logs)}</td>
+      <td className="py-2 pr-4">{cell('log', logs)}</td>
       <td className="py-2 pr-4 whitespace-nowrap">{p.chart ? <a href={p.chart} target="_blank" rel="noreferrer" className="text-blue-300 underline">VIEW</a> : '—'}{p.chartFiled && <span title="Also saved in the working folder, next to the map"> 📁</span>}</td>
       <td className="py-2 pr-4 text-gray-400 whitespace-nowrap">{p.dyno || '—'}</td>
     </tr>
   )
 }
 
-function Files({ car, files, br, installed, pulls, onOpen }: { car: string; files: TFile[]; br: boolean; installed: string | null; pulls: TPull[]; onOpen: (p: string) => void }) {
+function Files({ car, files, br, onOpen }: { car: string; files: TFile[]; br: boolean; onOpen: (p: string) => void }) {
   const [all, setAll] = useState(false)
   // «MOPAR 2024 RAM … US.037 - HellMonster HBT19» → «HBT19»: o que distingue um arquivo do outro é o fim do nome
   const tail = (n: string) => { const i = n.toLowerCase().lastIndexOf(car.toLowerCase()), t = i >= 0 ? n.slice(i + car.length).trim() : ''; return t.length > 1 ? t : n }
   if (!files.length) return <p className="text-sm text-gray-400">Nothing in the folder yet.</p>
   return <>
     <ul className="space-y-1.5 text-sm">{(all ? files : files.slice(0, 12)).map(f => {
-      const top = f.ext === 'hpt' ? Math.max(0, ...pulls.filter(p => !p.base && p.tune === f.path).map(p => p.whp || 0)) : 0
       return <li key={f.path} className={`flex items-baseline gap-2 ${f.dead ? 'opacity-50' : ''}`}>
-        <span className={`text-[10px] font-bold w-9 shrink-0 ${f.ext === 'hpt' ? 'text-green-400' : 'text-gray-500'}`}>{f.ext === 'hpt' ? 'MAP' : 'LOG'}</span>
+        <span className={`text-[10px] font-bold w-9 shrink-0 ${f.ext === 'hpt' ? 'text-green-400' : 'text-gray-500'}`}>{f.ext === 'hpt' ? 'STOCK' : 'LOG'}</span>
         <button onClick={() => onOpen(f.path)} title={f.display} className="text-left truncate hover:underline flex-1 min-w-0">{tail(short(f.name))}</button>
-        {f.path === installed && <span className="text-xs font-bold text-green-400 shrink-0">IN THE CAR</span>}
-        {top > 0 && <span className="text-xs font-bold shrink-0">{Math.round(top)} whp</span>}
         <span className="text-xs text-gray-500 shrink-0">{stamp(f.at, br)}</span>
       </li>
     })}</ul>

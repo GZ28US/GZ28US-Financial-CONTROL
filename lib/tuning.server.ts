@@ -89,14 +89,12 @@ function pullOf(p: any): TPull & { raw: number | null } {
 }
 
 function filesOf(rows: any[]): TFile[] {
-  return rows.map(f => {
+  // OS MAPAS DO HERALDO NÃO SÃO DO APP (Márcio, 17/12/2026: «Heraldo will always keep the maps for himself, as a private intellectual property, ignore it, erase it from the app»). Só o BoneStock (fábrica) e os logs.
+  return rows.filter(f => f.ext !== 'hpt' || isStock(f.path_display)).map(f => {
     const name = String(f.path_display).split('/').pop()!
     return { path: f.path_lower, display: f.path_display, name, ext: f.ext, at: f.client_modified, build: folderNo(f.path_display), stock: f.ext === 'hpt' && isStock(f.path_display), dead: isDead(f.path_display), rev: revOf(name) }
   })
 }
-/** O mapa no carro: o escolhido à mão, até aparecer um mais novo que a escolha; senão o mais novo que não é de fábrica nem descartado. */
-// o mapa no carro = o mais novo da pasta
-const installedOf = (files: TFile[]): string | null => files.filter(f => f.ext === 'hpt' && !f.dead && !f.stock).sort((a, b) => b.at.localeCompare(a.at))[0]?.path ?? null
 
 type Perf = { builds: any[]; sheets: any[]; pulls: any[] }
 async function perfOf(codes: string[]): Promise<Perf> {
@@ -177,7 +175,7 @@ export async function board(): Promise<TBoard> {
     const raw = perf.pulls.filter(p => p.ride_code === code).map(pullOf)
     const stockPath = files.find(f => f.stock)?.path ?? null
     const lossList = raw.map(p => ({ base: p.base, loss: p.loss }))
-    const pulls: TPull[] = raw.map(({ raw: w, ...p }) => p.base ? { ...p, tune: stockPath, how: null } : { ...p, ...matchPull(p, files, w) })
+    const pulls: TPull[] = raw.map(({ raw: w, ...p }) => p.base ? { ...p, tune: stockPath, how: null } : { ...p, ...matchPull(p, files, w), tune: null })
       .sort((a, b) => `${b.date || ''}${b.time || ''}${b.created}`.localeCompare(`${a.date || ''}${a.time || ''}${a.created}`))
     const builds: TBuild[] = bRows.map(b => {
       const loss = carLoss(lossList, bRows, b.build_no), target = packTargetBhp(b.name)
@@ -188,7 +186,6 @@ export async function board(): Promise<TBoard> {
         sheet: sh ? Object.fromEntries(SHEET_KEYS.map(k => [k.key, sh[k.key] ?? null])) : null,
       }
     })
-    const installed = installedOf(files)
     const act = builds.find(b => b.no === active)
     const duties: TDuty[] = ds.map(d => ({ id: d.id, app: d.app, text: String(d.description), priority: String(d.priority || '4'), owner: d.owner, hours: Math.round((d.estimated_seconds || 0) / 360) / 10, invoice: d.invoices.invoice_code, quote: !!d.invoices.is_quote }))
     // O PROMETIDO ao cliente: EXPECTED CONCLUSION da invoice (senão a DELIVERY DATE); a duty só carrega data quando a calibração tem outra.
@@ -196,18 +193,17 @@ export async function board(): Promise<TBoard> {
     // REACHED = a ÚLTIMA puxada do build em curso pela DATA DA PUXADA (o mapa entregue), não a última digitada nem a melhor de todas:
     // o Swinger 1 fez 764 whp em 30/11 com falta de combustível e foi entregue limitado, 684 em 02/12. Mesma data = a gravada por último.
     const last = pulls.filter(p => !p.base && p.whp != null && (active == null || p.build === active)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0] || null
-    const mapAt = files.find(f => f.path === installed)?.at, done = !openOnes.length
+    const done = !openOnes.length
     return {
       code, name: ride.project_name || '', rideId: ride.id, app: ds[0].app, model: [ride.year, ride.brand, ride.model, ride.version].filter(Boolean).join(' '),
       quote: !approved.length,
       priority: duties.map(d => d.priority).sort((a, b) => (PRIORITY_RANK[a] ?? 4) - (PRIORITY_RANK[b] ?? 4))[0], queuePos: duties.map(d => queueIn(d.text)).find(n => n != null) ?? null, hours: r2(duties.reduce((t, d) => t + d.hours, 0)), duties,
       notes: notesOf(lead.tuning_notes),
       dutyId: lead.id, log: logOf(lead.tuning_log), promised: ownPromised || invoicePromised, ownPromised, invoicePromised, crank: crank(code), done,
-      activeBuild: active, builds, files, installed, pulls,
-      ready: { base: baseNo != null, stock: !!stockPath, build: !!act, sheet: !!act?.sheet?.pcm_os, map: !!installed },
+      activeBuild: active, builds, files, pulls,
+      ready: { base: baseNo != null, stock: !!stockPath, build: !!act, sheet: !!act?.sheet?.pcm_os },
       last: last?.whp ?? null,
       // terminou, e o mapa mais novo da pasta é de antes do dia da última puxada: o mapa final não foi salvo
-      finalMapMissing: done && !!last?.date && (!mapAt || mapAt.slice(0, 10) < last.date),
     }
   })
   cars.sort(naturalOrder)
@@ -289,7 +285,7 @@ async function buildDir(tok: string, code: string, buildNo: number | null): Prom
 /** Link direto navegador → Dropbox (sem o teto de 4,5 MB da Vercel — log de estrada passa disso). */
 export async function uploadLink(code: string, buildNo: number | null, filename: string, stock: boolean, savedAt: number | null): Promise<{ url: string; path: string }> {
   const ext = (filename.split('.').pop() || '').toLowerCase()
-  if (!['hpt', 'hpl'].includes(ext) || (stock && ext !== 'hpt')) throw new Error(stock ? 'The BoneStock file must be a .hpt' : 'Only .hpt (map) or .hpl (log)')
+  if (stock ? ext !== 'hpt' : ext !== 'hpl') throw new Error(stock ? 'The BoneStock file must be a .hpt' : 'Only logs (.hpl) — the maps stay with Heraldo')
   if (!stock && buildNo == null) throw new Error('Create the new build first')
   const tok = await dbxAccessToken()
   const dir = await buildDir(tok, code, stock ? null : buildNo)
@@ -403,7 +399,7 @@ export async function autoTuningStatus(): Promise<string[]> {
     const openWork = duties.some(d => d.car === c.code && !d.heraldo && isMechanical(d))
     let add: { s: string; at: string } | null = null
     if (!now) {
-      if (c.ready.stock && c.ready.sheet && !c.ready.map) {
+      if (c.ready.stock && c.ready.sheet) {   // sem status ainda = a base nem começou (os mapas não passam pelo app)
         const { data: sh } = await us.from('ride_build_sheets').select('created_at').eq('ride_code', c.code).eq('build_no', c.activeBuild!).maybeSingle()
         const { data: f } = await us.from('tuning_files').select('server_modified').eq('path_lower', c.files.find(x => x.stock)!.path).maybeSingle()
         const days = [sh?.created_at, f?.server_modified].filter(Boolean).map(x => etDay(String(x))).sort()
