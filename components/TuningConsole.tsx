@@ -165,7 +165,7 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
         <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos ?? '✓'}</span>
         {pos != null && <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>}
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.6fr_1.3fr_2fr_1.8fr] gap-x-4 gap-y-2 items-center">
+      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[20rem_12rem_19rem_1fr] lg:gap-x-10 gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           {/* O CARRO EM CIMA DO APELIDO (Márcio, 17/12/2026: «above it, write Dodge Challenger...»). Ano + marca + modelo + versão do ride. */}
           {c.model && <span className="block text-xs text-gray-400 truncate">{niceModel(c.model)}</span>}
@@ -178,11 +178,6 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
           <span className="block"><span className="text-[10px] font-bold text-gray-500">{next && !c.done ? `${next.label} DEADLINE` : 'DEADLINE'} </span><span className="font-bold">{next?.due ? day(next.due) : <span className="text-gray-400">not set</span>}</span></span>
           <span className="block"><span className="font-bold text-base">{statusLabel(now?.s)}</span>{now && <span className="text-gray-400"> since {day(now.at)}</span>}</span>
           {verdict && <span className={`block font-bold ${verdict.cls}`}>{verdict.text}</span>}
-        </span>
-        {/* NOTES = APONTAMENTOS da calibração (Márcio, 17/12/2026), invoice_duties.tuning_notes; edita-se no detalhe do carro. */}
-        <span className="min-w-0 text-xs">
-          <span className="block text-[10px] font-bold text-gray-500">NOTES</span>
-          {c.notes.length ? c.notes.map((n, i) => <span key={i} className="block mb-1 last:mb-0"><span className="font-bold text-amber-300">{n.title}</span>{n.text && <span className="block text-gray-300 leading-snug">{n.text}</span>}</span>) : <span className="text-gray-600">—</span>}
         </span>
         {/* LAST MAP IN THE FOLDER saiu da linha do carro (Márcio, 17/12/2026: «remove it»); o mapa continua no detalhe. */}
         <span className="min-w-0 text-xs tabular-nums">
@@ -201,6 +196,11 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
             <span className={`text-[10px] font-bold mr-1 ${nReady === CHECKS.length ? 'text-green-400' : 'text-gray-400'}`}>READY {nReady}/{CHECKS.length}</span>
             {CHECKS.map(([k, l]) => <span key={k} title={`${l}: ${c.ready[k] ? 'ok' : 'missing'}`} className={`h-2 w-4 rounded-sm ${c.ready[k] ? 'bg-green-600' : 'bg-gray-700'}`} />)}
           </span>
+        </span>
+        {/* NOTES = APONTAMENTOS da calibração (Márcio, 17/12/2026: a última coluna), invoice_duties.tuning_notes; edita-se no detalhe do carro. */}
+        <span className="min-w-0 text-xs">
+          <span className="block text-[10px] font-bold text-gray-500">NOTES</span>
+          {c.notes.length ? c.notes.map((n, i) => <span key={i} className="block mb-1 last:mb-0"><span className="font-bold text-amber-300">{n.title}</span>{n.text && <span className="block text-gray-300 leading-snug">{n.text}</span>}</span>) : <span className="text-gray-600">—</span>}
         </span>
       </button>
     </div>
