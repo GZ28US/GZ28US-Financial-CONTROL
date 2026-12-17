@@ -72,11 +72,10 @@ function toLocalDialect(p: DynoPull): DynoPull {
   if (p.origin !== 'BR') return p
   const r2 = (x: number) => Math.round(x * 100) / 100
   const denom = p.loss_pct != null && p.loss_pct < 100 ? 1 - p.loss_pct / 100 : null
-  // CORREÇÃO POR ORIGEM (Márcio, 14/10/2026): «todos os carros medidos no BR devem usar correção SAE mesmo, os medidos no US
-  // STD, e assim devem aparecer nas tabelas de dyno do app, em todas.» Cada passada aparece na régua de ONDE FOI MEDIDA:
-  // a do BR em SAE (o fator da própria folha, sem × 1,04), a do US em STD. Substitui o «Padrão STD» de 28/ago/2026.
-  void SAE_TO_STD
-  const cf = (p.correction_factor ?? 1)
+  // TUDO EM STD NO APP DO US (Márcio, 17/12/2026: «em todas as telas de resultados do app do US, todos os carros tem que mostrar em
+  // std, mesmo que medidos em dyno brasileiro»). Passada do BR = roda crua × fator SAE da folha × 1,04 (SAE → STD). Substitui, no app do
+  // US, a lei de 14/10/2026 («cada passada na régua de onde foi medida»); o app do BR segue em SAE. O banco guarda como foi medido.
+  const cf = (p.correction_factor ?? 1) * SAE_TO_STD
   const whp = p.whp != null ? r2(p.whp * cf) : null
   const wnm = p.wnm != null ? r2(p.wnm * cf * KGFM_TO_LBFT) : null
   return {
