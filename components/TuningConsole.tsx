@@ -163,14 +163,17 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
         <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos ?? '✓'}</span>
         {pos != null && <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>}
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.7fr_1.2fr_1.5fr_0.8fr_1.8fr] gap-x-4 gap-y-2 items-center">
+      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.7fr_2fr_0.9fr_1.8fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
           {alerts.map(a => <span key={a.t} className={`inline-block mr-2 text-[11px] font-bold ${a.bad ? 'text-red-400' : 'text-amber-300'}`}>{a.t}</span>)}
         </span>
-        <Cell label="STATUS">{statusLabel(now?.s)}{now && <span className="block text-xs text-gray-400 font-normal">since {day(now.at)}</span>}</Cell>
-        {next && verdict && <Cell label={`${next.label} — DEADLINE`}>{next.due ? day(next.due) : <span className="text-gray-400">not set</span>}<span className={`block text-xs ${verdict.cls}`}>{verdict.text}{next.real ? ` · finished ${day(next.real)}` : ''}</span></Cell>}
+        {/* STATUS e PRAZO num quadro só (Márcio, 17/12/2026: «these 2 frames could be merged in only one») */}
+        <Cell label="STATUS" wrap>{statusLabel(now?.s)}{now && <span className="text-xs text-gray-400 font-normal"> · since {day(now.at)}</span>}
+          {next && verdict && <span className="block text-xs font-normal"><span className="text-gray-400">{next.label} deadline </span><span className="font-bold text-white">{next.due ? day(next.due) : 'not set'}</span>
+            <span className={`block ${verdict.cls}`}>{verdict.text}{next.real ? ` · finished ${day(next.real)}` : ''}</span></span>}
+        </Cell>
         <Cell label="LAST MAP IN THE FOLDER">{inst ? <span title={inst.name}>{inst.rev || <span className="text-sm truncate block">{short(inst.name)}</span>}</span> : <span className="text-gray-500">none yet</span>}</Cell>
         <span className="min-w-0 text-xs tabular-nums">
           <span className="grid grid-cols-[auto_1fr] gap-x-2 items-baseline">
@@ -190,7 +193,7 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
     </div>
   )
 }
-const Cell = ({ label, children }: { label: string; children: React.ReactNode }) => <span className="min-w-0"><span className="block text-[10px] font-bold text-gray-500">{label}</span><span className="block text-base font-bold truncate">{children}</span></span>
+const Cell = ({ label, children, wrap }: { label: string; children: React.ReactNode; wrap?: boolean }) => <span className="min-w-0"><span className="block text-[10px] font-bold text-gray-500">{label}</span><span className={`block text-base font-bold ${wrap ? "" : "truncate"}`}>{children}</span></span>
 
 function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b: Record<string, unknown>, done?: string) => Promise<boolean>; say: (t: string) => void; load: () => Promise<void>; staff: boolean }) {
   const [busy, setBusy] = useState('')

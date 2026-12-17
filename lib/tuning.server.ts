@@ -14,6 +14,7 @@ import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, queueIn, SHE
 
 export const HERALDO = { US: '1239f0ec-3864-4db4-b78d-645d6fdb5b82', BR: '80a54e38-4091-4e93-9dad-b2fe4750f21a' }
 const KGFM_TO_LBFT = 9.80665 / 1.3558179
+const SAE_TO_STD = 1.04
 const r2 = (n: number) => Math.round(n * 100) / 100
 const num = (v: any): number | null => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)
 // Calibração é duty que fala de calibrar/tunar a central. «Calibração do gap das velas» não é.
@@ -72,8 +73,10 @@ async function dutiesOf(db: SupabaseClient, app: 'US' | 'BR'): Promise<any[]> {
 }
 
 function pullOf(p: any): TPull & { raw: number | null } {
-  // Régua de ONDE FOI MEDIDA (lei 14/10/2026): US = já corrigido STD; BR = roda crua × fator da folha (SAE). No app do US, sempre corrigido.
-  const br = p.origin === 'BR', cf = br ? num(p.correction_factor) ?? 1 : 1, loss = num(p.loss_pct)
+  // O CONSOLE É DO APP DO US: tudo em STD (Márcio, 17/12/2026: «always in the us app, so always in the us standards, STDwhp/STDbhp, even if
+  // it was tested in a brazilian dyno with no correction, and showing the correction in SAE, you must convert it»). US = já corrigido STD;
+  // BR = roda crua × fator da folha (SAE) × 1,04 (SAE → STD). O banco continua guardando a puxada como foi medida.
+  const br = p.origin === 'BR', cf = br ? (num(p.correction_factor) ?? 1) * SAE_TO_STD : 1, loss = num(p.loss_pct)
   const w = num(p.whp), t = num(p.wnm)
   const whp = w != null ? r2(w * cf) : null
   return {
