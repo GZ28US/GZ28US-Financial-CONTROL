@@ -150,14 +150,20 @@ const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['
 function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: number | null; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void }) {
   const { steps } = planOf(c), now = statusOf(c.log), next = c.done ? steps[2] : nextStep(steps), verdict = next ? stepVerdict(next) : null
   const act = c.builds.find(b => b.no === c.activeBuild), inst = c.files.find(f => f.path === c.installed)
-  const pct = c.last && act?.targetWhp ? Math.min(100, Math.round(c.last / act.targetWhp * 100)) : null
+  // META × ALCANÇADO (Márcio, 17/12/2026: «TARGET: XXXwhp/XXXbhp REACHED: XXXwhp/XXXbhp, target met + XX%»). O bhp alcançado sai da
+  // mesma perda roda→motor que fez a meta em whp, então os dois lados da conta usam a mesma régua.
+  const tWhp = act?.targetWhp ?? null, tBhp = act?.target ?? null, keep = act?.loss != null ? 1 - act.loss / 100 : null
+  const rBhp = c.last && keep ? c.last / keep : null
+  const gap = c.last && tWhp ? c.last - tWhp : null, gapPct = gap != null && tWhp ? gap / tWhp * 100 : null
+  const pct = c.last && tWhp ? Math.min(100, Math.round(c.last / tWhp * 100)) : null
+  const nReady = CHECKS.filter(([k]) => c.ready[k]).length
   return (
     <div className="flex items-center gap-3 p-3 flex-wrap lg:flex-nowrap">
       <div className="flex items-center gap-1 shrink-0">
         <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos ?? '✓'}</span>
         {pos != null && <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>}
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.9fr_1.5fr_1.6fr_0.9fr_1.1fr] gap-x-4 gap-y-2 items-center">
+      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.7fr_1.2fr_1.5fr_0.8fr_1.8fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
@@ -166,10 +172,19 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
         <Cell label="STATUS">{statusLabel(now?.s)}{now && <span className="block text-xs text-gray-400 font-normal">since {day(now.at)}</span>}</Cell>
         {next && verdict && <Cell label={`${next.label} — DEADLINE`}>{next.due ? day(next.due) : <span className="text-gray-400">not set</span>}<span className={`block text-xs ${verdict.cls}`}>{verdict.text}{next.real ? ` · finished ${day(next.real)}` : ''}</span></Cell>}
         <Cell label="LAST MAP IN THE FOLDER">{inst ? <span title={inst.name}>{inst.rev || <span className="text-sm truncate block">{short(inst.name)}</span>}</span> : <span className="text-gray-500">none yet</span>}</Cell>
-        <span className="min-w-0">
-          <span className="block text-sm font-bold">{c.last ? `${Math.round(c.last)}` : '—'}<span className="text-gray-400 font-normal"> / {act?.targetWhp ? Math.round(act.targetWhp) : '—'} whp</span></span>
+        <span className="min-w-0 text-xs tabular-nums">
+          <span className="grid grid-cols-[auto_1fr] gap-x-2 items-baseline">
+            <span className="text-[10px] font-bold text-gray-500">TARGET</span>
+            <span className="font-bold text-gray-300">{tWhp ? `${Math.round(tWhp)} whp` : '—'} / {tBhp ? `${Math.round(tBhp)} bhp` : '—'}</span>
+            <span className="text-[10px] font-bold text-gray-500">REACHED</span>
+            <span className="font-bold text-white text-sm">{c.last ? `${Math.round(c.last)} whp` : '—'} / {rBhp ? `${Math.round(rBhp)} bhp` : '—'}</span>
+          </span>
           {pct != null && <span className="block h-1.5 rounded bg-gray-800 mt-1"><span className={`block h-1.5 rounded ${pct >= 100 ? 'bg-green-500' : 'bg-amber-400'}`} style={{ width: `${pct}%` }} /></span>}
-          <span className="flex gap-1 mt-1.5">{CHECKS.map(([k, l]) => <span key={k} title={`${l}: ${c.ready[k] ? 'ok' : 'missing'}`} className={`h-2 w-5 rounded-sm ${c.ready[k] ? 'bg-green-600' : 'bg-gray-700'}`} />)}</span>
+          {gap != null && gapPct != null && <span className={`block mt-1 font-bold ${gap >= 0 ? 'text-green-400' : 'text-amber-300'}`}>{gap >= 0 ? '✓ TARGET MET' : 'BELOW TARGET'} {gap >= 0 ? '+' : '−'}{Math.abs(Math.round(gap))} whp{rBhp && tBhp ? ` / ${gap >= 0 ? '+' : '−'}${Math.abs(Math.round(rBhp - tBhp))} bhp` : ''} · {gap >= 0 ? '+' : '−'}{Math.abs(gapPct).toFixed(1)}%</span>}
+          <span className="flex items-center gap-1 mt-1.5" title={CHECKS.map(([k, l]) => `${c.ready[k] ? '✓' : '✗'} ${l}`).join('\n')}>
+            <span className={`text-[10px] font-bold mr-1 ${nReady === CHECKS.length ? 'text-green-400' : 'text-gray-400'}`}>READY {nReady}/{CHECKS.length}</span>
+            {CHECKS.map(([k, l]) => <span key={k} title={`${l}: ${c.ready[k] ? 'ok' : 'missing'}`} className={`h-2 w-4 rounded-sm ${c.ready[k] ? 'bg-green-600' : 'bg-gray-700'}`} />)}
+          </span>
         </span>
       </button>
     </div>
