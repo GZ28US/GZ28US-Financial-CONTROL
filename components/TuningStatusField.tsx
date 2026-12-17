@@ -66,6 +66,9 @@ export function TuningTimeline({ log, promised, invoicePromised, crank, hours, o
     { c: k.heraldo, plan: k.budget ? `released + ${k.budget} work day${k.budget === 1 ? '' : 's'}${k.pausedDays ? ` + ${k.pausedDays} stopped` : ''}` : '' },
     { c: k.client, plan: 'promised' },
   ]
+  // REDUNDÂNCIA FORA (Márcio, 17/12/2026: «that's redundant»): quando o prazo do Heraldo É a promessa ao cliente, as duas linhas diriam
+  // a mesma coisa — vira uma só. A linha do cliente só aparece quando o prazo dele difere do do Heraldo.
+  if (k.heraldo.plan && k.heraldo.plan === k.client.plan) { rows.pop(); rows[1] = { c: { ...k.heraldo, label: 'HERALDO DELIVERS = CLIENT RECEIVES' }, plan: `${rows[1].plan} = promised` } }
   const setEntry = (i: number, patch: Partial<TEntry>) => onLog?.(log.map((x, j) => j === i ? { ...x, ...patch } : x))
   return (
     <div className="rounded-xl border border-gray-700 bg-gray-950/60 p-3 space-y-3">
