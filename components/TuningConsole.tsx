@@ -158,7 +158,6 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
   const tWhp = act?.targetWhp ?? null, tBhp = act?.target ?? null, keep = act?.loss != null ? 1 - act.loss / 100 : null
   const rBhp = c.last && keep ? c.last / keep : null
   const gap = c.last && tWhp ? c.last - tWhp : null, gapPct = gap != null && tWhp ? gap / tWhp * 100 : null
-  const pct = c.last && tWhp ? Math.min(100, Math.round(c.last / tWhp * 100)) : null
   const nReady = CHECKS.filter(([k]) => c.ready[k]).length
   return (
     <div className="flex items-center gap-3 p-3 flex-wrap lg:flex-nowrap">
@@ -188,8 +187,11 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
             <span className="text-[10px] font-bold text-gray-500">REACHED</span>
             <span className="font-bold text-white text-sm">{c.last ? `${Math.round(c.last)} whp` : '—'} / {rBhp ? `${Math.round(rBhp)} bhp` : '—'}</span>
           </span>
-          {pct != null && <span className="block h-1.5 rounded bg-gray-800 mt-1"><span className={`block h-1.5 rounded ${pct >= 100 ? 'bg-green-500' : 'bg-amber-400'}`} style={{ width: `${pct}%` }} /></span>}
-          {gap != null && gapPct != null && <span className={`block mt-1 font-bold ${gap >= 0 ? 'text-green-400' : 'text-amber-300'}`}>{gap >= 0 ? '✓ TARGET MET' : 'BELOW TARGET'} {gap >= 0 ? '+' : '−'}{Math.abs(Math.round(gap))} whp{rBhp && tBhp ? ` / ${gap >= 0 ? '+' : '−'}${Math.abs(Math.round(rBhp - tBhp))} bhp` : ''} · {gap >= 0 ? '+' : '−'}{Math.abs(gapPct).toFixed(1)}%</span>}
+          {/* BARRA PROPORCIONAL (Márcio, 17/12/2026): até a meta em BRANCO, só o que passou da meta em VERDE. Abaixo da meta: branco até
+              onde chegou, cinza o que falta. A régua inteira é o maior dos dois (meta ou alcançado). */}
+          {c.last && tWhp ? (() => { const full = Math.max(c.last, tWhp), w = Math.min(c.last, tWhp) / full * 100, x = c.last > tWhp ? (c.last - tWhp) / full * 100 : 0
+            return <span className="flex h-1.5 rounded overflow-hidden bg-gray-800 mt-1"><span className="h-full bg-white" style={{ width: `${w}%` }} />{x > 0 && <span className="h-full bg-green-500" style={{ width: `${x}%` }} />}</span> })() : null}
+          {gap != null && gapPct != null && <span className={`block mt-1 font-bold ${gap >= 0 ? 'text-green-400' : 'text-amber-300'}`}><span className="text-white">{gap >= 0 ? '✓ TARGET MET' : 'BELOW TARGET'}</span> {gap >= 0 ? '+' : '−'}{Math.abs(Math.round(gap))} whp{rBhp && tBhp ? ` / ${gap >= 0 ? '+' : '−'}${Math.abs(Math.round(rBhp - tBhp))} bhp` : ''} · {gap >= 0 ? '+' : '−'}{Math.abs(gapPct).toFixed(1)}%</span>}
           <span className="flex items-center gap-1 mt-1.5" title={CHECKS.map(([k, l]) => `${c.ready[k] ? '✓' : '✗'} ${l}`).join('\n')}>
             <span className={`text-[10px] font-bold mr-1 ${nReady === CHECKS.length ? 'text-green-400' : 'text-gray-400'}`}>READY {nReady}/{CHECKS.length}</span>
             {CHECKS.map(([k, l]) => <span key={k} title={`${l}: ${c.ready[k] ? 'ok' : 'missing'}`} className={`h-2 w-4 rounded-sm ${c.ready[k] ? 'bg-green-600' : 'bg-gray-700'}`} />)}
