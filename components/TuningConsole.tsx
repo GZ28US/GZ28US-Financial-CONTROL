@@ -147,6 +147,9 @@ export default function TuningConsole({ token }: { token?: string }) {
 
 const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['stock', 'BoneStock file'], ['build', 'New build'], ['sheet', 'Build sheet with PCM OS'], ['map', 'Current map']]
 
+// «DODGE CHALLENGER» → «Dodge Challenger»; sigla curta ou com número/barra (R/T, SRT, 6.4) fica como está.
+const niceModel = (m: string) => m.split(' ').map(w => /^[A-Z]{4,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w).join(' ')
+
 function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: number | null; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void }) {
   const { steps } = planOf(c), now = statusOf(c.log), next = c.done ? steps[2] : nextStep(steps), verdict = next ? stepVerdict(next) : null
   const act = c.builds.find(b => b.no === c.activeBuild)
@@ -165,6 +168,8 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
       </div>
       <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.7fr_2fr_1.8fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
+          {/* O CARRO EM CIMA DO APELIDO (Márcio, 17/12/2026: «above it, write Dodge Challenger...»). Ano + marca + modelo + versão do ride. */}
+          {c.model && <span className="block text-xs text-gray-400 truncate">{niceModel(c.model)}</span>}
           <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
           {alerts.map(a => <span key={a.t} className={`inline-block mr-2 text-[11px] font-bold ${a.bad ? 'text-red-400' : 'text-amber-300'}`}>{a.t}</span>)}
