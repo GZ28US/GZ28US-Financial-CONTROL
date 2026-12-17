@@ -29,7 +29,7 @@ const daysNeeded = (c: TCar) => Math.max(1, Math.ceil(c.hours / 8))
 
 function alertsOf(c: TCar, cars: TCar[]): { t: string; bad: boolean }[] {
   const out: { t: string; bad: boolean }[] = [], due = dueOf(c), t = today()
-  if (c.finalMapMissing) out.push({ t: 'FINAL MAP IS NOT IN THE FOLDER', bad: false })
+  // «FINAL MAP IS NOT IN THE FOLDER» saiu da linha do carro (Márcio, 17/12/2026: «remove it»); o aviso fica só no detalhe.
   if (c.done) return out
   for (const s of planOf(c).steps) if (!s.real && s.state === 'late') out.push({ t: `${s.label} ${s.off}d LATE`, bad: true })
   if (c.promised && c.promised >= t && diff(c.promised, t) < daysNeeded(c)) out.push({ t: `NEEDS ${daysNeeded(c)}d, HAS ${diff(c.promised, t)}d`, bad: true })
@@ -149,7 +149,7 @@ const CHECKS: [keyof TCar['ready'], string][] = [['base', 'BoneStock build'], ['
 
 function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: number | null; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void }) {
   const { steps } = planOf(c), now = statusOf(c.log), next = c.done ? steps[2] : nextStep(steps), verdict = next ? stepVerdict(next) : null
-  const act = c.builds.find(b => b.no === c.activeBuild), inst = c.files.find(f => f.path === c.installed)
+  const act = c.builds.find(b => b.no === c.activeBuild)
   // META × ALCANÇADO (Márcio, 17/12/2026: «TARGET: XXXwhp/XXXbhp REACHED: XXXwhp/XXXbhp, target met + XX%»). O bhp alcançado sai da
   // mesma perda roda→motor que fez a meta em whp, então os dois lados da conta usam a mesma régua.
   const tWhp = act?.targetWhp ?? null, tBhp = act?.target ?? null, keep = act?.loss != null ? 1 - act.loss / 100 : null
@@ -163,7 +163,7 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
         <span className="text-2xl font-bold w-9 text-center tabular-nums">{pos ?? '✓'}</span>
         {pos != null && <select value={c.priority} onChange={e => onPriority(e.target.value)} aria-label={`Priority of ${c.name}`} className={`rounded-lg px-2 py-1 text-xs font-bold ${PRIO_CLS[c.priority]}`}>{PRIOS.map(p => <option key={p} value={p} className="bg-gray-900 text-white">{p === 'STANDBY' ? 'STBY' : `P${p}`}</option>)}</select>}
       </div>
-      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.7fr_2fr_0.9fr_1.8fr] gap-x-4 gap-y-2 items-center">
+      <button onClick={onOpen} aria-expanded={open} className="basis-full lg:basis-0 grow min-w-0 text-left grid grid-cols-2 lg:grid-cols-[1.7fr_2fr_1.8fr] gap-x-4 gap-y-2 items-center">
         <span className="col-span-2 lg:col-span-1 min-w-0">
           <span className="block text-lg font-bold truncate">{c.name} <span className="text-gray-400 font-normal text-sm">{c.code}</span>{c.quote && <span className="ml-2 text-xs text-fuchsia-300">QUOTE</span>}</span>
           <span className="block text-sm text-gray-400 truncate">{act?.name || c.model || '—'}</span>
@@ -175,7 +175,7 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
           <span className="block"><span className="font-bold text-base">{statusLabel(now?.s)}</span>{now && <span className="text-gray-400"> since {day(now.at)}</span>}</span>
           {verdict && <span className={`block font-bold ${verdict.cls}`}>{verdict.text}</span>}
         </span>
-        <Cell label="LAST MAP IN THE FOLDER">{inst ? <span title={inst.name}>{inst.rev || <span className="text-sm truncate block">{short(inst.name)}</span>}</span> : <span className="text-gray-500">none yet</span>}</Cell>
+        {/* LAST MAP IN THE FOLDER saiu da linha do carro (Márcio, 17/12/2026: «remove it»); o mapa continua no detalhe. */}
         <span className="min-w-0 text-xs tabular-nums">
           <span className="grid grid-cols-[auto_1fr] gap-x-2 items-baseline">
             <span className="text-[10px] font-bold text-gray-500">TARGET</span>
@@ -194,7 +194,6 @@ function Row({ c, pos, alerts, open, onOpen, onPriority }: { c: TCar; pos: numbe
     </div>
   )
 }
-const Cell = ({ label, children, wrap }: { label: string; children: React.ReactNode; wrap?: boolean }) => <span className="min-w-0"><span className="block text-[10px] font-bold text-gray-500">{label}</span><span className={`block text-base font-bold ${wrap ? "" : "truncate"}`}>{children}</span></span>
 
 function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b: Record<string, unknown>, done?: string) => Promise<boolean>; say: (t: string) => void; load: () => Promise<void>; staff: boolean }) {
   const [busy, setBusy] = useState('')
