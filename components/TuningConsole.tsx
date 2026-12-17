@@ -220,6 +220,8 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
   const [busy, setBusy] = useState('')
   const [bNo, setBNo] = useState<number | null>(c.activeBuild)
   const [pullOpen, setPullOpen] = useState(false)
+  // GOOGLE AGENDA DO HERALDO (Márcio, 17/12/2026: «o recurso dele incluir na Google agenda dele é legal»): o dia que abre no Google, o console não guarda agenda
+  const [calDay, setCalDay] = useState(() => { const r = clocksOf(c).released; return r && r > today() ? r : today() })
   const br = c.code.startsWith('BR.')
   const viewNo = c.builds.some(b => b.no === bNo) ? bNo : c.activeBuild
   const build = c.builds.find(b => b.no === viewNo) || null
@@ -228,6 +230,7 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
   const perf = `${br ? 'https://www.gz28br.com/ca' : BASE_PATH}/rides/${c.rideId}/performance`
   const name = (p: string | null) => { const f = c.files.find(x => x.path === p); return f ? f.rev || short(f.name) : null }
 
+  const gUrl = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `🏁 ${c.name} (${c.code}) — calibration`, dates: `${calDay.replace(/-/g, '')}/${addDays(calDay || today(), daysNeeded(c)).replace(/-/g, '')}`, details: [c.model, build?.name, c.promised ? `Promised: ${c.promised}` : ''].filter(Boolean).join('\n') })}`
   const saveLog = (log: TEntry[]) => { if (statusOf(log)?.s === 'DONE' && !c.done && !confirm(`Finish the calibration of ${c.name}?\n\nThe car goes to the DONE list.`)) return; void act({ action: 'status', id: c.dutyId, log }, 'Saved') }
   async function openFile(path: string) {
     const w = window.open('', '_blank')
@@ -255,6 +258,11 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
         <H>STATUS AND DEADLINES</H>
         <div className="mb-3"><TuningStatusField log={c.log} onChange={saveLog} title={c.duties.find(d => d.id === c.dutyId)?.text} /></div>
         <TuningTimeline log={c.log} promised={c.ownPromised} invoicePromised={c.invoicePromised} crank={c.crank} hours={c.hours} onLog={saveLog} onPromised={p => void act({ action: 'status', id: c.dutyId, promised: p }, 'Saved')} />
+        <div className="flex gap-2 mt-3 flex-wrap items-center text-sm text-gray-300">
+          <span>{c.hours ? `${c.hours} h of work (${daysNeeded(c)} day${daysNeeded(c) > 1 ? 's' : ''}) starting` : 'Starting'}</span>
+          <input type="date" value={calDay} onChange={e => setCalDay(e.target.value)} aria-label="First day of the calibration" className={`${INPUT} !w-40 [color-scheme:dark]`} />
+          {calDay && <a href={gUrl} target="_blank" rel="noreferrer" className={`${BTN} bg-blue-700 hover:bg-blue-600`}>📅 ADD TO GOOGLE CALENDAR</a>}
+        </div>
       </section>
       {/* O QUE A OFICINA ENTREGA PRA LIBERAR O CARRO (Márcio, 17/12/2026: LOGS, CALENDAR e DUTIES saíram — «what's the point?»; os logs e a sequência de evolução ficam na pasta) */}
       <section>
