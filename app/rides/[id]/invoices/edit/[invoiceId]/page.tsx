@@ -4895,7 +4895,7 @@ export default function EditInvoicePage() {
                           <button onClick={() => startEditDuty(index)} className="bg-blue-700 hover:bg-blue-600 px-3 py-1 rounded-xl font-bold text-sm">EDIT</button>
                           <button onClick={() => removeDuty(index)} className="bg-red-700 hover:bg-red-600 px-3 py-1 rounded-xl font-bold text-sm">REMOVE</button>
                         </div>
-                        {isHeraldoDuty(d.staff_id, d.description) && <div className="w-full"><TuningTimeline log={d.tuning_log || []} promised={d.tuning_promised ?? null} invoicePromised={expectedConclusionDate || deliveryDate || null} crank={crank} onLog={(log) => void setTuningLog(d.id, log)} onPromised={(p) => void setTuningPromised(d.id, p)} /></div>}
+                        {isHeraldoDuty(d.staff_id, d.description) && <div className="w-full"><TuningTimeline log={d.tuning_log || []} hours={(d.estimated_seconds || 0) / 3600} promised={d.tuning_promised ?? null} invoicePromised={expectedConclusionDate || deliveryDate || null} crank={crank} onLog={(log) => void setTuningLog(d.id, log)} onPromised={(p) => void setTuningPromised(d.id, p)} /></div>}
                       </div>
                     )}
                   </div>

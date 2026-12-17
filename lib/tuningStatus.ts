@@ -16,7 +16,8 @@ export const TUNING_STATUSES = [
   { key: 'BACK_FROM_REPAIR', label: 'Back from Repair — GOES FIRST' },
   { key: 'DONE', label: 'Done' },
 ] as const
-export type TEntry = { s: string; at: string }
+// IN_REPAIR leva junto a PREVISÃO DE VOLTA (back) e o MOTIVO (why) — Márcio, 17/12/2026: «a re-work… with a return forecast».
+export type TEntry = { s: string; at: string; back?: string; why?: string }
 export const TUNE_START_DAYS = 7
 
 const HERALDO_STAFF = '1239f0ec-3864-4db4-b78d-645d6fdb5b82'
@@ -28,7 +29,7 @@ export const tuningToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'A
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 export const statusLabel = (key: string | null | undefined) => TUNING_STATUSES.find(t => t.key === key)?.label || 'No status yet'
-export const logOf = (v: unknown): TEntry[] => Array.isArray(v) ? v.filter(e => e && TUNING_STATUSES.some(t => t.key === e.s) && DAY.test(String(e.at))).map(e => ({ s: String(e.s), at: String(e.at) })) : []
+export const logOf = (v: unknown): TEntry[] => Array.isArray(v) ? v.filter(e => e && TUNING_STATUSES.some(t => t.key === e.s) && DAY.test(String(e.at))).map(e => ({ s: String(e.s), at: String(e.at), ...(e.s === 'IN_REPAIR' && DAY.test(String(e.back)) ? { back: String(e.back) } : {}), ...(e.s === 'IN_REPAIR' && String(e.why || '').trim() ? { why: String(e.why).trim().slice(0, 200) } : {}) })) : []
 export const statusOf = (log: TEntry[]): TEntry | null => log[log.length - 1] || null
 /** Ordem de data; no mesmo dia vale a ordem em que entraram. */
 export const sortLog = (log: TEntry[]): TEntry[] => log.map((e, i) => ({ e, i })).sort((a, b) => a.e.at.localeCompare(b.e.at) || a.i - b.i).map(x => x.e)
@@ -38,43 +39,64 @@ export const dayDiff = (a: string, b: string) => Math.round((Date.parse(a + 'T12
 
 /** Previsão do 1º crank: a data, ou o porquê de ainda não dar pra prever. running = não há mecânica aberta, o carro já funciona. */
 export type Crank = { date: string | null; missing: string[]; running: boolean }
-export type TStep = { key: 'base' | 'start' | 'finish'; label: string; from: string | null; fromLabel: string; due: string | null; real: string | null; off: number | null; state: 'late' | 'early' | 'ontime' | 'open' | 'nodue' | 'skipped'; note: string | null }
-export type TRepair = { from: string; to: string | null; days: number }
+// ── OS TRÊS RELÓGIOS (Márcio, 17/12/2026: «construa assim») ─────────────────────────────────────────────────────────────────────
+// A pergunta não é «atrasou?», é QUEM atrasou. Cada mão tem o seu relógio:
+//   OFICINA  — tem de LIBERAR o carro pro Heraldo até (entrega prometida − dias de trabalho dele). Previsão: o 1º crank.
+//   HERALDO  — prazo PRÓPRIO: liberado + dias de trabalho da duty (horas ÷ 8) + os dias em que o carro esteve parado (PAUSA).
+//   CLIENTE  — a entrega prometida. Placar da empresa, não do Heraldo.
+// PAUSA = IN_REPAIR no histórico (retrabalho, peça, defeito): o relógio do Heraldo PARA; tem previsão de volta e motivo.
+export const HERALDO_HOURS_PER_DAY = 8
+/** Dias de trabalho do Heraldo pelas horas da duty; sem horas = sem prazo próprio (não se inventa). */
+export const budgetDaysOf = (hours: number | null | undefined): number | null => hours && hours > 0 ? Math.max(1, Math.ceil(hours / HERALDO_HOURS_PER_DAY)) : null
 
-export function tuningSteps(log: TEntry[], promised: string | null, crank: Crank | null, today: string): { steps: TStep[]; repairs: TRepair[] } {
-  const first = (s: string) => log.find(e => e.s === s)?.at ?? null
+export type TClockState = 'late' | 'early' | 'ontime' | 'open' | 'nodue' | 'waiting'
+export type TClock = { key: 'shop' | 'heraldo' | 'client'; label: string; plan: string | null; real: string | null; forecast: string | null; off: number | null; state: TClockState; note: string | null }
+export type TPause = { i: number; from: string; to: string | null; back: string | null; why: string | null; days: number }
+export type TClocks = { released: string | null; started: string | null; done: string | null; budget: number | null; pauses: TPause[]; pausedDays: number; shop: TClock; heraldo: TClock; client: TClock; finish: string | null }
+
+export function tuningClocks(log: TEntry[], promised: string | null, crank: Crank | null, budget: number | null, today: string): TClocks {
+  const first = (k: string) => log.find(e => e.s === k)?.at ?? null
+  const earliest = (...d: (string | null)[]) => (d.filter(Boolean) as string[]).sort()[0] ?? null
+  const released = earliest(first('READY_FOR_BASE_TUNE'), first('READY_TO_TUNE'), first('BASE_TUNE_DONE'), first('TUNING'))
+  const started = earliest(first('BASE_TUNE_DONE'), first('TUNING'))
   const done = statusOf(log)?.s === 'DONE' ? statusOf(log)!.at : null
-  const start = first('TUNING')
-  const mk = (key: TStep['key'], label: string, fromLabel: string, from: string | null, due: string | null, real: string | null, noDue: string | null, skipped: boolean): TStep => {
-    // sem data real: o atraso corre até hoje
-    const off = due && !skipped ? dayDiff(real || today, due) : null
-    const state: TStep['state'] = skipped ? 'skipped' : off == null ? 'nodue' : real ? (off > 0 ? 'late' : off < 0 ? 'early' : 'ontime') : off > 0 ? 'late' : 'open'
-    return { key, label, from, fromLabel, due, real, off, state, note: due ? null : noDue }
-  }
-  const baseReal = first('BASE_TUNE_DONE')
-  const noCrank = !crank ? null : crank.running ? 'The car already runs — no 1st crank to wait for' : crank.missing.length ? `1st crank can't be forecast: ${crank.missing.join(' · ')}` : null
-  const noPromise = 'No delivery date promised on the invoice'
-  const steps = [
-    mk('base', 'BASE-TUNE', 'BoneStock + Build Sheet ready', first('READY_FOR_BASE_TUNE'), crank?.date ? addDay(crank.date, -1) : null, baseReal, noCrank, !baseReal && !!(start || done)),
-    mk('start', 'START TUNING', 'Car ready to tune', first('READY_TO_TUNE'), promised ? addDay(promised, -TUNE_START_DAYS) : null, start, noPromise, !start && !!done),
-    mk('finish', 'FINISH', 'Tuning started', start, promised, done, noPromise, false),
-  ]
-  const repairs: TRepair[] = []
+  const pauses: TPause[] = []
   log.forEach((e, i) => {
     if (e.s !== 'IN_REPAIR') return
     const to = log.slice(i + 1).find(x => x.s !== 'IN_REPAIR')?.at ?? null
-    repairs.push({ from: e.at, to, days: dayDiff(to || today, e.at) })
+    pauses.push({ i, from: e.at, to, back: e.back ?? null, why: e.why ?? null, days: Math.max(0, dayDiff(to || today, e.at)) })
   })
-  return { steps, repairs }
+  const pausedDays = pauses.reduce((t, p) => t + p.days, 0)
+  // o que ainda falta de pausa aberta, pela previsão de volta
+  const openLeft = pauses.filter(p => !p.to && p.back && p.back > today).reduce((t, p) => t + dayDiff(p.back!, today), 0)
+  const clock = (key: TClock['key'], label: string, plan: string | null, real: string | null, forecast: string | null, note: string | null, waiting = false): TClock => {
+    const off = plan ? dayDiff(real || (forecast && forecast > today ? forecast : today), plan) : null
+    const state: TClockState = waiting && !plan ? 'waiting' : off == null ? 'nodue' : real ? (off > 0 ? 'late' : off < 0 ? 'early' : 'ontime') : off > 0 ? 'late' : 'open'
+    return { key, label, plan, real, forecast: real ? null : forecast, off, state, note: plan ? null : note }
+  }
+  const crankDay = crank && !crank.running ? crank.date : null
+  const relForecast = released ? null : crankDay ?? null
+  const shopPlan = promised && budget ? addDay(promised, -budget) : null
+  const heraldoPlan = released && budget ? addDay(released, budget + pausedDays) : null
+  // previsão de entrega: liberação (real ou prevista) + dias dele + pausas; nunca antes de hoje enquanto não terminou
+  const base = heraldoPlan ?? (budget ? addDay(relForecast && relForecast > today ? relForecast : today, budget) : null)
+  const finish = done ?? (base ? addDay(base > today ? base : today, openLeft) : null)
+  const noBudget = 'No hours on the tuning duty — set them to give Heraldo a deadline'
+  return {
+    released, started, done, budget, pauses, pausedDays, finish,
+    shop: clock('shop', 'SHOP RELEASES THE CAR', shopPlan, released, relForecast, !promised ? 'No delivery promised' : noBudget),
+    heraldo: clock('heraldo', 'HERALDO DELIVERS', heraldoPlan, done, done ? null : finish, released ? noBudget : 'Starts when the shop releases the car', !released),
+    client: clock('client', 'CLIENT RECEIVES', promised, done, done ? null : finish, 'No delivery promised — fill the invoice’s EXPECTED CONCLUSION'),
+  }
 }
 const plural = (n: number) => `${n} day${n === 1 ? '' : 's'}`
-export function stepVerdict(s: TStep): { text: string; cls: string } {
-  if (s.state === 'late') return { text: `${plural(s.off!)} LATE${s.real ? '' : ' and counting'}`, cls: 'text-red-400' }
-  if (s.state === 'early') return { text: `${plural(-s.off!)} EARLY`, cls: 'text-green-400' }
-  if (s.state === 'ontime') return { text: 'ON TIME', cls: 'text-green-400' }
-  if (s.state === 'open') return { text: s.off === 0 ? 'DUE TODAY' : `${plural(-s.off!)} left`, cls: s.off! > -3 ? 'text-amber-300' : 'text-gray-200' }
-  if (s.state === 'skipped') return { text: 'not recorded', cls: 'text-gray-500' }
+export function clockVerdict(c: TClock): { text: string; cls: string } {
+  if (c.state === 'late') return { text: c.real ? `${plural(c.off!)} LATE` : c.forecast && c.forecast > tuningToday() ? `will be ${plural(c.off!)} LATE` : `${plural(c.off!)} LATE and counting`, cls: 'text-red-400' }
+  if (c.state === 'early') return { text: `${plural(-c.off!)} EARLY`, cls: 'text-green-400' }
+  if (c.state === 'ontime') return { text: 'ON TIME', cls: 'text-green-400' }
+  if (c.state === 'open') return { text: c.off === 0 ? 'DUE TODAY' : `${plural(-c.off!)} to spare`, cls: c.off! > -3 ? 'text-amber-300' : 'text-gray-200' }
+  if (c.state === 'waiting') return { text: 'waiting for the car', cls: 'text-gray-400' }
   return { text: 'no deadline', cls: 'text-gray-400' }
 }
-/** O próximo prazo que ainda não foi cumprido. */
-export const nextStep = (steps: TStep[]): TStep | null => steps.find(s => !s.real && s.state !== 'skipped') || null
+/** O relógio que está correndo agora: a oficina até liberar, o Heraldo até entregar. */
+export const currentClock = (k: TClocks): TClock => k.done ? k.client : k.released ? k.heraldo : k.shop

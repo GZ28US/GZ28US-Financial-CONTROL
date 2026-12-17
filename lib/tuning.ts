@@ -1,6 +1,6 @@
 // TUNING CONSOLE — regras puras (15/12/2026, Márcio: «um Tuning Console pro Heraldo… um compilado de recursos em uma área só»).
 // Nada aqui lê banco: que arquivo é mapa de fábrica, que revisão um nome carrega, que mapa estava em cada puxada.
-import { tuningSteps, nextStep, statusOf, tuningToday, type Crank, type TEntry } from './tuningStatus'
+import { tuningClocks, budgetDaysOf, currentClock, statusOf, tuningToday, type Crank, type TEntry } from './tuningStatus'
 
 export type TFile = { path: string; display: string; name: string; ext: 'hpt' | 'hpl'; at: string; build: number | null; stock: boolean; dead: boolean; rev: string | null }
 export type TPull = {
@@ -96,9 +96,10 @@ export type TBoard = { cars: TCar[] }
 export const PRIORITY_RANK: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, STANDBY: 5 }
 /** «· FILA DO DYNO: Nº», escrito na duty: a ordem dentro da mesma prioridade. */
 export const queueIn = (text: string): number | null => { const m = /FILA DO [^:]+:\s*(\d+)/i.exec(text); return m ? Number(m[1]) : null }
-export const planOf = (c: TCar) => tuningSteps(c.log, c.promised, c.crank, tuningToday())
-/** O próximo prazo em aberto: base-tune, início ou entrega. */
-export const dueOf = (c: TCar) => c.done ? null : nextStep(planOf(c).steps)?.due ?? null
+/** Os três relógios do carro (oficina · Heraldo · cliente) — lib/tuningStatus. */
+export const clocksOf = (c: TCar) => tuningClocks(c.log, c.promised, c.crank, budgetDaysOf(c.hours), tuningToday())
+/** O prazo do relógio que está correndo: a oficina até liberar, o Heraldo até entregar. */
+export const dueOf = (c: TCar) => c.done ? null : currentClock(clocksOf(c)).plan
 // Voltou do reparo = na frente de todos (Márcio, 15/12/2026: «imediatamente à frente de qualquer outro status»); em reparo = não dá pra trabalhar, vai pro fim.
 const stateRank = (c: TCar) => { const s = statusOf(c.log)?.s; return s === 'BACK_FROM_REPAIR' ? 0 : s === 'IN_REPAIR' ? 2 : 1 }
 const since = (c: TCar) => statusOf(c.log)?.at || '9999'

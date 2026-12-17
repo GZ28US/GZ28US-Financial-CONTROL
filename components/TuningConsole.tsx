@@ -5,9 +5,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BASE_PATH } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
-import TuningStatusField, { TuningTimeline } from '@/components/TuningStatusField'
-import { nextStep, statusLabel, statusOf, stepVerdict, type TEntry } from '@/lib/tuningStatus'
-import { SHEET_KEYS, dueOf, naturalOrder, planOf, type TBoard, type TCar, type TNote, type TFile, type TPull } from '@/lib/tuning'
+import TuningStatusField, { TuningTimeline, TimeBar } from '@/components/TuningStatusField'
+import { clockVerdict, currentClock, statusLabel, statusOf, type TEntry } from '@/lib/tuningStatus'
+import { SHEET_KEYS, clocksOf, dueOf, naturalOrder, type TBoard, type TCar, type TNote, type TFile, type TPull } from '@/lib/tuning'
 
 type Api = (body: Record<string, unknown>) => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
 type Order = 'priority' | 'deadline'
@@ -31,7 +31,9 @@ function alertsOf(c: TCar, cars: TCar[]): { t: string; bad: boolean }[] {
   const out: { t: string; bad: boolean }[] = [], due = dueOf(c), t = today()
   // «FINAL MAP IS NOT IN THE FOLDER» saiu da linha do carro (Márcio, 17/12/2026: «remove it»); o aviso fica só no detalhe.
   if (c.done) return out
-  for (const s of planOf(c).steps) if (!s.real && s.state === 'late') out.push({ t: `${s.label} ${s.off}d LATE`, bad: true })
+  const k = clocksOf(c)
+  for (const ck of [k.shop, k.heraldo]) if (!ck.real && ck.state === 'late' && !ck.forecast) out.push({ t: `${ck.key === 'shop' ? 'SHOP RELEASE' : 'HERALDO'} ${ck.off}d LATE`, bad: true })
+  if (k.client.state === 'late' && !k.client.real) out.push({ t: `CLIENT: ${clockVerdict(k.client).text}`, bad: true })
   if (c.promised && c.promised >= t && diff(c.promised, t) < daysNeeded(c)) out.push({ t: `NEEDS ${daysNeeded(c)}d, HAS ${diff(c.promised, t)}d`, bad: true })
   if (statusOf(c.log)?.s === 'BACK_FROM_REPAIR') out.push({ t: 'BACK FROM REPAIR — GOES FIRST', bad: true })
   if (due) { const n = cars.slice(0, cars.indexOf(c)).filter(o => { const d = dueOf(o); return d && d > due }).length; if (n) out.push({ t: `DUE BEFORE ${n} CAR${n > 1 ? 'S' : ''} AHEAD OF IT`, bad: false }) }
@@ -152,7 +154,8 @@ const niceModel = (m: string) => m.split(' ').map(w => /^[A-Z]{4,}$/.test(w) ? w
 
 function Row({ c, pos, alerts, open, onOpen, onPriority, onRename }: { c: TCar; pos: number | null; alerts: { t: string; bad: boolean }[]; open: boolean; onOpen: () => void; onPriority: (p: string) => void; onRename: (no: number, name: string) => void }) {
   const [editing, setEditing] = useState(false)
-  const { steps } = planOf(c), now = statusOf(c.log), next = c.done ? steps[2] : nextStep(steps), verdict = next ? stepVerdict(next) : null
+  // o relógio que está correndo (oficina até liberar, Heraldo até entregar; entregue = o do cliente)
+  const k = clocksOf(c), now = statusOf(c.log), next = currentClock(k), verdict = clockVerdict(next)
   const act = c.builds.find(b => b.no === c.activeBuild)
   // META × ALCANÇADO (Márcio, 17/12/2026: «TARGET: XXXwhp/XXXbhp REACHED: XXXwhp/XXXbhp, target met + XX%»). O bhp alcançado sai da
   // mesma perda roda→motor que fez a meta em whp, então os dois lados da conta usam a mesma régua.
@@ -178,9 +181,10 @@ function Row({ c, pos, alerts, open, onOpen, onPriority, onRename }: { c: TCar; 
         </span>
         {/* STATUS e PRAZO num quadro só, na ordem que ele ditou (Márcio, 17/12/2026): «DEADLINE Nov 26 / Done since Dec 2 / 6 days LATE» */}
         <span className="min-w-0 text-sm">
-          <span className="block"><span className="text-[10px] font-bold text-gray-500">{next && !c.done ? `${next.label} DEADLINE` : 'DEADLINE'} </span><span className="font-bold">{next?.due ? day(next.due) : <span className="text-gray-400">not set</span>}</span></span>
+          <span className="block"><span className="text-[10px] font-bold text-gray-500">{c.done ? 'DEADLINE' : next.key === 'shop' ? 'SHOP RELEASE DEADLINE' : 'HERALDO DEADLINE'} </span><span className="font-bold">{next.plan ? day(next.plan) : <span className="text-gray-400">not set</span>}</span></span>
           <span className="block"><span className="font-bold text-base">{statusLabel(now?.s)}</span>{now && <span className="text-gray-400"> since {day(now.at)}</span>}</span>
-          {verdict && <span className={`block font-bold ${verdict.cls}`}>{verdict.text}</span>}
+          <span className={`block font-bold ${verdict.cls}`}>{verdict.text}</span>
+          {!c.done && k.client.plan && k.client.state === 'late' && <span className="block text-xs font-bold text-red-400">CLIENT: {clockVerdict(k.client).text}</span>}
         </span>
         {/* LAST MAP IN THE FOLDER saiu da linha do carro (Márcio, 17/12/2026: «remove it»); o mapa continua no detalhe. */}
         <span className="min-w-0 text-xs tabular-nums">
@@ -205,6 +209,8 @@ function Row({ c, pos, alerts, open, onOpen, onPriority, onRename }: { c: TCar; 
           <span className="block text-[10px] font-bold text-gray-500">NOTES</span>
           {c.notes.length ? c.notes.map((n, i) => <span key={i} className="block mb-1 last:mb-0"><span className="font-bold text-amber-300">{n.title}</span>{n.text && <span className="block text-gray-300 leading-snug">{n.text}</span>}</span>) : <span className="text-gray-600">—</span>}
         </span>
+        {/* A BARRA DO TEMPO na linha (Márcio, 17/12/2026): cinza = oficina · azul = Heraldo · âmbar = parado · ▲ promessa / prazo do Heraldo */}
+        <span className="col-span-2 lg:col-span-4"><TimeBar k={k} promised={c.promised} /></span>
       </div>
     </div>
   )
@@ -253,7 +259,7 @@ function Detail({ c, api, act, say, load, staff }: { c: TCar; api: Api; act: (b:
       <section>
         <H>STATUS AND DEADLINES</H>
         <div className="mb-3"><TuningStatusField log={c.log} onChange={saveLog} title={c.duties.find(d => d.id === c.dutyId)?.text} /></div>
-        <TuningTimeline log={c.log} promised={c.ownPromised} invoicePromised={c.invoicePromised} crank={c.crank} onLog={saveLog} onPromised={p => void act({ action: 'status', id: c.dutyId, promised: p }, 'Saved')} />
+        <TuningTimeline log={c.log} promised={c.ownPromised} invoicePromised={c.invoicePromised} crank={c.crank} hours={c.hours} onLog={saveLog} onPromised={p => void act({ action: 'status', id: c.dutyId, promised: p }, 'Saved')} />
       </section>
       <section>
         <H>NOTES</H>
