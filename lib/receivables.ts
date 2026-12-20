@@ -15,13 +15,14 @@
 // Σ incomes listadas ≠ GRAND vira aviso — alguém precisa acertar a invoice.
 // Isomórfico (sem import de servidor): HOME e FUTURE usam a MESMA conta.
 
+import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
+
 // Carro da CASA não deve a ninguém: OWN/TOOL são nossos, PART_OUT vira estoque (lib/financials isOurRide).
 export const HOUSE_SCOPES = new Set(['OWN', 'TOOL', 'PART_OUT'])
-// 006.N / 085.N = livros históricos e compras da casa, não cobrança de cliente.
-const NOT_CLIENT_CODE = /^(006|085)\./
-
-export function isClientInvoice(code: string | null | undefined, scope: string | null | undefined): boolean {
-  return !HOUSE_SCOPES.has(String(scope || '')) && !NOT_CLIENT_CODE.test(String(code || ''))
+// 006.N / 085.N = histórico do espelho BR↔US, não cobrança de cliente. 19/12/2026: a régua é UMA só, lib/intercompanyHistory
+// (antes um regex de código aqui, outro no ledger, outro no Balanço — e PO.002.1 escapava de uns e caía noutros).
+export function isClientInvoice(inv: { client_id?: string | null; ride_id?: string | null; invoice_code?: string | null }, scope: string | null | undefined): boolean {
+  return !HOUSE_SCOPES.has(String(scope || '')) && !isIntercompanyHistory(inv)
 }
 
 // O GRAND da tela da invoice (lib/money docMoneyFor: imposto pela lei, desconto, contrato assinado). Shopping invoice

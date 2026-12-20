@@ -30,11 +30,14 @@ import { loadFinancials, invoiceTotals, invoiceMeta, ledgerTotals, expLine, qtyL
 import { DC_CHANGELOG } from '@/lib/dcVersion'
 import { NATURES, NATURE_LABEL, NATURE_HINT, type Nature } from '@/lib/itemNature'
 import { classifyInput } from '@/lib/inputsCategory'
-import { brAccount, whoPaid } from '@/lib/financials'
+import { blindPayers, whoPaid, loadContasCorrentes } from '@/lib/financials'
 import type { EnginesAudit } from '@/lib/enginesAudit.server'   // só o tipo: o sinal vem pela rota
 import type { AuditItem as AuditItemT } from '@/lib/auditWires.server'   // só os tipos (DC 1.51.0): o sinal vem por /api/data-check/audit
 import type { CloseScore, CloseMonth } from '@/lib/closeScore.server'
-import type { CrossingBalance } from '@/lib/crossingBalance'   // só o tipo (DC 1.56.0): o saldo das shopping invoices vem por /api/crossing/balance
+// O saldo BR↔US vem por /api/crossing/balance (só brOwesUs + resumo do ledger; o espelho antigo saiu em 19/12/2026).
+type CrossingBalance = { brOwesUs: number; generatedAt: string; ledger?: { byBook?: Record<string, { brOwes: number; usOwes: number; n: number }>; looseEnds?: Record<string, number> } }
+import type { CcPayload } from '@/lib/contaCorrente'
+import { owesText } from '@/lib/contaCorrente'
 import { isBR } from '@/lib/books'
 import { stageOf, STAGE_LABEL } from '@/lib/invoiceStage'
 
@@ -133,6 +136,8 @@ type AuditPayload = { wires: AuditPart; bucketOrders: AuditPart; payer: AuditPar
 type AuditSignal = { state: 'loading' | 'error' | 'ok'; data: AuditPayload | null; error?: string }
 // CONTA CORRENTE BRASIL = FLOW CALCULADO (30/11/2026; era o saldo das shopping invoices até 23/10): o mesmo saldo do GZ-FLOW e do Balanço, pela rota /api/crossing/balance.
 type CrossingSignal = { state: 'loading' | 'error' | 'ok'; data: CrossingBalance | null; error?: string }
+// AS 5 CONTAS-CORRENTES (DC 19/12/2026): motor único + guardião, por /api/conta-corrente.
+type CcSignal = { state: 'loading' | 'error' | 'ok'; data: CcPayload | null; error?: string }
 // Sugestões da fila A ATRIBUIR (?bucket=1) e as invoices com o estado FECHADA — o card do balde fala por fornecedor.
 type BucketSig = { state: 'loading' | 'error' | 'ok'; sug: Map<string, { invoice_id: string; code: string; car: string; why: string; score: number }>; invoices: { id: string; code: string; ride_code: string; ride_name: string; closed: boolean }[] }
 const REGIONS_OPENED = '2025-11-10'
@@ -301,7 +306,7 @@ function portalChecks(p: PortalSignal): Check[] {
   ]
 }
 
-function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySignal, linker: LinkerSignal, wa: WaSignal, nature: NatureSignal, auto: AutoSignal, bucketSig: BucketSig, receipt: ReceiptSignal, engines: EnginesSignal, audit: AuditSignal, staffRate: StaffRateSignal, crossing: CrossingSignal): Check[] {
+function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySignal, linker: LinkerSignal, wa: WaSignal, nature: NatureSignal, auto: AutoSignal, bucketSig: BucketSig, receipt: ReceiptSignal, engines: EnginesSignal, audit: AuditSignal, staffRate: StaffRateSignal, crossing: CrossingSignal, ccSig: CcSignal): Check[] {
   const matched = bank.matched
   /* eslint-disable @typescript-eslint/no-explicit-any */
   const checks: Check[] = []
@@ -677,7 +682,7 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
   // PAGOU, NÓS) somavam paid_from/paid_to SOLTOS (brAccount) e davam outro saldo — saíram em 14/set. Fica o CEGO, que não é saldo:
   // linha paga sem pagador nenhum, que o DFC assume Regions até alguém dizer.
   {
-    const acc = brAccount(d)   // só para o CEGO — o saldo não lê mais brAccount
+    const acc = blindPayers(d)   // só para o CEGO (a régua que era do brAccount, que saiu em 19/12/2026)
     // CEGO nas tabelas SEM escolha (12/set/2026): SUPPLIES, ESTOQUE e CUSTO FIXO saíram do
     // «Quem pagou esta conta?» — lá os pagadores são GZ28US pela régua. As linhas pagas sem
     // pagador desses três continuam no CEGO (brAccount não mudou), então o item separa: as
@@ -709,6 +714,26 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
       { href: '/adm/check', code: 'CEGO', label: acc.blindN + ' linha(s) paga(s) sem pagador nenhum: ' + usd(acc.blind), extra: 'nem paid_from nem SOURCE: o DFC assume Regions (linha sem pagador não entra no flow até alguém dizer quem pagou)' + (otherBlind > 0 ? ` — as ${otherBlind} de invoice, asset e staff se decidem no card «Quem pagou esta conta?»` : '') + (houseBlind.length ? ` — ${houseBlind.length} (${usd(sumV(houseBlind))}) são de SUPPLIES, ESTOQUE comprado ou CUSTO FIXO, onde não há escolha: o card «PAID FROM de SUPPLIES, ESTOQUE e CUSTO FIXO» grava a régua (GZ28US)` : '') + (donatedBlind.length ? ` — ${donatedBlind.length} (${usd(sumV(donatedBlind))}) são estoque DOADO, que não tem pagador: não há o que decidir` : ''), link: { href: BASE_PATH + '/adm/check', label: 'QUEM PAGOU ↗' } },
     ]
     checks.push({ group: 'FINANCIAL', key: 'br-account', good: true, title: 'Conta corrente GZ28LEGACY/GZ28BR', blocks: (cx ? (cx.brOwesUs >= 0 ? 'a BR nos deve ' : 'nós devemos à BR ') + usd(Math.abs(cx.brOwesUs)) : crossing.state === 'loading' ? 'lendo o saldo…' : 'saldo NÃO calculado') + ' — pelo flow calculado; notícia, não pendência', why: 'A conta corrente com o Brasil é CALCULADA (23/10/2026; Márcio 30/11/2026: «tudo pelo flow calculado»): cada fato mora uma vez, no app dele — despesa com PAID BY e renda com PAID FOR da outra empresa, nos dois apps — mais as transferências. GZ28LEGACY e GZ28BR somam do mesmo lado. É o mesmo número do GZ-FLOW e do Balanço. As shopping invoices 006.N / 085.N são histórico de um espelho encerrado e não entram na conta. O CEGO continua: linha paga sem pagador nenhum, que o DFC conta como Regions.', items })
+  }
+
+  // ── O GUARDIÃO DAS 5 CONTAS-CORRENTES (DC 19/12/2026 — lib/contaCorrenteGuardian.server.ts; só leitura) ──
+  // Cada membro × GZ28US (GZ28BR, C2B, DEMA, BETO, CHEFE) pelo motor único; RED derruba o selo (NOT TRUSTED), YELLOW avisa.
+  {
+    const usdc = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    const cc = ccSig.state === 'ok' ? ccSig.data : null
+    const items: Item[] = []
+    if (!cc) items.push({ href: '/staff/book', code: 'SINAL', label: ccSig.state === 'loading' ? 'lendo as 5 contas-correntes…' : 'motor das contas-correntes indisponível — NOT TRUSTED', extra: String(ccSig.error || '').slice(0, 160) })
+    else {
+      for (const a of cc.accounts) items.push({ href: '/staff/book/' + a.member, code: a.seal === 'TRUSTED' ? 'TRUSTED' : 'NOT TRUSTED', label: a.title + ' — ' + (a.error ? 'saldo ?' : owesText(a.member, a.balance, usdc)), info: a.seal === 'TRUSTED' ? 'ok' : undefined, extra: a.guardian.length ? a.guardian.filter(h => h.level === 'RED').length + ' red · ' + a.guardian.filter(h => h.level === 'YELLOW').length + ' yellow' : 'sem alertas', link: { href: BASE_PATH + '/staff/book/' + a.member, label: 'EXTRATO ↗' } })
+      for (const h of cc.global) items.push({ href: '/staff/book', code: h.level + ' · ' + h.rule, label: h.label, amount: h.usd == null ? undefined : Math.abs(h.usd), info: h.level === 'YELLOW' ? 'aviso' : undefined })
+      for (const a of cc.accounts) for (const h of a.guardian) items.push({ href: '/staff/book/' + a.member, code: h.level + ' · ' + h.rule, label: a.member + ' — ' + h.label, amount: h.usd == null ? undefined : Math.abs(h.usd), info: h.level === 'YELLOW' ? 'aviso' : undefined })
+      for (const t of cc.ties) items.push({ href: '/adm/financials/balance', code: t.ok ? 'TIE OK' : 'TIE ✗', label: t.line + ': ' + usdc(t.engine) + ' × ' + usdc(t.balance), info: t.ok ? 'ok' : undefined })
+    }
+    const reds = cc ? cc.global.filter(h => h.level === 'RED').length + cc.accounts.reduce((s, a) => s + a.guardian.filter(h => h.level === 'RED').length, 0) : 0
+    checks.push({ group: 'FINANCIAL', key: 'conta-corrente-guardian', title: 'Guardião das 5 contas-correntes (GZ28BR, C2B, DEMA, BETO, CHEFE × GZ28US)',
+      blocks: !cc ? 'sem o motor, nenhuma conta-corrente é confiável — o Balanço mostra «?»' : reds ? reds + ' alerta(s) vermelho(s): o selo da conta fica NOT TRUSTED até a linha de origem ser corrigida' : 'todas as contas TRUSTED',
+      why: 'Uma conta-corrente por membro, derivada das linhas onde o dinheiro aconteceu (sem espelho, sem dado copiado), pelo motor único lib/contaCorrente.server.ts. Quatro naturezas: conta-corrente, empréstimo (financing.partner_code), remuneração vencida e capital (só capital_events). O guardião confere cada conta (pagador fora dos 7 livros, sócio só no SOURCE, linha sem câmbio ou sem data, cobertura de remessa errada, empréstimo sem juros…) e amarra cada natureza ao Balanço ao centavo. RED = NOT TRUSTED; YELLOW = aviso. Só leitura: quem corrige é gente, na linha de origem.',
+      items, impact: 0, good: !!cc && reds === 0 })
   }
 
   // ── QUEM PAGOU DE VERDADE? e DESCONTO SÓ NO CAMPO (DC 1.51.0 — lib/auditPayer.server.ts, lib/auditDiscount.server.ts; só leitura) ──
@@ -2170,6 +2195,7 @@ export default function DataCheckPage() {
   const [staffRate, setStaffRate] = useState<StaffRateSignal>({ state: 'loading', rows: [] })   // taxa de staff sem data (12/set/2026)
   const [portal, setPortal] = useState<PortalSignal>({ state: 'loading', data: null })   // QUOTE PORTAL cards (/api/doc/checks)
   const [crossing, setCrossing] = useState<CrossingSignal>({ state: 'loading', data: null })   // saldo das shopping invoices US ⇄ BR (DC 1.56.0)
+  const [ccSig, setCcSig] = useState<CcSignal>({ state: 'loading', data: null })   // as 5 contas-correntes + guardião (DC 19/12/2026)
   const [nature, setNature] = useState<NatureSignal>({ state: 'loading', needsMigration: false, totals: null, groups: [] })   // "o que é esta linha?" agrupado por fornecedor
   const [receipt, setReceipt] = useState<ReceiptSignal>({ state: 'loading', readings: {} })   // o que os recibos disseram (DC 1.47.0)
 
@@ -2180,6 +2206,8 @@ export default function DataCheckPage() {
       .then(([fin, payTrail]) => setD(Object.assign(fin, { payTrail }))).catch(e => setError(String(e?.message || e)))
     // CONTA CORRENTE GZ28BR (DC 1.56.0): o saldo das shopping invoices, a mesma rota do GZ-FLOW e do Balanço. Falha vira SINAL no card.
     setCrossing({ state: 'loading', data: null })
+    setCcSig({ state: 'loading', data: null })
+    loadContasCorrentes().then(data => setCcSig({ state: 'ok', data })).catch(e => setCcSig({ state: 'error', data: null, error: String((e as Error)?.message || e) }))
     sessionHeaders().then(h => fetch(`${BASE_PATH}/api/doc/checks`, { headers: h, cache: 'no-store' })).then(async r => { const j = await r.json().catch(() => ({})); setPortal(r.ok && j.ok ? { state: 'ok', data: j } : { state: 'error', data: null, error: String(j.error || 'HTTP ' + r.status) }) }).catch(e => setPortal({ state: 'error', data: null, error: String((e as Error)?.message || e) }))
     sessionHeaders().then(h => fetch(`${BASE_PATH}/api/crossing/balance`, { headers: h, cache: 'no-store' })).then(async r => { const j = await r.json().catch(() => ({})); setCrossing(r.ok && j.ok ? { state: 'ok', data: j as CrossingBalance } : { state: 'error', data: null, error: String(j.error || 'HTTP ' + r.status) }) }).catch(e => setCrossing({ state: 'error', data: null, error: String((e as Error)?.message || e) }))
     // WA SEND LOG (caso Gui, 31/ago): falhas de envio dos últimos 14 dias.
@@ -2314,7 +2342,7 @@ export default function DataCheckPage() {
     })()
   }, [reloadN])
 
-  const checks = useMemo(() => (d ? applyDismiss([...buildChecks(d, bank, tax, duty, linker, wa, nature, auto, bucketSig, receipt, engines, audit, staffRate, crossing), ...portalChecks(portal)], auto, bank) : []).map(c => ({ ...c, items: c.items.filter(i => !(i.fix && done.has(i.fix.rowId + '|' + fixField(i.fix)))) })), [d, done, bank, tax, duty, linker, wa, nature, auto, bucketSig, receipt, engines, audit, staffRate, crossing, portal])
+  const checks = useMemo(() => (d ? applyDismiss([...buildChecks(d, bank, tax, duty, linker, wa, nature, auto, bucketSig, receipt, engines, audit, staffRate, crossing, ccSig), ...portalChecks(portal)], auto, bank) : []).map(c => ({ ...c, items: c.items.filter(i => !(i.fix && done.has(i.fix.rowId + '|' + fixField(i.fix)))) })), [d, done, bank, tax, duty, linker, wa, nature, auto, bucketSig, receipt, engines, audit, staffRate, crossing, ccSig, portal])
   // Card BOM (good) não entra em pendência nenhuma — nem no total, nem no chip do grupo.
   // O chip BANK conta o que PERGUNTA a gente (BL 1.5.0 · DC 1.50.0): pergunta linha a linha + UMA por fornecedor, do mesmo plano do
   // cron (lib/bankLineState.server) — pendente, «vai casar», maturando e teto esperam o AUTO-LINK e não contam.

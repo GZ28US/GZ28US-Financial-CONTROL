@@ -64,7 +64,7 @@ function candidatesOf(ledger: Ledger): Map<string, CrossCandidate> {
   // BR, quem pagou foi a Regions, mas é conta do SÓCIO, não dívida BR↔US — fica fora do saldo (partnerRows) e mesmo assim tem de poder casar
   // com a linha do banco. Entra como despesa BR de SAÍDA, só paga e só com pagador GZ28US.
   for (const p of ledger.partnerRows || []) {
-    if (!p.paid || String(p.payer || '').toUpperCase() !== 'GZ28US' || !(p.usd > 0)) continue
+    if (!p.paid || p.rel !== 'FOR' || String(p.payer || '').toUpperCase() !== 'GZ28US' || p.usd == null || !(p.usd > 0)) continue
     const key = 'br_expense:' + p.id, cur = out.get(key)
     if (cur) continue
     out.set(key, { key, table: 'br_expense', id: p.id, usd: r2(p.usd), src: p.table, date: p.date, book: 'SÓCIO ' + p.partner, code: null, label: `PAID FOR ${p.partner} · ${p.label}`.trim(), href: p.href })

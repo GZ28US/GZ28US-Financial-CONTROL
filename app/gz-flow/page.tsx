@@ -76,7 +76,15 @@ function Body({ data, reload }: { data: Ledger; reload: () => void }) {
         <p className="text-sm font-bold text-blue-300">HOW MUCH BRAZIL (GZ28LEGACY + GZ28BR) OWES GZ28US · TODAY</p>
         <p className={`text-5xl font-bold tabular-nums mt-1 ${moneyColor(owes)}`}>{usd(owes)}</p>
         <p className="text-sm text-gray-400 mt-2">{owes < -0.004 ? <>Negative: today <span className="font-bold text-red-300">GZ28US owes Brazil {usd(-owes)}</span>.</> : owes > 0.004 ? <>Brazil owes GZ28US {usd(owes)}.</> : <>Even.</>}</p>
-        <p className="text-sm text-gray-300 mt-1">One Brazil side, two books: {['GZ28LEGACY', 'GZ28BR'].map(b => { const t = (data.totals.byBook || {})[b] || { brOwes: 0, usOwes: 0, n: 0 }; return `${b} ${usd(t.brOwes - t.usOwes)} (${t.n})` }).join(' · ')}</p>
+        {/* 19/12/2026: os dois livros do Brasil, cada um com o seu saldo explícito (Balanço: «Due to/from GZ28BR» e «Due to/from GZ28LEGACY»). */}
+        <div className="flex flex-wrap gap-3 mt-2">
+          {['GZ28BR', 'GZ28LEGACY'].map(b => { const t = (data.totals.byBook || {})[b] || { brOwes: 0, usOwes: 0, n: 0 }; const v = t.brOwes - t.usOwes; return (
+            <div key={b} className="bg-gray-950 border border-gray-800 rounded-xl px-4 py-2">
+              <p className="text-xs font-bold text-gray-400">BOOK {b} · {t.n} lines</p>
+              <p className={`text-xl font-bold tabular-nums ${moneyColor(v)}`}>{Math.abs(v) < 0.005 ? 'even' : v > 0 ? `${b} owes GZ28US ${usd(v)}` : `GZ28US owes ${b} ${usd(-v)}`}</p>
+            </div>) })}
+          <a href={`${BASE_PATH}/staff/book/GZ28BR`} className="self-center text-sky-400 underline text-sm">current account GZ28BR vs GZ28US →</a>
+        </div>
         <div className="overflow-x-auto mt-4">
           <table className="w-full text-sm tabular-nums">
             <thead className="text-gray-400 text-xs"><tr><th className="text-left py-1 pr-3">WHAT</th><th className="text-right py-1 px-3 text-amber-300">BR OWES (+)</th><th className="text-right py-1 px-3 text-sky-300">US OWES (−)</th><th className="text-right py-1 pl-3">LINES</th></tr></thead>

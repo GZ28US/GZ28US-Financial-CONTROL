@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase'
 import { oneRowPerInvoice } from '@/lib/flowRows'
 import { pageAll } from '@/lib/pageAll'
 import { isClientInvoice, invoiceGrand, receivableOf } from '@/lib/receivables'
+import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { docMoneyFor, primeApproved } from '@/lib/money'
 import { flowHorizonEnd } from '@/lib/flowHorizon'
 import { BASE_PATH, formatShortDate, flowClientLabel, insuresCar } from '@/lib/utils'
@@ -155,8 +156,10 @@ export default function HomePage() {
     // A ATRIBUIR (origin BUCKET) nunca é de cliente.
     const { data: invsAll } = await supabase.from('invoices').select('id, invoice_code, ride_id, client_id, service, global_discount, fl_tax_override, fl_tax_expense_date, import_margin, hiring_date, stage, origin').not('hiring_date', 'is', null).or('origin.is.null,origin.neq.BUCKET')
     // ETAPAS (19/12/2026, lib/invoiceStage.ts): toda invoice CONTRATADA (tem HIRING DATE) conta — não existe mais INCOMPLETE.
-    const invs = invsAll || []
-    const invIds = (invsAll || []).map((i: any) => String(i.id))
+    // HISTÓRICO DO ESPELHO (006.N / 085.N — lib/intercompanyHistory, a régua única de 19/12/2026) não é caixa nem markup da casa:
+    // o BR↔US mora na conta-corrente GZ28BR. Fica fora de tudo aqui (e do A RECEBER, por isClientInvoice).
+    const invs = (invsAll || []).filter((i: any) => !isIntercompanyHistory(i))
+    const invIds = invs.map((i: any) => String(i.id))
     const [pays, expsTodas, partsTodos, svcsTodos] = await Promise.all([
       childRows('invoice_incomes', 'id, invoice_id, amount, paid_at, payment_date, source, description, date_label', invIds),
       childRows('invoice_expenses', 'id, invoice_id, price, quantity, expense_date, payment_date, tax, extra, item, supplier, order_number, cancel_status', invIds),
@@ -297,7 +300,7 @@ export default function HomePage() {
     const warn: Row[] = []
     const todayR = todayYmd()
     for (const inv of invsAll || []) {
-      if (!isClientInvoice(inv.invoice_code, scopeOf(inv))) continue
+      if (!isClientInvoice(inv, scopeOf(inv))) continue
       const m = metaFor(inv.id, inv.invoice_code)
       const ip = (paysBy.get(inv.id) || []) as any[]
       const expSum = (expsBy.get(inv.id) || []).reduce((x: number, e: any) => x + expenseLine(e), 0)
@@ -317,7 +320,7 @@ export default function HomePage() {
     const loss: Row[] = []
     for (const inv of invs || []) {
       const lm = lossByInvoice.get(inv.id); if (!lm) continue
-      if (!isClientInvoice(inv.invoice_code, scopeOf(inv))) continue   // LOSS = só cliente (Márcio 09/11): casa, SC/WV, 006 não
+      if (!isClientInvoice(inv, scopeOf(inv))) continue   // LOSS = só cliente (Márcio 09/11): casa, SC/WV, 006 não
       const m = metaFor(inv.id, inv.invoice_code)
       const pctLabel = `${lm.pct.toFixed(1)}%`
       // LOSS rows label with the CAR NAME; the invoice name is the label's rollover.

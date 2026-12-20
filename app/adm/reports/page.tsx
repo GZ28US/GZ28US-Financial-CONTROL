@@ -5,6 +5,7 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { allRows } from '@/lib/allRows'
 import { soOQueConta, valorDespesa } from '@/lib/estorno'
+import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 
 const money = (n: number) => `$${(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -36,7 +37,7 @@ export default function ReportsPage() {
     const { data: invs } = await supabase
       .from('invoices')
       .select('id, invoice_code, ride_id, client_id, hiring_date, conclusion_date, delivery_date, entry_date')
-    const ready = (invs || []).filter(isReportReady)
+    const ready = (invs || []).filter(i => isReportReady(i) && !isIntercompanyHistory(i))   // histórico 006/085 fora (régua única, 19/12/2026)
     const invMap = new Map(ready.map((i: any) => [i.id, i]))
     if (ready.length === 0) { setLoading(false); return }
 

@@ -51,19 +51,23 @@ const ROWS: RowDef[] = [
   { kind: 'line', key: 'CAR_BUY', label: 'Compra de carros' },
   { kind: 'sub', keys: ['RECEIPTS_CARS', 'CAR_BUY'], label: 'Caixa dos carros (export)' },
   { kind: 'head', label: 'FINANCIAMENTO' },
-  { kind: 'line', key: 'CAPITAL', label: 'Aportes de capital' },
-  { kind: 'line', key: 'DRAW', label: 'Retiradas dos sócios (LEDGERS + PAID TO sócio)' },
+  // 19/12/2026 (5 contas-correntes): CAPITAL e DRAW = só capital_events. O que sócio pagou / recebeu por nós é CONTA-CORRENTE dele
+  // (PARTNER_CC); o que a C2B Agency LLC pagou é PARTE RELACIONADA (RELATED_PARTY) — nunca capital.
+  { kind: 'line', key: 'CAPITAL', label: 'Capital contributions (capital_events only)' },
+  { kind: 'line', key: 'DRAW', label: 'Capital draws (capital_events only)' },
+  { kind: 'line', key: 'PARTNER_CC', label: 'Partner current accounts (paid by / for partners)' },
+  { kind: 'line', key: 'RELATED_PARTY', label: 'Related party — C2B Agency LLC' },
   { kind: 'line', key: 'LOAN_IN', label: 'Empréstimos recebidos' },
   { kind: 'line', key: 'LOAN_PAY', label: 'Empréstimos amortizados' },
   { kind: 'line', key: 'INTEREST', label: 'Juros pagos' },
   // FIN 0.9.8 (João, 25/ago): quem bancou por nós — a despesa fica nas operações,
   // o financiamento espelhado zera o efeito no caixa (e casa com o Balanço).
   { kind: 'line', key: 'FUND_BR', label: 'Conta corrente BRASIL (GZ28LEGACY + GZ28BR) (bancou / recebeu por nós)' },
-  { kind: 'sub', keys: ['CAPITAL', 'DRAW', 'LOAN_IN', 'LOAN_PAY', 'INTEREST', 'FUND_BR'], label: 'Caixa de financiamento' },
+  { kind: 'sub', keys: ['CAPITAL', 'DRAW', 'PARTNER_CC', 'RELATED_PARTY', 'LOAN_IN', 'LOAN_PAY', 'INTEREST', 'FUND_BR'], label: 'Caixa de financiamento' },
 ]
 // FUND_BETO e FUND_HERALDO saíram em 11/set: eram o espelho de financiamento da conta que o sócio bancava do
 // bolso, e paid_from BETO/HERALDO não existe mais no app US (nunca existiu numa linha — zero eventos nas duas).
-const ALL_KEYS = ['RECEIPTS', 'RECEIPTS_BR', 'JOB_COST', 'BUCKET', 'PAYROLL', 'FIXED', 'MARKETING', 'APPS', 'MISC', 'BANK_FEES', 'FLEET_COST', 'EQUIP', 'STOCK', 'RECEIPTS_CARS', 'CAR_BUY', 'CAPITAL', 'DRAW', 'LOAN_IN', 'LOAN_PAY', 'INTEREST', 'FUND_BR']
+const ALL_KEYS = ['RECEIPTS', 'RECEIPTS_BR', 'JOB_COST', 'BUCKET', 'PAYROLL', 'FIXED', 'MARKETING', 'APPS', 'MISC', 'BANK_FEES', 'FLEET_COST', 'EQUIP', 'STOCK', 'RECEIPTS_CARS', 'CAR_BUY', 'CAPITAL', 'DRAW', 'PARTNER_CC', 'RELATED_PARTY', 'LOAN_IN', 'LOAN_PAY', 'INTEREST', 'FUND_BR']
 
 // Gráfico: barras de entrada (verde) e saída (vermelho) por coluna + linha do
 // caixa acumulado desde o início. SVG puro, mesmo espírito do GZ-FLOW.
@@ -103,10 +107,11 @@ export default function DfcPage() {
   const [year, setYear] = useState<string>('')          // '' = ALL (colunas viram anos)
   const [drill, setDrill] = useState<{ key: string; col: string; label: string } | null>(null)
   const [bankImplied, setBankImplied] = useState<number | null>(null)   // extrato + linhas postadas (leitura grátis)
+  const [icError, setIcError] = useState<string | null>(null)   // ledger BR↔US fora: FUND_BR incompleto — a tela diz (19/12/2026)
 
   useEffect(() => {
     loadFinancials()
-      .then(d => { const ev = buildCashEvents(d); setEvents(ev); setYear(ev.length ? ev[ev.length - 1].date.slice(0, 4) : ''); setLoading(false) })
+      .then(d => { setIcError(d.intercompanyError); const ev = buildCashEvents(d); setEvents(ev); setYear(ev.length ? ev[ev.length - 1].date.slice(0, 4) : ''); setLoading(false) })
       .catch(e => { setError(String(e?.message || e)); setLoading(false) })
     // Régua (pergunta do João, 25/ago): o acumulado do DFC deve CONVERGIR pro
     // saldo do banco — leitura grátis (cache 10min), nunca a chamada paga.
@@ -210,6 +215,7 @@ export default function DfcPage() {
         <FinBadge />
         <a href={`${BASE_PATH}/adm/financials`} className="text-gray-400 hover:text-white font-bold">← FINANCIAL HUB</a>
       </div>
+      {icError && <p className="mb-4 max-w-3xl px-4 py-2 rounded-xl bg-red-950 border border-red-800 text-red-200 font-bold">NOT TRUSTED — the BR↔US ledger did not load ({icError.slice(0, 160)}): the GZ28BR line is incomplete.</p>}
       <p className="text-gray-400 mb-5 max-w-3xl">Método direto, regime de caixa (payment_date / paid_at). Clique numa célula para ver as linhas de origem. O que ainda não foi pago não aparece aqui — está no Balanço como contas a pagar.</p>
 
       {/* RÉGUA DA CONVERGÊNCIA (João, 25/ago): quando tudo estiver lançado e

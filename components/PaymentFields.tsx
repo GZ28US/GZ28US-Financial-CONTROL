@@ -39,7 +39,7 @@ export const methodsFor = (paidTo: string | null | undefined): readonly string[]
 // Valor legado fora desta lista continua aparecendo no seletor como opção-fantasma
 // (logo abaixo, no <select>) — a tela nunca esconde o que está gravado.
 // + BETO (Márcio, 10/11/2026: «sempre que tiver PAID BY BETO é aporte dele»): a «outra área» chegou — é o fluxo dos SÓCIOS.
-// PAID BY BETO = aporte de capital do sócio, derivado da linha (lib/financials partnerContributions); nunca conta corrente BR×US.
+// PAID BY sócio = CRÉDITO na conta-corrente dele (lib/contaCorrente.server.ts, 19/12/2026) — nunca capital sozinho, nunca conta corrente BR×US.
 // OS 3 SÓCIOS (03/12/2026 — lib/partners.ts): DEMA / CHEFE / BETO no PAID BY (pagou do bolso = crédito na conta-corrente dele) e no
 // RECEIVED BY das rendas (o dinheiro ficou com ele = débito). PAID FOR (logo abaixo) diz de quem é a conta: vazio = da empresa.
 export const PAID_FROM_OPTIONS: readonly string[] = ['GZ28US', 'GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES]

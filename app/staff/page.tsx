@@ -6,7 +6,7 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH, formatUSD, toWaNumber } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
-import { isOwnerPosition } from '@/lib/partners'
+import { isOwnerPosition, partnerOf } from '@/lib/partners'
 import { StaffHrExpiryBanner } from '@/components/StaffHrPanel'
 
 type StaffMember = {
@@ -238,12 +238,15 @@ export default function StaffPage() {
           STAFF ({staff.length})
         </h1>
 
+        <div className="flex gap-3">
+        <Link href="/staff/book" className="bg-yellow-600 hover:bg-yellow-500 text-black px-6 py-4 rounded-2xl text-xl font-bold">CURRENT ACCOUNTS</Link>
         <Link
           href="/staff/new"
           className="bg-green-700 hover:bg-green-600 px-6 py-4 rounded-2xl text-xl font-bold"
         >
           ADD A NEW STAFF MEMBER
         </Link>
+        </div>
       </div>
 
       <StaffHrExpiryBanner />
@@ -313,10 +316,10 @@ export default function StaffPage() {
 
                 {isOwnerPosition(member.position) && (
                   <Link
-                    href={`/staff/${member.id}/account`}
+                    href={partnerOf(member.nickname) ? `/staff/book/${partnerOf(member.nickname)!.code}` : `/staff/${member.id}/account`}
                     className="bg-yellow-600 hover:bg-yellow-500 text-black px-5 py-3 rounded-2xl font-bold"
                   >
-                    CONTA-CORRENTE
+                    CURRENT ACCOUNT
                   </Link>
                 )}
               </div>

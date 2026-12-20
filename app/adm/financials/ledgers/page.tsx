@@ -15,12 +15,13 @@ import { supabase } from '@/lib/supabase'
 import { BASE_PATH, formatShortDate } from '@/lib/utils'
 import DatePicker from '@/components/DatePicker'
 import { PAYMENT_METHODS } from '@/components/PaymentFields'
-import { expLine, qtyLine, stockLine } from '@/lib/financials'
-import { PARTNERS as SOCIOS, PARTNER_CODES, partnerOf } from '@/lib/partners'
+import { PARTNER_CODES, partnerOf } from '@/lib/partners'
 
-// Os 3 sócios da GZ28US (João, 26/ago): vocabulário fechado > texto livre.
-// Os apelidos do cadastro do staff (lib/partners.ts, 03/12/2026). 'Heraldo' gravado antes continua lido como o Chefe.
-const PARTNERS = SOCIOS.map(p => p.nickname) as readonly string[]
+// Vocabulário fechado > texto livre (João, 26/ago). 19/12/2026: capital_events.member e financing.partner_code gravam o CÓDIGO
+// (DEMA / CHEFE / BETO / C2B) — o motor das contas-correntes casa pelo código, nunca pelo nome. Gravado antes por apelido continua
+// listado (e o guardião acusa até virar código).
+// Capital SÓ de sócio da LLC (relation MEMBER: DEMA, CHEFE, BETO). A C2B é parte relacionada: nunca capital (Márcio 19/12/2026).
+const PARTNERS = PARTNER_CODES.filter(c => partnerOf(c)?.relation === 'MEMBER') as readonly string[]
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
 const n = (v: unknown) => parseFloat(String(v)) || 0
@@ -57,14 +58,12 @@ export default function LedgersPage() {
   const [financing, setFinancing] = useState<any[]>([])
   const [finEvents, setFinEvents] = useState<any[]>([])
   const [balances, setBalances] = useState<any[]>([])
-  // APORTE EM ESPÉCIE (Márcio, 10/11/2026: «sempre que tiver PAID BY BETO é aporte dele»): linhas PAGAS com PAID BY BETO nas sete
-  // tabelas de gasto. Só leitura — nasce e morre na própria despesa; não tem par em capital_events.
-  const [inKind, setInKind] = useState<{ key: string; date: string; amount: number; label: string; who: string }[]>([])
+  // 19/12/2026: saiu o «APORTE EM ESPÉCIE» (PAID BY sócio lido como capital — Márcio: pagamento de sócio nunca vira capital sozinho).
   const [saving, setSaving] = useState(false)
 
   // formulários
   const [cap, setCap] = useState({ event_date: '', kind: 'CONTRIBUTION', member: '', amount: '', method: '', description: '' })
-  const [loan, setLoan] = useState({ lender: '', start_date: '', rate_apr: '', description: '' })
+  const [loan, setLoan] = useState({ lender: '', partner_code: '', start_date: '', rate_apr: '', description: '' })
   const [evt, setEvt] = useState({ financing_id: '', event_date: '', kind: 'DISBURSEMENT', amount: '', description: '' })
   const [bal, setBal] = useState({ balance_date: '', account: '', balance: '', notes: '' })
 
@@ -79,14 +78,6 @@ export default function LedgersPage() {
     ])
     if (c.error || f.error || e.error || b.error) { setReady(false); return }
     setCapital(c.data || []); setFinancing(f.data || []); setFinEvents(e.data || []); setBalances(b.data || [])
-    const num = (r: any) => parseFloat(r.amount) || 0
-    const T: [string, (r: any) => number, (r: any) => string][] = [
-      ['invoice_expenses', expLine, r => [r.item, r.supplier].filter(Boolean).join(' · ')], ['assets', qtyLine, r => r.description || ''], ['assets_expenses', num, r => r.description || ''],
-      ['inputs', qtyLine, r => r.description || ''], ['inventory', stockLine, r => r.description || ''], ['fixed_cost_expenses', num, r => r.description || ''], ['staff_expenses', num, r => r.description || r.type || ''],
-    ]
-    const got = await Promise.all(T.map(([t]) => supabase.from(t).select('*').in('paid_from', PARTNER_CODES as string[]).not('payment_date', 'is', null)))
-    const rows = got.flatMap((g, i) => (g.data || []).filter((r: any) => (T[i][0] !== 'inventory' || r.source_type === 'PURCHASED') && !(T[i][0] === 'staff_expenses' && String(r.origin || '').toUpperCase() === 'PERSONAL') && String(r.paid_to || '').toUpperCase() !== String(r.paid_from || '').toUpperCase()).map((r: any) => ({ key: T[i][0] + ':' + r.id, date: String(r.payment_date).slice(0, 10), amount: T[i][1](r), label: T[i][2](r), who: partnerOf(r.paid_from)?.member || String(r.paid_from) })))
-    setInKind(rows.sort((a, b) => b.date.localeCompare(a.date)))
     setReady(true)
   }
 
@@ -181,19 +172,7 @@ export default function LedgersPage() {
             </div>
           )}
 
-          {inKind.length > 0 && (
-            <div className="bg-gray-900 border border-gray-800 rounded-3xl overflow-hidden mb-2 mt-4">
-              <div className="px-5 py-3 text-sm text-gray-400">APORTE EM ESPÉCIE · PAID BY {PARTNER_CODES.join(' / ')} — conta que o sócio pagou do bolso (extrato completo: STAFF → CONTA-CORRENTE). Vem da própria despesa; para mudar, mude o PAID BY da linha. Total {usd(inKind.reduce((s, r) => s + r.amount, 0))}</div>
-              {inKind.map(r => (
-                <div key={r.key} className="px-5 py-3 flex items-center gap-4 border-t border-gray-800">
-                  <span className="text-gray-400 text-sm w-24 shrink-0">{formatShortDate(r.date)}</span>
-                  <span className="px-3 py-1 rounded-full text-sm font-bold shrink-0 bg-emerald-950 text-emerald-400">APORTE</span>
-                  <span className="flex-1 truncate">{r.who} — {r.label}</span>
-                  <span className="text-xl font-bold tabular-nums whitespace-nowrap">{usd(r.amount)}</span>
-                </div>
-              ))}
-            </div>
-          )}
+          <p className="text-sm text-gray-400 mt-4">What a partner paid, lent or is owed is NOT capital (19/12/2026): it lives in each member&apos;s current account — <a href={BASE_PATH + '/staff/book'} className="text-sky-400 underline">CURRENT ACCOUNTS</a> (GZ28BR, C2B, DEMA, BETO, CHEFE vs GZ28US). Capital is only what is posted here.</p>
 
           {/* ── EMPRÉSTIMOS & FINANCIAMENTOS ────────────────────────── */}
           <div className="border-t border-gray-800 pt-6 mt-8">
@@ -204,6 +183,14 @@ export default function LedgersPage() {
               <p className="text-lg font-bold mb-4">NEW CONTRACT</p>
               <div className="grid grid-cols-1 gap-5">
                 <Field label="LENDER" value={loan.lender} onChange={v => setLoan({ ...loan, lender: v })} placeholder="Quem emprestou — banco, financeira ou sócio" />
+                <div>
+                  <label className="block mb-2 text-lg font-bold">RELATED PARTY</label>
+                  <select value={loan.partner_code} onChange={e => setLoan({ ...loan, partner_code: e.target.value })} className={inputClass}>
+                    <option value="">None — third party (bank, finance company)</option>
+                    {PARTNER_CODES.map(c => <option key={c} value={c}>{c} — {partnerOf(c)?.member}</option>)}
+                  </select>
+                  <p className="text-sm text-gray-500 mt-1">A member&apos;s loan goes into that member&apos;s current account (matched by this code, never by the lender&apos;s name).</p>
+                </div>
                 <DatePicker label="START DATE" value={loan.start_date} onChange={v => setLoan({ ...loan, start_date: v })} />
                 <div>
                   <label className="block mb-2 text-lg font-bold">RATE % / YEAR</label>
@@ -213,7 +200,7 @@ export default function LedgersPage() {
                     tinham description — faltava a CAIXA. Proveniência mora aqui. */}
                 <Field label="NOTES" value={loan.description} onChange={v => setLoan({ ...loan, description: v })} placeholder="A história do contrato: de onde veio o dinheiro, pra que serve, nº de confirmação…" />
                 <button disabled={saving || !loan.lender.trim()} className="w-full bg-blue-700 hover:bg-blue-600 disabled:opacity-50 px-6 py-4 rounded-2xl text-xl font-bold"
-                  onClick={() => save('financing', { lender: loan.lender.trim(), start_date: loan.start_date || null, rate_apr: loan.rate_apr ? n(loan.rate_apr) : null, description: loan.description.trim() || null }, () => setLoan({ lender: '', start_date: '', rate_apr: '', description: '' }))}>
+                  onClick={() => save('financing', { lender: loan.lender.trim(), partner_code: loan.partner_code || null, start_date: loan.start_date || null, rate_apr: loan.rate_apr ? n(loan.rate_apr) : null, description: loan.description.trim() || null }, () => setLoan({ lender: '', partner_code: '', start_date: '', rate_apr: '', description: '' }))}>
                   + ADD CONTRACT
                 </button>
               </div>
@@ -223,6 +210,7 @@ export default function LedgersPage() {
               <div key={f.id} className="bg-gray-900 border border-gray-800 rounded-3xl p-5 mb-5">
                 <div className="flex items-center gap-3 flex-wrap">
                   <span className="text-xl font-bold">{f.lender}</span>
+                  {f.partner_code ? <a href={BASE_PATH + '/staff/book/' + f.partner_code} className="px-3 py-1 rounded-full text-sm font-bold bg-violet-950 text-violet-300">RELATED PARTY · {f.partner_code}</a> : <span className="px-3 py-1 rounded-full text-sm font-bold bg-gray-800 text-gray-400">THIRD PARTY</span>}
                   {f.rate_apr != null && <span className="px-3 py-1 rounded-full text-sm font-bold bg-gray-800 text-gray-300">{f.rate_apr}% a.a.</span>}
                   <span className="ml-auto px-3 py-1 rounded-full text-sm font-bold bg-amber-950 text-amber-300 tabular-nums">DEVEDOR {usd(loanBalance(f.id))}</span>
                   <button onClick={() => del('financing', f.id)} className="text-gray-600 hover:text-red-400 font-bold text-lg px-1" title="Apaga o contrato e os eventos">✕</button>

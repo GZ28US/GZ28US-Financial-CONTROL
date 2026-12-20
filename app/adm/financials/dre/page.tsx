@@ -10,7 +10,8 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, fleetSales, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
+import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, fleetSales, partOutSales, todayNY, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
+import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf, isWip } from '@/lib/invoiceStage'
 
@@ -51,6 +52,8 @@ export default function DrePage() {
     let carRev = 0, carFlTax = 0, carDiscount = 0, carCost = 0
     let missingConclusion = 0
     for (const inv of d.invoices) {
+      // HISTÓRICO DO ESPELHO (006.N / 085.N — lib/intercompanyHistory, régua única 19/12/2026): nem receita nem custo da GZ28US.
+      if (isIntercompanyHistory(inv)) continue
       const t = invoiceTotals(d, inv)
       const rscope = rideScope(d, inv)
       const ours = rscope === 'OWN' || rscope === 'TOOL' || rscope === 'DONOR' || rscope === 'PART_OUT'
@@ -74,17 +77,18 @@ export default function DrePage() {
       if (ours) fleetCost += t.cost                                    // frota OWN/TOOL dentro do CPV as-booked
       else if (isWip(inv) && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) wipOpen += t.cost   // job aberto (APPROVED / IN PROGRESS — lib/invoiceStage.ts) e carro ainda aqui (EXPORTED = entregue)
     }
+    const todayYmd = todayNY()   // Orlando, nunca UTC (entre 20h e 24h o dia virava)
+    const incurred = (f: any) => !!f.payment_date || !f.expense_date || String(f.expense_date) <= todayYmd
     const brutaTotal = parts + flTax + services
     const liquida = brutaTotal - discount - flTax
     const lucroBruto = liquida - cost
     // Decisão dos sócios (Marcio+Beto, 26/ago): retiradas ao mínimo — o pessoal
     // dos sócios é custo de equipe (sócio também é equipe). TUDO de expenses entra.
-    const payroll = d.expenses.reduce((s, e) => s + (parseFloat(e.amount) || 0), 0)
+    // 19/12/2026: a folha também só conta o INCORRIDO (a régua do OPEX): linha agendada do futuro não é custo de hoje.
+    const payroll = d.expenses.filter(e => incurred(e)).reduce((s, e) => s + (parseFloat(e.amount) || 0), 0)
     // FIN 0.13.1: conta AGENDADA do futuro (o gerador cria 6 meses à frente)
     // NÃO é custo incorrido — 67 linhas/$70k inflavam o OPEX acumulado.
     // Passada sem baixa continua contando (competência: a conta venceu).
-    const todayYmd = new Date().toISOString().slice(0, 10)
-    const incurred = (f: any) => !!f.payment_date || !f.expense_date || String(f.expense_date) <= todayYmd
     const fixedBy: Record<string, number> = {}
     for (const f of d.fixedExpenses) {
       if (!incurred(f)) continue
@@ -127,6 +131,9 @@ export default function DrePage() {
   // VENDA DE CARRO DA FROTA (09/12/2026): o que entrou pela venda − o valor de livro. lib/financials fleetSales.
   const sales = useMemo(() => (d ? fleetSales(d) : []), [d])
   const saleGain = sales.reduce((s, x) => s + x.gain, 0)
+  // VENDA DE PEÇA DE PART-OUT (19/12/2026 — PO.002 PrisionBreak, GZ28US dona): carcaça nossa não fatura, mas o dinheiro das peças
+  // vendidas a terceiros é receita. lib/finCore partOutSales (o custo dessas invoices já está no CPV as-booked).
+  const partOut = useMemo(() => (d ? partOutSales(d) : { rows: [], total: 0 }), [d])
 
   const v = useMemo(() => {
     if (!m) return null
@@ -142,9 +149,9 @@ export default function DrePage() {
     const liquida = brutaTotal - discount - flTax
     const lucroBruto = liquida - cost - m.bucket   // compras a atribuir descontam aqui (ebitda/resultado seguem)
     const ebitda = lucroBruto - m.opex
-    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) + saleGain
+    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) + saleGain + partOut.total
     return { parts, flTax, discount, cost, brutaTotal, liquida, lucroBruto, ebitda, resultado, margemPct: liquida ? (lucroBruto / liquida * 100).toFixed(1) + '%' : '—' }
-  }, [m, scope, dep, saleGain])
+  }, [m, scope, dep, saleGain, partOut])
 
   // DRILL (João, 26/ago): o que compõe cada linha, com valor por somador.
   const comp = useMemo((): Record<string, { label: string; amount: number; href?: string }[]> => {
@@ -161,7 +168,7 @@ export default function DrePage() {
     for (const inv of d.invoices) {
       const rscope2 = rideScope(d, inv)
       const ours = rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT'
-      if (ours) continue
+      if (ours || isIntercompanyHistory(inv)) continue
       const t = invoiceTotals(d, inv)
       const mm = invoiceMeta(d, inv.id)
       const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null
@@ -178,7 +185,7 @@ export default function DrePage() {
     const bySupplier = (ct: string): CompRow[] => {
       const acc = new Map<string, number>()
       for (const f of d.fixedExpenses) {
-        if (!(f.payment_date || !f.expense_date || String(f.expense_date) <= new Date().toISOString().slice(0, 10))) continue
+        if (!(f.payment_date || !f.expense_date || String(f.expense_date) <= todayNY())) continue
         const sup = d.fixedSuppliers.get(f.supplier_id)
         const sct0 = sup?.cost_type || 'UNCLASSIFIED'
         if ((sct0 === 'MERCHANDISE' ? 'MARKETING' : sct0) !== ct) continue
@@ -193,7 +200,7 @@ export default function DrePage() {
       parts: cap(partsL), services: cap(svcL), fltax: cap(taxL), discount: cap(discL), cost: cap(costL),
       bucket: cap(d.bucket.map((e: any) => ({ label: [String(e.payment_date || '').slice(0, 10), e.supplier, e.item].filter(Boolean).join(' · '), amount: expLine(e), href: '/adm/bank#a-atribuir' }))),
       payroll: cap([
-        ...d.expenses.map((e: any) => ({ label: (e.origin === 'PERSONAL' ? 'PESSOAL · ' : '') + (e.description || e.type || '—'), amount: parseFloat(e.amount) || 0, href: '/staff' })),
+        ...d.expenses.filter((e: any) => e.payment_date || !e.expense_date || String(e.expense_date) <= todayNY()).map((e: any) => ({ label: (e.origin === 'PERSONAL' ? 'PESSOAL · ' : '') + (e.description || e.type || '—'), amount: parseFloat(e.amount) || 0, href: '/staff' })),
         ...d.inputs.filter((x: any) => x.category === 'APARTMENT' || x.category === 'CATS').map((x: any) => ({ label: (x.category === 'CATS' ? 'MASCOTES · ' : 'APARTAMENTO · ') + (x.description || ''), amount: qtyLine(x), href: '/supplies' })),
         ...bySupplier('STAFF').map(r => ({ ...r, label: 'BENEFÍCIO · ' + r.label })),
         ...d.inputs.filter((x: any) => x.category === 'TEAM').map((x: any) => ({ label: 'COMIDA/TEAM · ' + (x.description || ''), amount: qtyLine(x), href: '/supplies' })),
@@ -231,7 +238,7 @@ export default function DrePage() {
     let openJobs = 0, noDate = 0
     for (const inv of d.invoices) {
       const rscope2 = rideScope(d, inv)
-      if (rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT') continue
+      if (rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT' || isIntercompanyHistory(inv)) continue
       const rd = recognitionDate(d, inv)
       if (!rd) { if (stageOf(inv) === 'DONE') noDate++; else openJobs++; continue }   // receita reconhecida na CONCLUSION DATE (etapa DONE); antes disso é WIP, fora
       const t = invoiceTotals(d, inv)
@@ -244,13 +251,13 @@ export default function DrePage() {
       add('CPV', rd, t.cost - carC)
     }
     for (const f of d.fixedExpenses) {
-      if (!(f.payment_date || !f.expense_date || String(f.expense_date) <= new Date().toISOString().slice(0, 10))) continue
+      if (!(f.payment_date || !f.expense_date || String(f.expense_date) <= todayNY())) continue
       const sup = d.fixedSuppliers.get(f.supplier_id)
       const ct = sup?.cost_type || 'UNCLASSIFIED'
       const line = ct === 'STAFF' ? 'EQUIPE' : ct === 'APP' ? 'APP' : (ct === 'MARKETING' || ct === 'MERCHANDISE') ? 'MKT' : ct === 'BANK' ? 'BANK' : ct === 'FLEET' ? 'FLEET' : ct === 'ASSET' ? 'ASSET' : ct === 'FIXED' ? 'FIXED' : 'UNCLASS'
       add(line, f.expense_date || f.payment_date, parseFloat(f.amount) || 0)
     }
-    for (const x of d.expenses) add('EQUIPE', x.payment_date || x.expense_date, parseFloat(x.amount) || 0)
+    for (const x of d.expenses) if (x.payment_date || !x.expense_date || String(x.expense_date) <= todayNY()) add('EQUIPE', x.payment_date || x.expense_date, parseFloat(x.amount) || 0)
     for (const x of d.inputs) {
       const line = (x.category === 'TEAM' || x.category === 'APARTMENT' || x.category === 'CATS') ? 'EQUIPE' : 'CONSUM'
       add(line, x.purchase_date || x.payment_date, qtyLine(x))
@@ -262,6 +269,8 @@ export default function DrePage() {
     for (const e of (d.financingEvents || [])) if (e.kind === 'INTEREST') add('JUROS', e.event_date, parseFloat(e.amount) || 0)
     // Venda de carro da frota, no período da venda. Esta visão é EX-depreciação: aqui entra venda − CUSTO.
     for (const s of fleetSales(d)) add('FLEETSALE', s.soldAt, s.proceeds - s.cost)
+    // Venda de peça de PART-OUT (PO.002 PrisionBreak, dono GZ28US): no dia em que o dinheiro entrou.
+    for (const r of partOutSales(d).rows) add('PARTOUT', r.date, r.amount)
     const periods = mode === 'ANO'
       ? Object.values(acc).flatMap(o => Object.keys(o)).filter((v2, i, a2) => a2.indexOf(v2) === i).sort()
       : mode === 'MES' ? Array.from({ length: 12 }, (_, i) => pYear + '-' + String(i + 1).padStart(2, '0'))
@@ -296,6 +305,7 @@ export default function DrePage() {
       { cells: ['(−) Depreciação da frota', dep === null ? 'rode MIGRATION_g4_fleet.sql' : usd(-dep.accum)] },
       { cells: ['(−) Resultado financeiro (juros)', m.juros === null ? 'sem lançamento (LEDGERS)' : usd(-m.juros)] },
       ...(sales.length ? [{ cells: ['(±) Venda de carro da frota (venda − valor de livro)', usd(saleGain)] }] : []),
+      ...(partOut.rows.length ? [{ cells: ['(+) Venda de peças de part-out', usd(partOut.total)] }] : []),
       { cells: ['RESULTADO ACUMULADO', usd(v.resultado)], bold: true },
     ]
     if (scope === 'OFICINA') rows.push({ cells: ['FORA DESTA VISÃO — carros (export): faturado', usd(m.carRev) + ' · custo ' + usd(m.carCost)] })
@@ -405,7 +415,8 @@ export default function DrePage() {
           { label: 'EBITDA', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0), bold: true },
           { label: '(−) Juros', get: p2 => -val('JUROS', p2), neg: true },
           { label: '(±) Venda de carro da frota (venda − custo)', get: p2 => val('FLEETSALE', p2) },
-          { label: 'RESULTADO (ex-depreciação)', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0) - val('JUROS', p2) + val('FLEETSALE', p2), bold: true },
+          { label: '(+) Venda de peças de part-out', get: p2 => val('PARTOUT', p2) },
+          { label: 'RESULTADO (ex-depreciação)', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0) - val('JUROS', p2) + val('FLEETSALE', p2) + val('PARTOUT', p2), bold: true },
         ]
         const lbl = (p2: string) => mode === 'MES' ? ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'][Number(p2.slice(5, 7)) - 1] : p2
         return (
@@ -510,6 +521,8 @@ export default function DrePage() {
           <Row label="(−) Depreciação da frota" value={dep === null ? null : -dep.accum} sub k="dep"
             note={dep === null ? 'rode MIGRATION_g4_fleet.sql e classifique a frota' : 'linear por linha de custo, da data de cada gasto · DESENVOLVIMENTO + TRABALHO depreciam · MONUMENTO e RESERVA ao custo (G4 vivo, 25/ago)'} />
           <Row label="(−) Resultado financeiro (juros)" value={m.juros === null ? null : -m.juros} sub k="juros" note={m.juros === null ? 'lance os empréstimos no livro LEDGERS' : 'juros pagos, do livro de empréstimos'} />
+          {partOut.rows.length > 0 && <Row label="(+) Venda de peças de part-out" value={partOut.total} sub k="partout"
+            note={partOut.rows.map(r => `${r.code}${r.car ? ' ' + r.car : ''}: ${r.date.split('-').reverse().join('/')} ${usd(r.amount)}`).join(' · ')} />}
           {sales.length > 0 && <Row label="(±) Venda de carro da frota" value={saleGain} sub k="fleetsale"
             note={sales.map(s => `${s.code} ${s.name}: vendido ${s.soldAt.split('-').reverse().join('/')}${s.soldTo ? ' → ' + s.soldTo : ''} por ${usd(s.proceeds)} − valor de livro ${usd(s.book)} (custo ${usd(s.cost)} − depreciação ${usd(s.depAtSale)})`).join(' · ')} />}
           <Row label="RESULTADO ACUMULADO" value={v.resultado} />

@@ -5,6 +5,7 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { BASE_PATH, formatShortDate, flowClientLabel } from '@/lib/utils'
 import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
+import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 
 function formatUSD(v: number) { return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(v) }
 
@@ -124,7 +125,8 @@ export default function PaymentsPage() {
     // Quotes are not real money in/out — never count their payments or expenses
     // in the PAST report (they have no income, but a quote's built-up expenses can
     // carry a payment_date and would otherwise leak in).
-    const notQuote = (invId: string) => !!invById.get(invId)?.hiring_date   // contratada = tem HIRING DATE (lib/invoiceStage.ts)
+    // + HISTÓRICO DO ESPELHO (006.N / 085.N, lib/intercompanyHistory — régua única, 19/12/2026) não é dinheiro da casa: mora na conta GZ28BR.
+    const notQuote = (invId: string) => !!invById.get(invId)?.hiring_date && !isIntercompanyHistory(invById.get(invId))   // contratada = tem HIRING DATE (lib/invoiceStage.ts)
     const paysReal = (pays || []).filter((p: any) => notQuote(p.invoice_id))
     const expsReal = soOQueConta((exps || []).filter((e: any) => notQuote(e.invoice_id)), valorDespesa, e => e.invoice_id)
 
