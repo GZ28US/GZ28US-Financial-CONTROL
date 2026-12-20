@@ -211,8 +211,9 @@ export default function HomePage() {
     // INCOMPLETE entra SÓ no A RECEBER (Márcio 09/11: «tudo o que temos pra receber de todos… tudo tem que aparecer aí» —
     // US.021.1 Marcelo e US.017.1 DarkAngel sumiam). Caixa, markup, DUE by GZ28US e impostos seguem só REALTIME/CLOSED.
     // A ATRIBUIR (origin BUCKET) nunca é de cliente.
-    const { data: invsAll } = await supabase.from('invoices').select('id, invoice_code, ride_id, client_id, service, global_discount, fl_tax_override, fl_tax_expense_date, import_margin, live_status, origin').eq('is_quote', false).in('live_status', ['REALTIME', 'CLOSED', 'INCOMPLETE']).or('origin.is.null,origin.neq.BUCKET')
-    const invs = (invsAll || []).filter((i: any) => i.live_status !== 'INCOMPLETE')
+    const { data: invsAll } = await supabase.from('invoices').select('id, invoice_code, ride_id, client_id, service, global_discount, fl_tax_override, fl_tax_expense_date, import_margin, hiring_date, stage, origin').not('hiring_date', 'is', null).or('origin.is.null,origin.neq.BUCKET')
+    // ETAPAS (19/12/2026, lib/invoiceStage.ts): toda invoice CONTRATADA (tem HIRING DATE) conta — não existe mais INCOMPLETE.
+    const invs = invsAll || []
     const invIds = (invsAll || []).map((i: any) => String(i.id))
     const [pays, expsTodas, partsTodos, svcsTodos] = await Promise.all([
       childRows('invoice_incomes', 'id, invoice_id, amount, paid_at, payment_date, source, description, date_label', invIds),
@@ -263,7 +264,7 @@ export default function HomePage() {
     for (const inv of invsAll || []) {
       const ride = inv.ride_id ? ridesById.get(inv.ride_id) : null
       const cid = inv.client_id || ride?.client_id || null
-      if (inv.live_status !== 'INCOMPLETE') codeById.set(inv.id, inv.invoice_code)   // filhas de INCOMPLETE ficam fora das outras listas
+      codeById.set(inv.id, inv.invoice_code)
       const clientName = cid ? flowClientLabel(clientsById.get(cid) || '') : ''
       const carName = ride ? (ride.project_name || [ride.model, ride.version].filter(Boolean).join(' ')) : ''
       const invoiceName = inv.service || inv.invoice_code

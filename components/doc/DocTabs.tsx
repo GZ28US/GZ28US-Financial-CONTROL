@@ -7,6 +7,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { fmtDay } from '@/lib/orlando'
+import { stageOf, STAGE_LABEL, STAGE_HINT, STAGE_CLASS } from '@/lib/invoiceStage'
 
 type S = Record<string, any>
 type Act = (action: string, body?: Record<string, unknown>) => Promise<any>
@@ -150,21 +151,19 @@ function DutyAdd({ act, staff }: { act: Act; staff: S[] }) {
   </div>
 }
 
-// STATUS ▾ — the C-18 gate as a checklist (§6.4): ONLINE ⇄ CLOSED, never a silent demotion.
-export function StatusSheet({ s, act, close }: { s: S; act: Act; close: () => void }) {
-  const c = s.tabs?.close, cur = s.invoice.live_status || 'INCOMPLETE'
+// STAGE ▾ (19/12/2026, lib/invoiceStage) — read-only: the stage comes from the dates (HIRING / ENTRY / CONCLUSION / LOST), no button
+// writes it. The C-18 CLOSE checklist stays as information.
+export function StatusSheet({ s, close }: { s: S; act?: Act; close: () => void }) {
+  const c = s.tabs?.close, stage = stageOf(s.invoice)
   return <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center" onClick={close}>
     <div className="bg-gray-950 border border-gray-800 rounded-t-2xl sm:rounded-2xl w-full max-w-md p-4" onClick={e => e.stopPropagation()}>
-      <div className="flex justify-between items-center mb-3"><h2 className="font-bold">STATUS · now {cur === 'REALTIME' ? 'ONLINE' : cur}</h2><button onClick={close} className="text-gray-400">✕</button></div>
+      <div className="flex justify-between items-center mb-3"><h2 className="font-bold flex items-center gap-2">STAGE <span className={'px-2 py-0.5 rounded text-xs font-bold ' + STAGE_CLASS[stage]}>{STAGE_LABEL[stage]}</span></h2><button onClick={close} className="text-gray-400">✕</button></div>
+      <div className="text-xs text-gray-400 mb-3">{STAGE_HINT[stage]} — the stage is computed from the dates; to change it, edit HIRING / ENTRY / CONCLUSION / LOST DATE in the editor.</div>
       {c && <div className="text-sm space-y-1">
         {c.items.map((i: S) => <div key={i.key} className={i.ok ? 'text-emerald-400' : 'text-red-300'}>{i.ok ? '✓' : '✖'} {i.label}{i.fix ? <div className="text-xs text-gray-400 ml-5">{i.fix}</div> : null}</div>)}
         {c.planUnpaid.length > 0 && <div className="text-red-400 text-xs mt-2">plan rows unpaid: {c.planUnpaid.map((p: S) => `${p.seq} ${p.label}`).join(' · ')} (A/R — does not block CLOSED)</div>}
       </div>}
-      <div className="flex gap-2 mt-4">
-        {cur !== 'REALTIME' && cur !== 'CLOSED' && <button className="flex-1 min-h-[44px] rounded bg-blue-700 font-bold" onClick={async () => { if (await act('status', { to: 'REALTIME' })) close() }}>SET ONLINE</button>}
-        {cur !== 'CLOSED' && <button disabled={!c?.ok} className="flex-1 min-h-[44px] rounded bg-emerald-600 text-black font-bold disabled:opacity-40" onClick={async () => { if (await act('status', { to: 'CLOSED' })) close() }}>CLOSE</button>}
-        {cur === 'CLOSED' && <button className="flex-1 min-h-[44px] rounded bg-gray-800 font-bold" onClick={async () => { if (confirm('Re-open this CLOSED invoice to ONLINE?') && await act('status', { to: 'REALTIME', reopen: true })) close() }}>RE-OPEN (ONLINE)</button>}
-      </div>
+
     </div>
   </div>
 }

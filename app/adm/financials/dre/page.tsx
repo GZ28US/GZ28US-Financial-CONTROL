@@ -12,6 +12,7 @@ import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
 import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, fleetSales, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
 import { downloadStatementPdf } from '@/lib/statementPdf'
+import { stageOf, isWip } from '@/lib/invoiceStage'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
 
@@ -69,9 +70,9 @@ export default function DrePage() {
         carCost += d.invExpenses.filter((e: any) => e.invoice_id === inv.id && isCarLine(e.item, expLine(e), nick))
           .reduce((s: number, e: any) => s + expLine(e), 0)
       }
-      if (inv.live_status === 'CLOSED' && !recognitionDate(d, inv)) missingConclusion++
+      if (stageOf(inv) === 'DONE' && !recognitionDate(d, inv)) missingConclusion++
       if (ours) fleetCost += t.cost                                    // frota OWN/TOOL dentro do CPV as-booked
-      else if (inv.live_status === 'INCOMPLETE' && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) wipOpen += t.cost   // job aberto (só INCOMPLETE; ONLINE é concluída) e carro ainda aqui (EXPORTED = entregue)
+      else if (isWip(inv) && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) wipOpen += t.cost   // job aberto (APPROVED / IN PROGRESS — lib/invoiceStage.ts) e carro ainda aqui (EXPORTED = entregue)
     }
     const brutaTotal = parts + flTax + services
     const liquida = brutaTotal - discount - flTax
@@ -232,7 +233,7 @@ export default function DrePage() {
       const rscope2 = rideScope(d, inv)
       if (rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT') continue
       const rd = recognitionDate(d, inv)
-      if (!rd) { if (inv.live_status === 'CLOSED' || inv.live_status === 'REALTIME') noDate++; else openJobs++; continue }   // ONLINE = concluída como CLOSED (Márcio 10/12/2026); só INCOMPLETE é WIP, fora
+      if (!rd) { if (stageOf(inv) === 'DONE') noDate++; else openJobs++; continue }   // receita reconhecida na CONCLUSION DATE (etapa DONE); antes disso é WIP, fora
       const t = invoiceTotals(d, inv)
       const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null
       const carP = off ? d.invParts.filter((p: any) => p.invoice_id === inv.id && isCarLine(p.description, (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), nick)).reduce((s3: number, p: any) => s3 + (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), 0) : 0

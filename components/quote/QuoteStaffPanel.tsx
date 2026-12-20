@@ -17,6 +17,7 @@ import { fmtStamp, fmtDay } from '@/lib/orlando'
 import { StatusSheet } from '@/components/doc/DocTabs'
 import { ChangeOrderSheet } from '@/components/doc/ChangeOrderSheet'
 import { isBR } from '@/lib/books'
+import { isQuote as isQuoteInvoice, stageOf, STAGE_LABEL as INV_STAGE_LABEL, STAGE_HINT as INV_STAGE_HINT, STAGE_CLASS as INV_STAGE_CLASS } from '@/lib/invoiceStage'
 
 type S = Record<string, any>
 const usd = (n: number) => 'US$ ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -62,7 +63,8 @@ export default function QuoteStaffPanel({ invoiceId, reloadKey, onChanged }: { i
   const inv = s.invoice, client = s.client, ride = s.ride
   const live = s.revisions?.find((r: S) => r.id === s.live?.id)
   const frozen: S[] = live?.installments || []
-  const isQuote = inv.is_quote
+  const isQuote = isQuoteInvoice(inv)
+  const invStage = stageOf(inv)
   const blocked = !s.actionsAllowed
 
   const primary = !isQuote ? ['deposit', 'RECORD PAYMENT'] : st.stage === 'DRAFT' ? ['plan', 'PLAN & TERMS'] : st.stage === 'SIGNED' ? ['deposit', 'RECORD DEPOSIT']
@@ -75,7 +77,7 @@ export default function QuoteStaffPanel({ invoiceId, reloadKey, onChanged }: { i
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-xl font-bold">{s.live ? `rev ${s.live.seq}` : 'not sent yet'}</h2>
           <span className="px-2 py-0.5 rounded bg-sky-900 text-sky-200 text-xs font-bold">{stageText}</span>
-          {!isQuote && <button onClick={() => setSheet('status')} className="px-2 py-0.5 rounded bg-gray-800 text-gray-300 text-xs">{inv.live_status === 'REALTIME' ? 'ONLINE' : inv.live_status || 'INCOMPLETE'} ▾</button>}
+          {!isQuote && <button onClick={() => setSheet('status')} title={INV_STAGE_HINT[invStage]} className={'px-2 py-0.5 rounded text-xs font-bold ' + INV_STAGE_CLASS[invStage]}>{INV_STAGE_LABEL[invStage]} ▾</button>}
           {s.isTest && <span className="px-2 py-0.5 rounded bg-yellow-800 text-yellow-100 text-xs font-bold">TEST</span>}
           {s.presentedDrift && <span className="px-2 py-0.5 rounded bg-red-800 text-red-100 text-xs">unsent changes</span>}
           {s.planDrift !== 0 && !isQuote && <span className="px-2 py-0.5 rounded bg-red-800 text-red-100 text-xs">balance ≠ plan ({cents(s.planDrift)})</span>}
@@ -147,7 +149,7 @@ export default function QuoteStaffPanel({ invoiceId, reloadKey, onChanged }: { i
             {s.liveLink && <button onClick={() => act('rotate')} className="px-3 py-2 rounded bg-gray-800 text-left">ROTATE LINK (old link stops working)</button>}
             {!isQuote && s.coBase && <button onClick={() => setSheet('co')} className="px-3 py-2 rounded bg-gray-800 text-left">+ CHANGE ORDER</button>}
             {!isQuote && s.live?.kind === 'CHANGE_ORDER' && !s.approvalOnLive && <button onClick={() => setSheet('approve')} className="px-3 py-2 rounded bg-gray-800 text-left">RECORD CHANGE-ORDER APPROVAL (inside the §559.909 band)</button>}
-            {!isQuote && <button onClick={() => setSheet('status')} className="px-3 py-2 rounded bg-gray-800 text-left">STATUS ▾ (ONLINE / CLOSE checklist)</button>}
+            {!isQuote && <button onClick={() => setSheet('status')} className="px-3 py-2 rounded bg-gray-800 text-left">STAGE ▾ (from the dates · CLOSE checklist)</button>}
             {isQuote && <button onClick={() => setSheet('void')} className="px-3 py-2 rounded bg-red-900 text-left">VOID</button>}
           </div></Sheet>}
       </div>
@@ -248,12 +250,12 @@ function DepositSheet({ s, close, act }: { s: S; close: () => void; act: any }) 
   const [paidOn, setPaidOn] = useState(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()))
   const [ref, setRef] = useState(''), [incomeId, setIncomeId] = useState(openIncomes[0]?.id || '')
   const [method, setMethod] = useState('SHOP_TEXT'), [note, setNote] = useState('')
-  const needsApproval = s.invoice.is_quote && !s.approvalOnLive
-  return <Sheet title={s.invoice.is_quote ? 'RECORD DEPOSIT' : 'RECORD PAYMENT'} close={close}>
+  const needsApproval = isQuoteInvoice(s.invoice) && !s.approvalOnLive
+  return <Sheet title={isQuoteInvoice(s.invoice) ? 'RECORD DEPOSIT' : 'RECORD PAYMENT'} close={close}>
     {needsApproval && <div className="mb-3"><div className="text-xs text-amber-300 mb-1">How did the client approve?</div>
       <select value={method} onChange={e => setMethod(e.target.value)} className={inp}>{[['SHOP_TEXT', 'by text'], ['SHOP_PHONE', 'by phone'], ['SHOP_IN_PERSON', 'in person'], ['SHOP_EMAIL', 'by e-mail']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       <input value={note} onChange={e => setNote(e.target.value)} placeholder="note (mandatory)" className={inp + ' mt-2'} /></div>}
-    {!s.live && !s.invoice.is_quote && openIncomes.length > 0 && <select value={incomeId} onChange={e => { setIncomeId(e.target.value); const i = openIncomes.find(x => x.id === e.target.value); if (i) setAmount(String(i.amount)) }} className={inp + ' mb-2'}>
+    {!s.live && !isQuoteInvoice(s.invoice) && openIncomes.length > 0 && <select value={incomeId} onChange={e => { setIncomeId(e.target.value); const i = openIncomes.find(x => x.id === e.target.value); if (i) setAmount(String(i.amount)) }} className={inp + ' mb-2'}>
       {openIncomes.map(i => <option key={i.id} value={i.id}>{i.description || 'income'} · {usd(i.amount)}</option>)}<option value="">+ new paid row</option></select>}
     <div className="grid grid-cols-2 gap-2">
       <select value={source} onChange={e => setSource(e.target.value)} className={inp}>{['ZELLE', 'WIRE', 'CASH', 'CHECK', 'PIX', 'OTHER'].map(x => <option key={x}>{x}</option>)}</select>

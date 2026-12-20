@@ -25,13 +25,14 @@ import { enviaUltra } from './waSend.server'
 import { WA_REPORTS_US } from './waSelfGuard.server'
 import { withSignature, normalizeTo } from './waSignature'
 import { semMarcacao } from './waMentions'
+import { isQuote } from './invoiceStage'
 
 export const FOLLOW_DAYS = 60
 const APP = 'US'
 const SITE = 'https://www.gz28us.com/ca'
 
 const SPEC: Record<ItemTable, { cols: string; label: string; where: string }> = {
-  invoice_expenses: { cols: 'item, price, quantity, invoice_id, stock_source_type, invoices(invoice_code, is_quote, origin, client_id, rides(project_code, project_name), clients(id, name, phone, country, preferred_message_method))', label: 'item', where: 'invoice' },
+  invoice_expenses: { cols: 'item, price, quantity, invoice_id, stock_source_type, invoices(invoice_code, hiring_date, origin, client_id, rides(project_code, project_name), clients(id, name, phone, country, preferred_message_method))', label: 'item', where: 'invoice' },
   inputs: { cols: 'description, unit_price, quantity, source_type', label: 'description', where: 'INPUTS' },
   inventory: { cols: 'description, unit_price, quantity, source_type', label: 'description', where: 'INVENTORY' },
   assets: { cols: 'description, unit_price, quantity', label: 'description', where: 'ASSETS' },
@@ -78,7 +79,7 @@ export async function listFollowed(db: SupabaseClient): Promise<{ items: Followe
     if (error) return { items: [], backlog: 0, semPedido: 0, error: `${table}: ${error.message}` }
     for (const r of (data || []) as any[]) {
       const inv = r.invoices || null
-      if (inv?.is_quote || inv?.origin === 'BUCKET') continue   // orçamento / balde A ATRIBUIR do Bank Link
+      if (isQuote(inv) || inv?.origin === 'BUCKET') continue   // orçamento / balde A ATRIBUIR do Bank Link
       const st = deriveDeliverStatus(r)
       if (st !== 'BOUGHT' && st !== 'SHIPPED' && st !== 'DELIVERED') continue
       const trk = String(r.tracking_number || '').trim()

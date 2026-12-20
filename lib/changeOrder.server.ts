@@ -10,6 +10,7 @@
 // above it the client approves on the link.
 import { invoiceMoneyFor } from './flTax'
 import { buildRevision, canonicalJson, sha256, type DocState, type PlanRow } from './quoteDoc.server'
+import { isQuote } from './invoiceStage'
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -37,7 +38,7 @@ export function coBand(grandBefore: number, grandAfter: number) {
 export function buildChangeOrder(s: DocState, edits: CoEdits, opts: { validUntil?: string | null } = {}) {
   const problems: string[] = []
   const inv = s.bundle.invoice
-  if (inv.is_quote) return { problems: ['still a quote — before the deposit use NEW REVISION'] } as const
+  if (isQuote(inv)) return { problems: ['still a quote — before the deposit use NEW REVISION'] } as const
   const base = approvedRevision(s)
   if (!base) return { problems: ['no approved revision to change'] } as const
   if (!s.terms) return { problems: ['no terms'] } as const

@@ -45,6 +45,7 @@ import { fetchAll, fetchBankLines, pointerKeys, mixedMembers, MIXED_GROUP, num, 
 import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
 import { isBR } from '@/lib/books'
 import { PARTNER_CODES } from '@/lib/partners'
+import { isQuote } from '@/lib/invoiceStage'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -118,7 +119,7 @@ export async function auditWires(db: any): Promise<WireAudit> {
   const [bank, ie, invoices, suppliers, aliases, fixedSuppliers] = await Promise.all([
     bankQ,
     fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, payment_date, expense_date, paid_from, paid_to, purchase_group'),
-    fetchAll(db, 'invoices', 'id, invoice_code, is_quote, origin, ride_id'),
+    fetchAll(db, 'invoices', 'id, invoice_code, hiring_date, origin, ride_id'),
     fetchAll(db, 'suppliers', 'id, name, aliases, seller'),
     aliasQ,
     fetchAll(db, 'fixed_cost_suppliers', 'id, company, cost_type'),
@@ -177,7 +178,7 @@ export function computeWireAudit(data: WireAuditData): WireAudit {
 
   // ── índices: invoices, tarifas, gêmeas do feed, o que já está casado ──
   const invById = new Map<string, any>(invoices.map((i: any) => [String(i.id), i]))
-  const realInv = (id: any) => { const i = invById.get(String(id)); return !!i && !i.is_quote && i.origin !== 'BUCKET' }
+  const realInv = (id: any) => { const i = invById.get(String(id)); return !!i && !isQuote(i) && i.origin !== 'BUCKET' }
   const invHref = (id: any) => { const i = invById.get(String(id)); if (i && i.origin === 'BUCKET') return '/adm/bank#a-atribuir'; return i && i.ride_id ? `/rides/${i.ride_id}/invoices/${id}` : '/adm/reports' }   // o mesmo do candidatePool
   const code = (e: any) => invById.get(String(e.invoice_id))?.invoice_code || '—'
   const ieById = new Map<string, any>(ie.map((e: any) => [String(e.id), e]))

@@ -65,7 +65,7 @@ async function readByIds(db: SupabaseClient, label: string, table: string, colum
 export async function readCrossingRows(dbs: CrossingDbs): Promise<CrossingRows> {
   const readAt = new Date().toISOString()
   const [usInvoices, brInvoices] = await Promise.all([
-    readAll(dbs.us, 'US', 'invoices', 'id, invoice_code, client_id, ride_id, is_quote, service, florida_taxes, global_discount, live_status, hiring_date, created_at', q => q.eq('client_id', US_CLIENT_GZ28BR)),
+    readAll(dbs.us, 'US', 'invoices', 'id, invoice_code, client_id, ride_id, service, florida_taxes, global_discount, stage, hiring_date, created_at', q => q.eq('client_id', US_CLIENT_GZ28BR)),
     readAll(dbs.br, 'BR', 'invoices', 'id, invoice_code, client_id, ride_id, is_quote, usd_rate, service, florida_taxes, global_discount, created_at', q => q.eq('client_id', BR_CLIENT_GZ28US)),
   ])
   const usIds = usInvoices.map(i => i.id), brIds = brInvoices.map(i => i.id)

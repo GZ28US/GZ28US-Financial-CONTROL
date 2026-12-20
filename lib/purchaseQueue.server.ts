@@ -171,7 +171,7 @@ async function resolveInvoice(db: SupabaseClient, term: string): Promise<{ id: s
   const { data: rides } = await rideQ.limit(2)
   if (rides?.length !== 1) return null // 0 ou ambíguo: não chutar carro em dado financeiro
   const { data: invs } = await db.from('invoices').select('id, invoice_code').eq('ride_id', rides[0].id)
-    .eq('is_quote', false).is('conclusion_date', null).order('created_at', { ascending: false }).limit(1)
+    .not('hiring_date', 'is', null).is('conclusion_date', null).is('lost_date', null).order('created_at', { ascending: false }).limit(1)
   return invs?.[0] ? { id: invs[0].id, code: invs[0].invoice_code } : null
 }
 

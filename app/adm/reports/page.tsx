@@ -20,9 +20,9 @@ function fmtDate(d: string | null) {
 
 type Row = { date: string | null; code: string; who: string; detail: string; amount: number }
 
-// Report-ready = a real (non-quote) invoice that is ONLINE ('REALTIME') or CLOSED.
+// Report-ready = every HIRED invoice (has a HIRING DATE; lib/invoiceStage.ts).
 function isReportReady(i: any) {
-  return !i.is_quote && (i.live_status === 'REALTIME' || i.live_status === 'CLOSED')
+  return !!i.hiring_date
 }
 
 export default function ReportsPage() {
@@ -35,7 +35,7 @@ export default function ReportsPage() {
   async function load() {
     const { data: invs } = await supabase
       .from('invoices')
-      .select('id, invoice_code, ride_id, client_id, is_quote, live_status, feed_status, hiring_date, conclusion_date, delivery_date, entry_date')
+      .select('id, invoice_code, ride_id, client_id, hiring_date, conclusion_date, delivery_date, entry_date')
     const ready = (invs || []).filter(isReportReady)
     const invMap = new Map(ready.map((i: any) => [i.id, i]))
     if (ready.length === 0) { setLoading(false); return }

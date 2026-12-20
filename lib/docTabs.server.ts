@@ -7,6 +7,7 @@
 // expense) and the margin re-pricer / TARGET solver / expense engine stay in the legacy editor (EDIT IN EDITOR →) for now.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { livePlan, type DocState } from './quoteDoc.server'
+import { isQuote } from './invoiceStage'
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 const okDate = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -44,7 +45,7 @@ export async function tabsExtras(db: SupabaseClient, s: DocState) {
     notes: s.bundle.notes.map(n => ({ id: n.id, note: n.note, client_visible: n.client_visible !== false, created_at: n.created_at })),
     expenses: (exp.data || []).map((e: any) => ({ ...e, total: lineTotal(e), paid: okDate(e.payment_date) })),
     duties: dut.data || [], staff: staff.data || [],
-    close: s.bundle.invoice.is_quote ? null : closeChecklist(s),
+    close: isQuote(s.bundle.invoice) ? null : closeChecklist(s),
   }
 }
 
@@ -152,19 +153,8 @@ export async function tabAction(db: SupabaseClient, s: DocState, action: string,
       return error ? dbErr(error.message) : done()
     }
     case 'status': {
-      // STATUS ▾ (§6.4): never demotes silently, never touches a quote. CLOSED only through the C-18 checklist.
-      if (s.bundle.invoice.is_quote) return no('a quote has no ONLINE/CLOSED — it becomes an invoice at the deposit', 409)
-      const to = String(b.to || '')
-      if (!['REALTIME', 'CLOSED'].includes(to)) return no('to = REALTIME | CLOSED')
-      const from = String(s.bundle.invoice.live_status || 'INCOMPLETE')
-      if (from === to) return done({ unchanged: true })
-      if (to === 'CLOSED') { const c = closeChecklist(s); if (!c.ok) return { status: 409, body: { error: 'CLOSE checklist not met', checklist: c } } }
-      if (from === 'CLOSED' && to === 'REALTIME' && !b.reopen) return no('re-open a CLOSED invoice only with {reopen:true}', 409)
-      const { data, error } = await db.from('invoices').update({ live_status: to }).eq('id', id).eq('live_status', from).select('id')
-      if (error) return dbErr(error.message)
-      if (!data?.length) return no('status changed in another tab — reload', 409)
-      await db.from('data_fixes').insert({ check_key: 'doc-status', table_name: 'invoices', row_id: id, field: 'live_status', old_value: from, new_value: to, label: `/doc STATUS · ${s.bundle.invoice.invoice_code} · ${actor}`.slice(0, 200) }).then(() => undefined, () => undefined)
-      return done({ from, to })
+      // 19/12/2026 (lib/invoiceStage): no status is written any more — the stage is a generated column computed from the dates.
+      return no('status is computed from the dates now (CONCLUSION DATE / LOST DATE) — edit the dates', 409)
     }
   }
   return null

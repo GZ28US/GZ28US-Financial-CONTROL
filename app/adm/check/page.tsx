@@ -36,6 +36,7 @@ import type { AuditItem as AuditItemT } from '@/lib/auditWires.server'   // só 
 import type { CloseScore, CloseMonth } from '@/lib/closeScore.server'
 import type { CrossingBalance } from '@/lib/crossingBalance'   // só o tipo (DC 1.56.0): o saldo das shopping invoices vem por /api/crossing/balance
 import { isBR } from '@/lib/books'
+import { stageOf, STAGE_LABEL } from '@/lib/invoiceStage'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
 // Relógio do app = Orlando (regra de 20/08): depois das 20h o UTC já é amanhã.
@@ -335,7 +336,7 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
       return d.payments.some((p: any) => p.invoice_id === i.id && (p.paid_at || p.payment_date))
     }
     const items = d.invoices
-      .filter((i: any) => i.live_status === 'CLOSED' && !derivable(i))
+      .filter((i: any) => stageOf(i) === 'DONE' && !derivable(i))
       .map((i: any) => {
         const m = invoiceMeta(d, i.id)
         // Sugestão: última atividade do invoice (pagamento recebido ou despesa
@@ -473,7 +474,7 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
       if (r.is_quote || r.origin === 'SHOP') return
       if (r.title_scope !== 'EXPORT' && r.title_scope !== 'CLIENT') return
       const invs = byRide.get(r.id) || []
-      const deliveredFact = invs.filter((i: any) => i.delivery_date && i.delivery_date <= TODAY && i.live_status === 'CLOSED')
+      const deliveredFact = invs.filter((i: any) => i.delivery_date && i.delivery_date <= TODAY && stageOf(i) === 'DONE')
       const anyDelivery = invs.some((i: any) => i.delivery_date)
       if (!r.exported && deliveredFact.length > 0) {
         const last = deliveredFact.map((i: any) => i.delivery_date).sort().pop()
@@ -854,7 +855,7 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
         const dates = ps.map((p: any) => String(p.paid_at || p.payment_date || '').slice(0, 10)).filter(Boolean).sort()
         items.push({
           href: m.href.replace('/invoices/', '/invoices/edit/'), code: m.code, label: whoFor(inv.id),
-          extra: `recebido ${usd(t.received)} de ${usd(sched)} · ${ps.length} parcela(s)${dates.length ? ` · ${dates[0]} → ${dates[dates.length - 1]}` : ''} · ${inv.live_status} — abra o EDITOR e reconstrua as linhas do que foi vendido`,
+          extra: `recebido ${usd(t.received)} de ${usd(sched)} · ${ps.length} parcela(s)${dates.length ? ` · ${dates[0]} → ${dates[dates.length - 1]}` : ''} · ${STAGE_LABEL[stageOf(inv)]} — abra o EDITOR e reconstrua as linhas do que foi vendido`,
           amount: sched,
         })
         impact += sched
@@ -1635,7 +1636,7 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
     const maxAge = ages.length ? Math.max(...ages) : 0
     // POR FORNECEDOR, com a sugestão da fila (afinidade de carro) e as invoices FECHADAS (82% das
     // compras são de carros já fechados — DC 1.44.0). «Qual carro» continua decisão de gente.
-    const invs = bucketSig.state === 'ok' && bucketSig.invoices.length ? bucketSig.invoices : d.invoices.filter((i: any) => !i.is_quote && i.ride_id && i.origin !== 'BUCKET').map((i: any) => { const r = d.rides.get(i.ride_id); return { id: i.id, code: i.invoice_code, ride_code: r?.project_code || '', ride_name: r?.project_name || '', closed: i.live_status === 'CLOSED' } })
+    const invs = bucketSig.state === 'ok' && bucketSig.invoices.length ? bucketSig.invoices : d.invoices.filter((i: any) => !!i.hiring_date && i.ride_id && i.origin !== 'BUCKET').map((i: any) => { const r = d.rides.get(i.ride_id); return { id: i.id, code: i.invoice_code, ride_code: r?.project_code || '', ride_name: r?.project_name || '', closed: stageOf(i) === 'DONE' || stageOf(i) === 'LOST' } })
     const openOpts = invs.filter(i => !i.closed).sort((a, b) => a.ride_code.localeCompare(b.ride_code)).map(i => ({ value: i.id, label: `${i.ride_code} — ${i.ride_name} · ${i.code}` }))
     const closedOpts = invs.filter(i => i.closed).sort((a, b) => a.ride_code.localeCompare(b.ride_code)).map(i => ({ value: i.id, label: `${i.ride_code} — ${i.ride_name} · ${i.code} (FECHADA)` }))
     const options = [...openOpts, { value: '__stock__', label: '📦 ESTOQUE (vira inventário)' }, { value: '__supplies__', label: '🧴 SUPPLIES (insumo CONSUMPTION)' }, ...closedOpts]
@@ -1657,22 +1658,21 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
       items, impact: items.reduce((s, i) => s + (i.amount || 0), 0),
     })
     // Balde fora do padrão: a pseudo-invoice A ATRIBUIR tem que ser UMA, sem carro,
-    // sem cliente, nunca quote, nunca REALTIME/CLOSED (senão HOME/FUTURE/clientes contam).
+    // sem cliente, nunca quote (a HOME/FUTURE/clientes o deixam de fora pelo origin BUCKET).
     const inv = d.bucketInvoice
     const bad: Item[] = []
     if (!inv) bad.push({ href: '/adm/bank', code: 'SEM BALDE', label: 'invoice A ATRIBUIR não existe', extra: 'rode MIGRATION_auto_book_phase_b.sql no SQL Editor (US)' })
     else {
       if (inv.client_id) bad.push({ href: '/adm/bank', code: 'CLIENTE', label: 'a invoice do balde tem cliente', extra: 'apareceria na lista de compras de um cliente — rode MIGRATION_auto_book_phase_b.sql de novo (auto-cura) ou zere client_id no SQL Editor' })
       if (inv.ride_id) bad.push({ href: '/adm/bank', code: 'CARRO', label: 'a invoice do balde tem carro', extra: 'o balde nunca pertence a um ride — rode MIGRATION_auto_book_phase_b.sql de novo (auto-cura) ou zere ride_id no SQL Editor' })
-      if (inv.is_quote) bad.push({ href: '/adm/bank', code: 'QUOTE', label: 'a invoice do balde virou quote', extra: 'quote sai de todos os números — o balde sumiria do DRE', fix: { kind: 'flag' as const, table: 'invoices', rowId: inv.id, field: 'is_quote', value: false, confirmText: 'Voltar a invoice A ATRIBUIR a NÃO-quote?' } })
-      if (['REALTIME', 'CLOSED'].includes(String(inv.live_status))) bad.push({ href: '/adm/bank', code: 'STATUS', label: `live_status ${inv.live_status}`, extra: 'REALTIME/CLOSED entram na HOME, no FUTURE e nos relatórios — o balde tem que ficar INCOMPLETE', fix: { kind: 'select' as const, table: 'invoices', rowId: inv.id, field: 'live_status', current: inv.live_status, options: [{ value: 'INCOMPLETE', label: 'INCOMPLETE' }] } })
+      if (!inv.hiring_date) bad.push({ href: '/adm/bank', code: 'QUOTE', label: 'a invoice do balde virou quote (sem HIRING DATE)', extra: 'quote sai de todos os números — o balde sumiria do DRE; dê uma HIRING DATE a ela no SQL Editor' })
       if (inv.invoice_code !== 'A ATRIBUIR') bad.push({ href: '/adm/bank', code: 'CÓDIGO', label: `invoice_code ${inv.invoice_code}`, extra: 'o nome do balde é A ATRIBUIR' })
     }
     for (const e of rows) {
       const why = !e.payment_date ? 'sem payment_date' : String(e.paid_from || '') !== 'GZ28US' ? 'paid_from ≠ GZ28US' : !e.purchase_group ? 'sem elo com o banco (purchase_group)' : expLine(e) === 0 ? 'valor zero' : null
       if (why) bad.push({ href: '/adm/bank', code: 'LINHA', label: [e.supplier, e.item].filter(Boolean).join(' · '), extra: why + ' — o motor não escreve assim; alguém editou', amount: expLine(e), link: { href: `${BASE_PATH}/adm/bank#a-atribuir`, label: 'FILA ↗' } })
     }
-    checks.push({ group: 'BANK', key: 'bucket-invariants', title: 'Balde fora do padrão (invoice A ATRIBUIR)', blocks: 'o balde vazaria pra HOME, clientes ou relatórios', why: 'A pseudo-invoice A ATRIBUIR é UMA só, sem cliente, sem carro, nunca quote, sempre INCOMPLETE; cada linha do balde tem a data do banco, paid_from GZ28US e o elo purchase_group. Fora disso, o balde contamina outros números.', items: bad, impact: bad.reduce((s, i) => s + (i.amount || 0), 0) })
+    checks.push({ group: 'BANK', key: 'bucket-invariants', title: 'Balde fora do padrão (invoice A ATRIBUIR)', blocks: 'o balde vazaria pra HOME, clientes ou relatórios', why: 'A pseudo-invoice A ATRIBUIR é UMA só, sem cliente, sem carro, nunca quote, sempre fora dos números (origin BUCKET); cada linha do balde tem a data do banco, paid_from GZ28US e o elo purchase_group. Fora disso, o balde contamina outros números.', items: bad, impact: bad.reduce((s, i) => s + (i.amount || 0), 0) })
   }
   // ── O APP PREENCHEU SOZINHO (DC 1.44.0): tudo que entrou sem clique nos últimos 7 dias, com DESFAZER ──
   {
@@ -1700,7 +1700,7 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
   {
     const items: Item[] = []
     for (const i of d.invoices) {
-      if (i.is_quote || i.origin === 'BUCKET' || i.live_status !== 'CLOSED' || i.fl_tax_expense_date) continue
+      if (!i.hiring_date || i.origin === 'BUCKET' || stageOf(i) !== 'DONE' || i.fl_tax_expense_date) continue
       // o imposto cobrado é o da LEI (invoiceTotals → lib/flTax): peça + mão de obra do carro de cliente da Flórida
       const tax = Math.round((Number(invoiceTotals(d, i).flTax) || 0) * 100) / 100
       if (tax < 0.005) continue

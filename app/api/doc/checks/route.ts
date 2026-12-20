@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/auth.server'
 import { serviceDb, loadDocState } from '@/lib/quoteDoc.server'
+import { isQuote, stageOf } from '@/lib/invoiceStage'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -28,12 +29,12 @@ export async function GET(req: NextRequest) {
     if (!s || s.isTest) continue
     const inv = s.bundle.invoice
     const base = { invoice_id: id, code: inv.invoice_code, href: `/doc/${id}`, client: s.bundle.client?.name || '' }
-    if (!inv.is_quote && inv.live_status === 'CLOSED') {
+    if (!isQuote(inv) && stageOf(inv) === 'DONE') {
       const open = ((s.live?.document?.installments || []) as any[]).filter(i => !s.stage.paidBySeq[i.seq])
       if (open.length) out.closedOpenPlan.push({ ...base, amount: open.reduce((a, i) => a + Number(i.amount_cents) / 100, 0), rows: open.map(i => `${i.seq} ${i.label_text}`) })
     }
     if (s.approvals.length && Math.abs(s.signedDrift || 0) > 0.005) out.signedDrift.push({ ...base, amount: Math.abs(s.signedDrift), signed: Number(s.live?.grand_total || 0), live: s.bundle.money.grand })
-    if (!inv.is_quote && s.planDrift !== 0) out.planDrift.push({ ...base, amount: Math.abs(s.planDrift) / 100, cents: s.planDrift })
+    if (!isQuote(inv) && s.planDrift !== 0) out.planDrift.push({ ...base, amount: Math.abs(s.planDrift) / 100, cents: s.planDrift })
   }
   return NextResponse.json({ ok: true, ...out })
 }

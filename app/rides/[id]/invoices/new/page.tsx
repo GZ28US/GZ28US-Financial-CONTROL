@@ -132,24 +132,22 @@ export default function NewInvoicePage() {
         invoice_code: newCode,
         ride_id: ownerId,
         origin: src.origin || 'PROJECT',
-        is_quote: src.is_quote,
         target_grand_total: src.target_grand_total ?? null,
         fl_tax_override: src.fl_tax_override ?? null, fl_tax_override_reason: src.fl_tax_override_reason ?? null,
         global_discount: src.global_discount ?? null,
         import_margin: src.import_margin ?? 0,
         service: src.service ?? null,
         pack_id: src.pack_id ?? null,
-        // Literal clone: carry the source's dates, mileage, and status.
+        // Literal clone: carry the source's dates and mileage (the stage comes from the dates — lib/invoiceStage.ts).
         hiring_date: src.hiring_date ?? null, entry_date: src.entry_date ?? null,
         conclusion_date: src.conclusion_date ?? null, delivery_date: src.delivery_date ?? null,
-        mileage: src.mileage ?? null, fl_tax_expense_date: src.fl_tax_expense_date ?? null,
-        live_status: src.live_status ?? 'INCOMPLETE', feed_status: src.feed_status ?? 'INCOMPLETE',
+        mileage: src.mileage ?? null, fl_tax_expense_date: src.fl_tax_expense_date ?? null, lost_date: src.lost_date ?? null,
       }
       const { data: inv, error } = await supabase.from('invoices').insert([row]).select().single()
       if (error || !inv) { alert(error?.message || 'Error duplicating quote'); router.back(); return }
       createdId = inv.id
       // Quote não ganha pasta (o ride dela também não tem) — só invoice de verdade.
-      if (!inv.is_quote && inv.ride_id) await syncInvoiceFolder(inv.ride_id, inv.invoice_code, inv.service)
+      if (inv.hiring_date && inv.ride_id) await syncInvoiceFolder(inv.ride_id, inv.invoice_code, inv.service)
 
       // Copy children with EXPLICIT, insertable columns only. invoice_items.total is
       // a generated column and updated_at is server-managed — copying them verbatim
@@ -202,7 +200,7 @@ export default function NewInvoicePage() {
 
       // O clone é cópia fiel: os recibos da origem viraram linhas aqui, então a
       // pasta desta invoice recebe os mesmos papéis com o nome dela.
-      if (!inv.is_quote && inv.ride_id) syncInvoiceReceipts(inv.id)
+      if (inv.hiring_date && inv.ride_id) syncInvoiceReceipts(inv.id)
       router.replace(`${basePath}/edit/${inv.id}`)
     } catch (err) {
       // Roll back the half-created copy so a failed duplicate leaves nothing behind.
@@ -302,6 +300,8 @@ export default function NewInvoicePage() {
 
   async function createInvoice() {
     if (saving) return
+    // ETAPAS (19/12/2026): invoice = tem HIRING DATE; sem ela é quote. A invoice nasce contratada.
+    if (!isQuote && !isValidDate(hiringDate)) { alert('An INVOICE needs its HIRING DATE (without it, it is a quote).'); return }
     setSaving(true)
     // A real pack is selected when selectedPackId is a pack id (not '' / '__new__').
     const pack = packs.find(p => p.id === selectedPackId) || null
@@ -311,8 +311,7 @@ export default function NewInvoicePage() {
       entry_date: isValidDate(entryDate) ? entryDate : null,
       mileage: mileage ? parseFloat(mileage.replace(/,/g, '')) : null,
       service: service || null,
-      // Quote until a HIRING DATE is set; filling it at creation makes it an invoice immediately.
-      is_quote: isQuote && !isValidDate(hiringDate),
+      // Quote = no HIRING DATE; filling it at creation makes it an invoice immediately.
     }
     // Applying a pack copies its totals config onto the new invoice. Florida taxes
     // is NOT carried — a quote/invoice starts with no FL tax; the user adds it if wanted.
@@ -341,7 +340,7 @@ export default function NewInvoicePage() {
     const { data: invoice, error } = await supabase.from('invoices').insert([row]).select().single()
     if (error || !invoice) { alert(error?.message || `Error creating ${isQuote ? 'quote' : 'invoice'}`); setSaving(false); return }
     // Quote não ganha pasta (o ride dela também não tem) — só invoice de verdade.
-    if (!invoice.is_quote && invoice.ride_id) await syncInvoiceFolder(invoice.ride_id, invoice.invoice_code, invoice.service)
+    if (invoice.hiring_date && invoice.ride_id) await syncInvoiceFolder(invoice.ride_id, invoice.invoice_code, invoice.service)
 
     const chosenAddons = addons.filter(a => selectedAddonIds.has(a.id))
     if (pack) {
@@ -354,7 +353,7 @@ export default function NewInvoicePage() {
     for (const a of chosenAddons) await applyPack(invoice.id, a)
     // PERFORMANCE QUE NASCE COM A INVOICE (18/10/2026): pack GZ28 Shop LOCKED validado → BoneStock + o build do pack + a Build Sheet
     // dele (lib/packPerformance.server.ts). Quote não cria: a performance nasce quando ela vira invoice (o editor chama de novo).
-    if (pack && !invoice.is_quote && invoice.ride_id) {
+    if (pack && invoice.hiring_date && invoice.ride_id) {
       try {
         const res = await fetch(`${BASE_PATH}/api/performance/seed-pack`, { method: 'POST', headers: await sessionHeaders(), body: JSON.stringify({ invoiceId: invoice.id }) })
         const r = await res.json().catch(() => ({}))
@@ -489,10 +488,9 @@ export default function NewInvoicePage() {
           <input value={invoiceCode} readOnly className={`${inputClass} opacity-50 cursor-not-allowed`} />
         </div>
 
-        {/* Quotes carry no dates or mileage (a quote isn't hired/entered yet).
-            Shopping invoices use REQUEST DATE; ride invoices keep HIRING DATE. */}
+        {/* Quotes carry no dates or mileage (a quote isn't hired/entered yet). One HIRING DATE for rides and clients. */}
         {!isQuote && (
-          <DatePicker label={isClient ? 'REQUEST DATE' : 'HIRING DATE'} value={hiringDate} onChange={setHiringDate} />
+          <DatePicker label="HIRING DATE" value={hiringDate} onChange={setHiringDate} />
         )}
 
         {/* ENTRY DATE is ride-only (a car physically entering the shop). */}

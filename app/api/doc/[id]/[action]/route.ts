@@ -11,6 +11,7 @@ import { staffRevisionPdf, attemptReceiptPdf, pdfResponseHeaders } from '@/lib/d
 import { tabsExtras, tabAction } from '@/lib/docTabs.server'
 import { buildChangeOrder, coBand, approvedRevision } from '@/lib/changeOrder.server'
 import { isBR, brBook } from '@/lib/books'
+import { isQuote } from '@/lib/invoiceStage'
 
 // STAFF ACTIONS ON ONE DOCUMENT (06/11/2026; blueprint §2.3). /ca/api/doc/<invoiceId>/<action>
 //   GET  state · link · preview
@@ -84,7 +85,7 @@ async function expireOpenSessions(db: ReturnType<typeof serviceDb>, invoiceId: s
 function staffState(s: DocState) {
   const inv = s.bundle.invoice
   return {
-    invoice: { id: inv.id, invoice_code: inv.invoice_code, service: inv.service, is_quote: inv.is_quote, live_status: inv.live_status, hiring_date: inv.hiring_date,
+    invoice: { id: inv.id, invoice_code: inv.invoice_code, service: inv.service, hiring_date: inv.hiring_date, stage: inv.stage, entry_date: inv.entry_date, conclusion_date: inv.conclusion_date, lost_date: inv.lost_date,
       ride_id: inv.ride_id, client_id: inv.client_id, expected_conclusion_date: inv.expected_conclusion_date, global_discount: inv.global_discount, fl_tax_override: inv.fl_tax_override },
     ride: s.bundle.ride ? { id: s.bundle.ride.id, project_code: s.bundle.ride.project_code, project_name: s.bundle.ride.project_name, brand: s.bundle.ride.brand,
       model: s.bundle.ride.model, version: s.bundle.ride.version, year: s.bundle.ride.year, title_scope: s.bundle.ride.title_scope, is_quote: s.bundle.ride.is_quote } : null,
@@ -101,7 +102,7 @@ function staffState(s: DocState) {
       sent_at: r.sent_at, sent_channel: r.sent_channel, sent_to: r.sent_to, superseded_at: r.superseded_at, created_by: r.created_by, created_at: r.created_at,
       installments: r.document?.installments || [] })),
     live: s.live ? { id: s.live.id, seq: s.live.seq, kind: s.live.kind } : null,
-    coBase: (() => { const r = !s.bundle.invoice.is_quote ? approvedRevision(s) : null; return r ? { seq: r.seq, lines: r.document?.lines || [] } : null })(),
+    coBase: (() => { const r = !isQuote(s.bundle.invoice) ? approvedRevision(s) : null; return r ? { seq: r.seq, lines: r.document?.lines || [] } : null })(),
     approvals: s.approvals, approvalOnLive: s.approvalOnLive, links: s.links, liveLink: s.liveLink, attempts: s.attempts, events: s.events,
     clientNotes: s.clientNotes, stage: s.stage, presentedDrift: s.presentedDrift, planDrift: s.planDrift, signedDrift: s.signedDrift, isTest: s.isTest,
     readiness: s.terms ? buildRevision(s.bundle, s.terms, s.plan).problems : ['no terms yet'],
@@ -296,7 +297,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ id: string; act
       const paidTo = brBook(body.paid_to) || 'GZ28US'
       if (isBR(paidTo) && !(Number(body.amount_brl) > 0)) return bad(paidTo + ' needs the R$ amount')
       let seq: number | null = body.seq != null ? Number(body.seq) : null
-      if (inv.is_quote) {
+      if (isQuote(inv)) {
         if (!s.approvalOnLive) {
           const ap = body.approval
           if (!ap || !SHOP_METHODS.includes(ap.method) || !String(ap.note || '').trim()) return bad('How did the client approve? (approval: method + note)', 400, { needs_approval: true })

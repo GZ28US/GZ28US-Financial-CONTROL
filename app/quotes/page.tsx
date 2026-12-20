@@ -5,18 +5,20 @@ import Link from 'next/link'
 import Header from '@/components/Header'
 import DocPicker from '@/components/DocPicker'
 import { supabase } from '@/lib/supabase'
+import { stageBadge } from '@/lib/invoiceStage'
 
 function fmtDate(d: string | null) {
   if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return '—'
   return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-// Global list of every QUOTE (is_quote=true) ride doc — including quotes that
+// Global list of every QUOTE (never hired = no HIRING DATE; lib/invoiceStage.ts) ride doc — including quotes that
 // belong to PROJECT clients/rides — newest saved first.
 export default function QuotesPage() {
   const [rows, setRows] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
-  const [liveFilter, setLiveFilter] = useState<'ALL' | 'INCOMPLETE' | 'CLOSED'>('ALL')
+  // QUOTE = aberta; LOST = morreu (LOST DATE). Sai das datas — nada escrito à mão.
+  const [liveFilter, setLiveFilter] = useState<'ALL' | 'QUOTE' | 'LOST'>('ALL')
   const [picker, setPicker] = useState(false)
   const [confirmId, setConfirmId] = useState<string | null>(null)
   // SHOP area shows origin=SHOP quotes; the default (QUOTES) shows origin=PROJECT.
@@ -30,8 +32,8 @@ export default function QuotesPage() {
   async function load() {
     let query = supabase
       .from('invoices')
-      .select('id, invoice_code, ride_id, is_quote, hiring_date, live_status, created_at, updated_at, rides(project_code, project_name)')
-      .eq('is_quote', true)
+      .select('id, invoice_code, ride_id, hiring_date, lost_date, stage, created_at, updated_at, rides(project_code, project_name)')
+      .is('hiring_date', null)
       .not('ride_id', 'is', null)
     query = mode === 'shop' ? query.eq('origin', 'SHOP') : query.neq('origin', 'SHOP')
     const { data } = await query
@@ -48,7 +50,7 @@ export default function QuotesPage() {
     load()
   }
 
-  const filtered = rows.filter(r => liveFilter === 'ALL' || (r.live_status || 'INCOMPLETE') === liveFilter)
+  const filtered = rows.filter(r => liveFilter === 'ALL' || r.stage === liveFilter)
   const chip = (active: boolean) => `px-4 py-2 rounded-2xl font-bold text-sm ${active ? 'bg-white text-black' : 'bg-gray-700 hover:bg-gray-600 text-gray-200'}`
 
   return (
@@ -70,7 +72,7 @@ export default function QuotesPage() {
         <div className="flex items-center gap-4 flex-wrap">
           <h1 className="text-4xl font-bold">QUOTES ({filtered.length})</h1>
           <div className="flex gap-2 flex-wrap">
-            {(['ALL', 'INCOMPLETE', 'CLOSED'] as const).map((f) => (
+            {(['ALL', 'QUOTE', 'LOST'] as const).map((f) => (
               <button key={f} onClick={() => setLiveFilter(f)} className={chip(liveFilter === f)}>{f}</button>
             ))}
           </div>
@@ -93,8 +95,7 @@ export default function QuotesPage() {
                   <div className="flex items-center gap-3 mb-1 flex-wrap">
                     {/* Quote on a project car → .QT before the number (US.033.QT.1); a quote car already carries .QT in its code. */}
                     <h2 className="text-2xl font-bold">{q.invoice_code && !q.invoice_code.includes('.QT.') ? q.invoice_code.replace(/\.(\d+)$/, '.QT.$1') : q.invoice_code}</h2>
-                    <span className="px-3 py-1 rounded-full text-sm font-bold bg-amber-600 text-black">QUOTE</span>
-                    <span className={`px-3 py-1 rounded-full text-sm font-bold ${(q.live_status || 'INCOMPLETE') === 'CLOSED' ? 'bg-green-700 text-white' : 'bg-gray-700 text-gray-300'}`}>{(q.live_status || 'INCOMPLETE') === 'CLOSED' ? 'CLOSED' : 'INCOMPLETE'}</span>
+                    <span title={stageBadge(q).hint} className={`px-3 py-1 rounded-full text-sm font-bold ${stageBadge(q).cls}`}>{stageBadge(q).label}</span>
                   </div>
                   <p className="text-lg text-gray-400">{[ride?.project_code, ride?.project_name].filter(Boolean).join(' — ') || '—'}</p>
                   <p className="text-lg text-gray-400">Created {fmtDate((q.created_at || '').slice(0, 10))}</p>

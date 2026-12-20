@@ -20,6 +20,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isBaselineName, BASELINE_PREDICTION } from '@/lib/utils'
 import { factorySpecs } from '@/lib/factorySpecs.server'
+import { isQuote } from '@/lib/invoiceStage'
 
 // As colunas da Build Sheet (BS_FIELDS de app/rides/[id]/performance/[build]/page.tsx + power_source). Só elas saem do modelo.
 const SHEET_KEYS = ['power_source', 'intake', 'throttle_body', 'intake_manifold', 'snout', 'supercharger', 'pulley_size', 'lower_pulley_size',
@@ -46,10 +47,10 @@ async function trilha(db: SupabaseClient, rideCode: string, field: string, value
 
 export async function seedPackPerformance(db: SupabaseClient, invoiceId: string): Promise<SeedResult> {
   const r: SeedResult = { ok: true, errors: [] }
-  const { data: inv, error: eInv } = await db.from('invoices').select('id, invoice_code, ride_id, is_quote, pack_id, service').eq('id', invoiceId).maybeSingle()
+  const { data: inv, error: eInv } = await db.from('invoices').select('id, invoice_code, ride_id, hiring_date, pack_id, service').eq('id', invoiceId).maybeSingle()
   if (eInv) return { ok: false, errors: ['invoice: ' + eInv.message] }
   if (!inv) return { ok: false, errors: ['invoice não existe'] }
-  if (inv.is_quote) return { ...r, skipped: 'quote — a performance nasce quando vira invoice' }
+  if (isQuote(inv)) return { ...r, skipped: 'quote — a performance nasce quando vira invoice' }
   if (!inv.ride_id) return { ...r, skipped: 'invoice sem carro' }
 
   // O pack: o pack_id gravado na abertura; invoice antiga (sem pack_id) cai no nome exato do SERVICE.

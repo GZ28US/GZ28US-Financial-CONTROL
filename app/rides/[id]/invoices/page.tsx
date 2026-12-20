@@ -10,6 +10,7 @@ import { formatUSD, clientCode } from '@/lib/utils'
 import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
 // «last activity 1st» (01/10/2026): régua única de última atividade, a mesma das listas de clientes e rides.
 import { maisRecente, msAtividade, rotuloAtividade } from '@/lib/ultimaAtividade'
+import { stageBadge, isQuote, clientMoney, ourMoney, CLIENT_MONEY_LABEL, CLIENT_MONEY_CLASS, OUR_MONEY_LABEL, OUR_MONEY_CLASS } from '@/lib/invoiceStage'
 
 type Invoice = {
   id: string
@@ -23,9 +24,8 @@ type Invoice = {
   florida_taxes: number | null
   global_discount: number | null
   fl_tax_expense_date: string | null
-  feed_status: string | null
-  live_status: string | null
-  is_quote: boolean | null
+  lost_date?: string | null
+  stage?: string | null   // gerada pelo banco a partir das datas (lib/invoiceStage.ts)
   client_id?: string | null
   created_at?: string | null
   updated_at?: string | null
@@ -41,40 +41,14 @@ type InvoiceStats = {
   grandTotal: number
   expensesTotalPaid: number
   expensesTotalGlobal: number
+  received: number
+  unpaidExpenses: number
   // ISO da última mexida: a invoice ou qualquer renda/despesa/item/serviço/nota dela (criado ou alterado).
   lastActivity: string
 }
 
 function isValidDate(d: string | null) { return !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) }
 
-// Status ladder (first match wins). PRE-DELIVERED fires when the delivery date is
-// filled but the conclusion date isn't — the car was handed back before the work
-// was officially closed out. The status badge is only meaningful for ride invoices
-// (cars going through the shop); client GOODS invoices skip it entirely.
-function getStatusBadge(inv: { entry_date: string | null; conclusion_date: string | null; delivery_date: string | null; is_quote?: boolean | null } | null) {
-  if (!inv) return { label: 'AWAITING CAR', cls: 'bg-gray-700 text-gray-300' }
-  // QUOTE is the first rung of the ladder (no HIRING DATE yet → still a quote).
-  if (inv.is_quote) return { label: 'QUOTE', cls: 'bg-amber-600 text-black' }
-  if (!isValidDate(inv.entry_date)) return { label: 'AWAITING CAR', cls: 'bg-gray-700 text-gray-300' }
-  const hasConclusion = isValidDate(inv.conclusion_date)
-  const hasDelivery = isValidDate(inv.delivery_date)
-  if (!hasConclusion && !hasDelivery) return { label: 'ON DUTY', cls: 'bg-blue-800 text-blue-200' }
-  if (!hasConclusion && hasDelivery) return { label: 'PRE-DELIVERED', cls: 'bg-purple-800 text-purple-200' }
-  if (hasConclusion && !hasDelivery) return { label: 'DONE', cls: 'bg-green-800 text-green-300' }
-  return { label: 'DELIVERED', cls: 'bg-white text-black' }
-}
-
-function getFeedBadge(live: string | null, _feed: string | null, isQuote?: boolean | null) {
-  // REPORT READY for any ONLINE ('REALTIME') or CLOSED invoice; quotes are never ready.
-  const ready = !isQuote && (live === 'REALTIME' || live === 'CLOSED')
-  return ready ? { label: 'REPORT READY', cls: 'bg-green-800 text-green-300' } : null
-}
-
-function getLiveBadge(liveStatus: string | null) {
-  if (liveStatus === 'CLOSED') return { label: 'CLOSED', cls: 'bg-green-700 text-white' }
-  if (liveStatus === 'REALTIME') return { label: 'ONLINE', cls: 'bg-blue-800 text-blue-200' }
-  return { label: 'INCOMPLETE', cls: 'bg-gray-700 text-gray-300' }
-}
 
 export default function InvoicesPage() {
   const params = useParams()
@@ -225,7 +199,8 @@ export default function InvoicesPage() {
       const filhos = [...(paymentsRes.data || []), ...(expensesRes.data || []), ...(partsRes.data || []), ...(servicesRes.data || []), ...(notesRes.data || [])] as any[]
       const lastActivity = maisRecente(invoice.created_at, invoice.updated_at, ...filhos.flatMap(r => [r.created_at, r.updated_at]))
 
-      statsMap[invoice.id] = { paymentsBalance, expensesBalance, currentProfit, currentProfitPct, finalProfit, finalProfitPct, grandTotal, expensesTotalPaid, expensesTotalGlobal, lastActivity }
+      const unpaidExpenses = expensesVivas.filter(e => !isValidDate(e.payment_date)).reduce((s, e) => s + expenseLine(e), 0)
+      statsMap[invoice.id] = { paymentsBalance, expensesBalance, currentProfit, currentProfitPct, finalProfit, finalProfitPct, grandTotal, expensesTotalPaid, expensesTotalGlobal, received: totalPaid, unpaidExpenses, lastActivity }
     }))
 
     setStats(statsMap)
@@ -248,9 +223,8 @@ export default function InvoicesPage() {
     ? (ownerIsQuote ? 'SHOPPING QUOTES' : 'SHOPPING INVOICES')
     : (ownerIsQuote ? 'QUOTES' : 'INVOICES')
 
-  // Consolidated dash for this project — REPORT-READY (ONLINE/CLOSED) invoices only.
-  const isRdy = (r: any) => r.live_status === 'REALTIME' || r.live_status === 'CLOSED'
-  const readyInvoices = invoices.filter(isRdy)
+  // Consolidated dash for this project — every HIRED invoice (quotes never count; lib/invoiceStage.ts).
+  const readyInvoices = invoices.filter(i => !isQuote(i))
   const agg = readyInvoices.reduce((a, inv) => {
     const s = stats[inv.id]; if (!s) return a
     return {
@@ -260,8 +234,10 @@ export default function InvoicesPage() {
       expensesBalance: a.expensesBalance + s.expensesBalance,
       sumExpPaid: a.sumExpPaid + s.expensesTotalPaid,
       sumExpGlobal: a.sumExpGlobal + s.expensesTotalGlobal,
+      toReceive: a.toReceive + clientMoney(s.grandTotal, s.received).amount * (clientMoney(s.grandTotal, s.received).status === 'TO_RECEIVE' ? 1 : 0),
+      toPay: a.toPay + ourMoney(s.unpaidExpenses).amount,
     }
-  }, { currentProfit: 0, finalProfit: 0, paymentsBalance: 0, expensesBalance: 0, sumExpPaid: 0, sumExpGlobal: 0 })
+  }, { currentProfit: 0, finalProfit: 0, paymentsBalance: 0, expensesBalance: 0, sumExpPaid: 0, sumExpGlobal: 0, toReceive: 0, toPay: 0 })
   const aggCurrentPct = agg.sumExpPaid > 0 ? (agg.currentProfit / agg.sumExpPaid) * 100 : 0
   const aggFinalPct = agg.sumExpGlobal > 0 ? (agg.finalProfit / agg.sumExpGlobal) * 100 : 0
   const readyCount = readyInvoices.length
@@ -309,8 +285,10 @@ export default function InvoicesPage() {
 
       {!loading && readyCount > 0 && (
         <div className="bg-gray-900 border border-gray-700 rounded-3xl p-5 mb-6">
-          <p className="text-sm font-bold text-gray-400 mb-2">CONSOLIDATED — REPORT-READY ONLY ({readyCount})</p>
+          <p className="text-sm font-bold text-gray-400 mb-2">CONSOLIDATED — HIRED ({readyCount})</p>
           <div className="flex gap-3 flex-wrap">
+            <span className={`px-3 py-1 rounded-full text-sm font-bold ${CLIENT_MONEY_CLASS[agg.toReceive > 0.009 ? 'TO_RECEIVE' : 'PAID']}`}>TO RECEIVE: {formatUSD(agg.toReceive)}</span>
+            <span className={`px-3 py-1 rounded-full text-sm font-bold ${OUR_MONEY_CLASS[agg.toPay > 0.009 ? 'TO_PAY' : 'SETTLED']}`}>TO PAY: {formatUSD(agg.toPay)}</span>
             <span className={`px-3 py-1 rounded-full text-sm font-bold ${agg.currentProfit < 0 ? 'bg-red-900 text-red-300' : 'bg-blue-900 text-blue-300'}`}>CURRENT CASH FLOW: {formatUSD(agg.currentProfit)} / {aggCurrentPct.toFixed(1)}%</span>
             <span className={`px-3 py-1 rounded-full text-sm font-bold ${agg.paymentsBalance > 0 ? 'bg-red-900 text-red-300' : 'bg-gray-700 text-gray-300'}`}>DUE by CLIENTS: {formatUSD(agg.paymentsBalance)}</span>
             <span className={`px-3 py-1 rounded-full text-sm font-bold ${agg.finalProfit < 0 ? 'bg-red-900 text-red-300' : 'bg-blue-900 text-blue-300'}`}>FINAL MARKUP: {formatUSD(agg.finalProfit)} / {aggFinalPct.toFixed(1)}%</span>
@@ -341,9 +319,10 @@ export default function InvoicesPage() {
         <div className="space-y-5">
           {invoicesOrdenadas.map((invoice) => {
             const s = stats[invoice.id]
-            const statusBadge = getStatusBadge(invoice)
-            const feedBadge = getFeedBadge(invoice.live_status, invoice.feed_status, invoice.is_quote)
-            const liveBadge = getLiveBadge(invoice.live_status)
+            const statusBadge = stageBadge(invoice)
+            const q = isQuote(invoice)
+            const cm = s && !q ? clientMoney(s.grandTotal, s.received) : null
+            const om = s && !q ? ourMoney(s.unpaidExpenses) : null
 
             return (
               <div key={invoice.id} className="bg-gray-900 border border-gray-800 rounded-3xl p-6 flex items-center justify-between gap-6">
@@ -359,9 +338,9 @@ export default function InvoicesPage() {
                       const former = !!invoice.client_id && !!rideClientId && invoice.client_id !== rideClientId
                       return <span className={`px-3 py-1 rounded-full text-sm font-bold ${former ? 'bg-purple-900 text-purple-300' : 'bg-gray-700 text-gray-300'}`}>👤 {name}</span>
                     })()}
-                    {(!isClient || invoice.is_quote) && <span className={`px-3 py-1 rounded-full text-sm font-bold ${statusBadge.cls}`}>{statusBadge.label}</span>}
-                    <span className={`px-3 py-1 rounded-full text-sm font-bold ${liveBadge.cls}`}>{liveBadge.label}</span>
-                    {feedBadge && <span className={`px-3 py-1 rounded-full text-sm font-bold ${feedBadge.cls}`}>{feedBadge.label}</span>}
+                    <span title={statusBadge.hint} className={`px-3 py-1 rounded-full text-sm font-bold ${statusBadge.cls}`}>{statusBadge.label}</span>
+                    {cm && <span className={`px-3 py-1 rounded-full text-sm font-bold ${CLIENT_MONEY_CLASS[cm.status]}`}>{CLIENT_MONEY_LABEL[cm.status]}{cm.amount ? ` ${formatUSD(cm.amount)}` : ''}</span>}
+                    {om && <span className={`px-3 py-1 rounded-full text-sm font-bold ${OUR_MONEY_CLASS[om.status]}`}>{OUR_MONEY_LABEL[om.status]}{om.amount ? ` ${formatUSD(om.amount)}` : ''}</span>}
                   </div>
                   {invoice.service && <p className="text-lg text-gray-400">{invoice.service}</p>}
                   <p className="text-lg font-bold text-gray-200">{s ? formatUSD(s.grandTotal) : '—'}</p>
@@ -371,12 +350,12 @@ export default function InvoicesPage() {
 
                   {s && (
                     <div className="flex gap-3 mt-3 flex-wrap">
-                      {!invoice.is_quote && (
+                      {!q && (
                         <span className={`px-3 py-1 rounded-full text-sm font-bold ${s.currentProfit < 0 ? 'bg-red-900 text-red-300' : 'bg-blue-900 text-blue-300'}`}>
                           CURRENT CASH FLOW: {formatUSD(s.currentProfit)} / {s.currentProfitPct.toFixed(1)}%
                         </span>
                       )}
-                      {!invoice.is_quote && (
+                      {!q && (
                         <span className={`px-3 py-1 rounded-full text-sm font-bold ${s.paymentsBalance > 0 ? 'bg-red-900 text-red-300' : 'bg-gray-700 text-gray-300'}`}>
                           DUE by CLIENTS: {formatUSD(s.paymentsBalance)}
                         </span>
@@ -384,7 +363,7 @@ export default function InvoicesPage() {
                       <span className={`px-3 py-1 rounded-full text-sm font-bold ${s.finalProfit < 0 ? 'bg-red-900 text-red-300' : 'bg-blue-900 text-blue-300'}`}>
                         FINAL MARKUP: {formatUSD(s.finalProfit)} / {s.finalProfitPct.toFixed(1)}%
                       </span>
-                      {!invoice.is_quote && (
+                      {!q && (
                         <span className={`px-3 py-1 rounded-full text-sm font-bold ${s.expensesBalance < 0 ? 'bg-red-900 text-red-300' : 'bg-gray-700 text-gray-300'}`}>
                           DUE by GZ28US: {formatUSD(s.expensesBalance)}
                         </span>

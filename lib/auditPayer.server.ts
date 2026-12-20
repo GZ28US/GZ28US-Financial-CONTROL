@@ -37,6 +37,7 @@ import { fetchAll, fetchBankLines, pointerKeys, mixedMembers, MIXED_GROUP, num, 
 import { normSup } from './supplierMatch'
 import { foraDoDinheiro } from './estorno'
 import { PARTNER_CODES } from '@/lib/partners'
+import { isQuote } from '@/lib/invoiceStage'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -127,7 +128,7 @@ export function computePayerAudit(d: PayerAuditData): PayerAudit {
   const rows: AppRow[] = []
   for (const r of d.invoiceExpenses) {
     const inv = invById.get(String(r.invoice_id))
-    if (!inv || inv.is_quote) continue   // filha de orçamento fica fora de TUDO (lib/financials.ts loadFinancials)
+    if (!inv || isQuote(inv)) continue   // filha de orçamento fica fora de TUDO (lib/financials.ts loadFinancials)
     rows.push({ table: 'invoice_expenses', r, amount: expLine(r), date: day(r.payment_date) || day(r.expense_date), label: [inv.invoice_code, r.item, r.supplier].filter(Boolean).join(' · '), matchLabel: `EXPENSE · ${invLabel(inv)} · ${r.item || ''}${r.supplier ? ' · ' + r.supplier : ''}`, vendor: String(r.supplier || ''), href: invHref(inv), inv })
   }
   for (const r of d.fixedExpenses) {
@@ -346,7 +347,7 @@ export async function auditPayer(db: any): Promise<PayerAudit> {
     fetchAll(db, 'assets_expenses', 'id, description, supplier, amount, expense_date, payment_date, paid_from, paid_to, source, created_at'),
     fetchAll(db, 'inputs', 'id, description, supplier, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, order_number, purchase_group, created_at'),
     fetchAll(db, 'inventory', 'id, description, supplier, source_type, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, purchase_group, created_at'),
-    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, client_id, is_quote, origin, service'),
+    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, client_id, hiring_date, origin, service'),
     fetchAll(db, 'invoice_items', 'id, invoice_id, unit_price, quantity, base_cost, cancel_status'),   // cancel_status: MIGRATION_invoice_items_cancel_status.sql
     fetchAll(db, 'rides', 'id, project_name, client_id'),
     fetchAll(db, 'clients', 'id, name, client_number, is_quote, country'),

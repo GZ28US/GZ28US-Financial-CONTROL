@@ -33,6 +33,7 @@ import { urlsDoRecibo, tiposDoRecibo, gravarRecibo, nomeDoArquivo, RECEIPT_KINDS
 import { US_CLIENT_GZ28BR } from '@/lib/crossingBalance'
 import { isPackageInvoice, laborIncluded } from '@/lib/packageRule'
 import { isBR } from '@/lib/books'
+import { stageFromDates, STAGE_LABEL, STAGE_CLASS, STAGE_HINT, clientMoney, ourMoney, isClosed, CLIENT_MONEY_LABEL, CLIENT_MONEY_CLASS, OUR_MONEY_LABEL, OUR_MONEY_CLASS } from '@/lib/invoiceStage'
 
 // mirror_src (14/set/2026): o item é espelho da travessia US ⇄ BR — o US$ dele é o gravado na origem,
 // e a margem viva do editor NUNCA o reprecifica (lib/crossing.server.ts).
@@ -451,15 +452,11 @@ export default function EditInvoicePage() {
   const [isShoppingInvoice, setIsShoppingInvoice] = useState(false)
   // O comprovante desta renda precisa de TIPO: renda que caiu no BR (BR_ENTRY) ou qualquer renda da 006.N (REGIONS_ENTRY).
   const receiptTypeRequired = (paidTo: string) => isBR(paidTo) || isShoppingInvoice
-  // is_quote is the stored quote/invoice flag. A quote flips to an invoice on
-  // SAVE once a valid HIRING DATE is present (handled in saveInvoice).
+  // ETAPAS (19/12/2026, lib/invoiceStage.ts): QUOTE = sem HIRING DATE no banco. A HIRING DATE (ride ou cliente, um campo só)
+  // converte o quote no SAVE (com o portal vivo, só o depósito converte). A etapa inteira sai das datas — sem botão de status.
   const [isQuote, setIsQuote] = useState(false)
-  // Rides: hiringDate IS the HIRING DATE (its presence converts the quote).
-  // Clients (shopping quotes): hiringDate is shown as REQUEST DATE and is purely
-  // informational — it must NOT convert. The client HIRING DATE that DOES convert
-  // is its own field below (clientHiringDate / client_hiring_date).
   const [hiringDate, setHiringDate] = useState('')
-  const [clientHiringDate, setClientHiringDate] = useState('')
+  const [lostDate, setLostDate] = useState('')
   const [entryDate, setEntryDate] = useState('')
   const [conclusionDate, setConclusionDate] = useState('')
   const [deliveryDate, setDeliveryDate] = useState('')
@@ -468,7 +465,6 @@ export default function EditInvoicePage() {
   const [expectedConclusionDate, setExpectedConclusionDate] = useState('')
   const [mileage, setMileage] = useState('')
   const [service, setService] = useState('')
-  const [liveStatus, setLiveStatus] = useState('INCOMPLETE')
   // FL SALES TAX PELA LEI (26/out/2026 — lib/flTax): nada de alíquota digitada. O status nasce do OWNER & DESTINATION do
   // carro e do endereço do cliente; só a EXCEÇÃO (com motivo) é gravada na invoice.
   const [flTaxOverride, setFlTaxOverride] = useState('')
@@ -661,7 +657,7 @@ export default function EditInvoicePage() {
     const { data, error } = await supabase.from('invoices').select('*').eq('id', invoiceId).single()
     if (error || !data) { alert('Invoice not found'); router.push(basePath); return }
     // Balde do Bank Link (AUTO-BOOK fase B, 4/set/2026): a pseudo-invoice
-    // A ATRIBUIR (origin BUCKET) NÃO se edita aqui — SAVE reescreve live_status,
+    // A ATRIBUIR (origin BUCKET) NÃO se edita aqui — SAVE reescreve as datas,
     // SEND manda PDF de um balde, REMOVE e SEND TO STOCK quebram o elo com a
     // linha do banco. Dono se decide na fila A ATRIBUIR do Bank Link.
     // (next/router já inclui o basePath /ca — nunca prefixar BASE_PATH aqui.)
@@ -669,16 +665,15 @@ export default function EditInvoicePage() {
     setInvoiceCode(data.invoice_code || '')
     setIsShoppingInvoice(data.client_id === US_CLIENT_GZ28BR)
     setBrInvoiceId((data as any).br_invoice_id || null)
-    setIsQuote(!!data.is_quote)
+    setIsQuote(!data.hiring_date)
     setHiringDate(data.hiring_date || '')
-    setClientHiringDate(data.client_hiring_date || '')
+    setLostDate((data as any).lost_date || '')
     setEntryDate(data.entry_date || '')
     setConclusionDate(data.conclusion_date || '')
     setDeliveryDate(data.delivery_date || '')
     setExpectedConclusionDate(data.expected_conclusion_date || '')
     setMileage(data.mileage ? Number(data.mileage).toLocaleString('en-US') : '')
     setService(data.service || '')
-    setLiveStatus(data.live_status === 'CLOSED' ? 'CLOSED' : data.live_status === 'REALTIME' ? 'REALTIME' : 'INCOMPLETE')
     setShowPartNumbers(!!data.show_part_numbers)
     setFlTaxOverride(data.fl_tax_override || '')
     setFlTaxOverrideReason(data.fl_tax_override_reason || '')
@@ -1894,10 +1889,8 @@ export default function EditInvoicePage() {
   // CLOSED also requires every income to carry a date — either a valid payment_date
   // or a milestone label (ARRIVAL / CONCLUSION).
   const allIncomesDated = payments.every(p => isValidDate(p.payment_date) || !!p.date_label)
-  // REPORT READY is automatic now: a non-quote invoice is report-ready whenever it is
-  // ONLINE (stored 'REALTIME') or CLOSED — no manual feed toggle. A quote is never
-  // report-ready (it has no live customer report).
-  const feedOnline = !isQuote && (liveStatus === 'REALTIME' || liveStatus === 'CLOSED')
+  // Toda invoice CONTRATADA é real (entra nos números e nas legendas de lucro); quote nunca.
+  const feedOnline = !isQuote
   const flTaxExpenseAmount = floridaTaxesAmount
   const flTaxExpensePaid = isValidDate(flTaxExpenseDate)
   const expensesTotalGlobal = flTaxExpenseAmount + expensesVivas.reduce((sum, e) => sum + expTotalOf(e), 0)
@@ -2787,51 +2780,34 @@ export default function EditInvoicePage() {
 
   async function saveInvoice() {
     if (flTaxOverride && !flTaxOverrideReason.trim()) { alert('FL SALES TAX exception needs a reason (why this invoice is charged / exempt against the law).'); return }
-    // A CLOSED invoice can NEVER carry a pending balance. If one appeared after it was
-    // closed (e.g. an income was removed), it can't stay CLOSED — drop it to ONLINE on
-    // save. (The status button blocks the same transition; this also guards save.)
-    let effectiveLive = liveStatus
-    if (!isQuote && effectiveLive === 'CLOSED' && (!noPendingBalance || !allIncomesDated)) {
-      effectiveLive = 'REALTIME'
-      setLiveStatus('REALTIME')
-      alert(!noPendingBalance
-        ? 'There is a PENDING BALANCE, so this invoice cannot stay CLOSED.\nStatus set to ONLINE — settle the balance to close it.'
-        : 'Every income must have a date to stay CLOSED.\nStatus set to ONLINE — date the incomes to close it.')
-    }
+    // As datas mandam na etapa e o banco trava a ordem: carro não entra nem conclui sem HIRING DATE.
+    if (!isValidDate(hiringDate) && (isValidDate(entryDate) || isValidDate(conclusionDate)) && !(isQuote && portalLive)) { alert('ENTRY / CONCLUSION DATE need a HIRING DATE first.'); return }
+    if (isValidDate(hiringDate) && isValidDate(conclusionDate) && conclusionDate < hiringDate) { alert('CONCLUSION DATE is before the HIRING DATE.'); return }
+    if (isValidDate(entryDate) && isValidDate(conclusionDate) && conclusionDate < entryDate) { alert('CONCLUSION DATE is before the ENTRY DATE.'); return }
     // Quote -> invoice transition: a quote with a valid HIRING DATE becomes an
     // invoice (one-way; an invoice never reverts to a quote). For a ride the
-    // HIRING DATE is hiringDate; for a client shopping quote it's clientHiringDate
-    // (its REQUEST DATE never converts it).
-    const conversionDate = isClient ? clientHiringDate : hiringDate
-    const nextIsQuote = isQuote && (portalLive || !isValidDate(conversionDate))   // portal live: only the deposit hires
-    if (isQuote && portalLive && isValidDate(conversionDate)) alert('The quote portal is live: HIRING DATE no longer converts a quote.\nRecord the deposit on the quote screen (RECORD DEPOSIT) — that creates the project.')
-    // A quote may carry CLOSED in quote-land ("quote done"); the newborn INVOICE must
-    // come up ONLINE — it can never be born CLOSED (CLOSED requires zero balance).
-    if (isQuote && !nextIsQuote && effectiveLive === 'CLOSED') {
-      effectiveLive = 'REALTIME'
-      setLiveStatus('REALTIME')
-    }
-    const effectiveFeedOnline = !nextIsQuote && (effectiveLive === 'REALTIME' || effectiveLive === 'CLOSED')
+    // HIRING DATE is one field for rides and clients alike (19/12/2026).
+
+    const nextIsQuote = isQuote && (portalLive || !isValidDate(hiringDate))   // portal live: only the deposit hires
+    if (isQuote && portalLive && isValidDate(hiringDate)) alert('The quote portal is live: HIRING DATE no longer converts a quote.\nRecord the deposit on the quote screen (RECORD DEPOSIT) — that creates the project.')
     // On that transition, archive the quote, then migrate its quote ride/client to project.
     if (isQuote && !nextIsQuote) { await backupQuoteBeforeConversion(); await migrateQuoteToProject() }
     const { error } = await supabase.from('invoices').update({
-      hiring_date: isValidDate(hiringDate) ? hiringDate : null,
-      client_hiring_date: isValidDate(clientHiringDate) ? clientHiringDate : null,
-      entry_date: isValidDate(entryDate) ? entryDate : null,
-      conclusion_date: isValidDate(conclusionDate) ? conclusionDate : null,
+      // quote (ainda) = sem HIRING DATE, e sem ENTRY/CONCLUSION (o banco trava: invoices_hired_before_work)
+      hiring_date: !nextIsQuote && isValidDate(hiringDate) ? hiringDate : null,
+      entry_date: !nextIsQuote && isValidDate(entryDate) ? entryDate : null,
+      conclusion_date: !nextIsQuote && isValidDate(conclusionDate) ? conclusionDate : null,
+      lost_date: isValidDate(lostDate) ? lostDate : null,
       delivery_date: isValidDate(deliveryDate) ? deliveryDate : null,
       expected_conclusion_date: isValidDate(expectedConclusionDate) ? expectedConclusionDate : null,
       mileage: mileage ? parseFloat(mileage.replace(/,/g, '')) : null,
       service: service || null,
-      feed_status: effectiveFeedOnline ? 'REAL_TIME' : 'INCOMPLETE',
-      live_status: effectiveLive,
       fl_tax_override: flTaxOverride || null,
       fl_tax_override_reason: flTaxOverride ? flTaxOverrideReason.trim() : null,
       global_discount: globalDiscount ? parseFloat(globalDiscount) : null,
       target_grand_total: targetGrandTotal ? parseFloat(targetGrandTotal.replace(/,/g, '')) : null,
       import_margin: parseFloat(importMargin) || 0,
       fl_tax_expense_date: isValidDate(flTaxExpenseDate) ? flTaxExpenseDate : null,
-      is_quote: nextIsQuote,
       updated_at: new Date().toISOString(),
     }).eq('id', invoiceId)
     if (error) { alert(error.message); return }
@@ -3776,58 +3752,34 @@ export default function EditInvoicePage() {
           <input value={isQuote && invoiceCode && !invoiceCode.includes('.QT.') ? invoiceCode.replace(/\.(\d+)$/, '.QT.$1') : invoiceCode} readOnly className={`${inputClass} opacity-50 cursor-not-allowed`} />
         </div>
 
-        <div className="bg-gray-900 border border-gray-700 rounded-2xl p-4 flex items-center justify-between gap-4">
-          <div>
-            <p className="text-lg font-bold">STATUS</p>
-            <p className="text-sm text-gray-400">{isQuote ? 'Cycle this quote: INCOMPLETE → CLOSED.' : 'Cycle this invoice: INCOMPLETE → ONLINE → CLOSED. ONLINE and CLOSED are REPORT READY; CLOSED needs no pending balance.'}</p>
-          </div>
-          <button
-            onClick={() => {
-              if (isQuote) {
-                // Quotes: only INCOMPLETE <-> CLOSED. No ONLINE, no balance lock
-                // (a quote has no income/balance).
-                if (liveStatus === 'CLOSED') setLiveStatus('INCOMPLETE')
-                else setLiveStatus('CLOSED')
-                return
-              }
-              if (liveStatus === 'INCOMPLETE') { setLiveStatus('REALTIME'); return }
-              if (liveStatus === 'REALTIME') {
-                // ONLINE -> CLOSED requires no pending balance owed AND every income dated.
-                // When CLOSED isn't allowed the cycle SKIPS it and lands on INCOMPLETE,
-                // so the button can never dead-end at ONLINE.
-                if (!noPendingBalance) { alert('CLOSED requires no PENDING BALANCE owed — skipped to INCOMPLETE.'); setLiveStatus('INCOMPLETE'); return }
-                if (!allIncomesDated) { alert('CLOSED requires every income to have a date — skipped to INCOMPLETE.'); setLiveStatus('INCOMPLETE'); return }
-                // CLOSED = nunca mais muda — então a data de conclusão TEM que
-                // existir (é ela que diz o mês do resultado na DRE). Job em
-                // andamento não tem data mesmo; ela nasce aqui, no fechamento.
-                if (!isValidDate(conclusionDate)) {
-                  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
-                  if (confirm('CLOSED requires a CONCLUSION DATE (the day work finished). Use TODAY (' + today + ')? Cancel to set the real date first.')) {
-                    setConclusionDate(today); setLiveStatus('CLOSED')
-                  } else {
-                    alert('Set the CONCLUSION DATE, then close — skipped to INCOMPLETE.'); setLiveStatus('INCOMPLETE')
-                  }
-                  return
-                }
-                setLiveStatus('CLOSED'); return
-              }
-              setLiveStatus('INCOMPLETE')
-            }}
-            className={`px-5 py-3 rounded-2xl font-bold text-base whitespace-nowrap text-white ${liveStatus === 'CLOSED' ? 'bg-green-700 hover:bg-green-600' : liveStatus === 'REALTIME' ? 'bg-blue-700 hover:bg-blue-600' : 'bg-gray-600 hover:bg-gray-500'}`}
-          >
-            {liveStatus === 'CLOSED' ? 'CLOSED' : liveStatus === 'REALTIME' ? 'ONLINE' : 'INCOMPLETE'}
-          </button>
-        </div>
+        {/* ETAPAS (19/12/2026, lib/invoiceStage.ts): nada de botão de status — a etapa sai das DATAS abaixo, o dinheiro das
+            linhas. CLOSED é consequência: DONE + cliente PAID + nós SETTLED + todo income datado. */}
+        {(() => {
+          const st = stageFromDates({ hiring_date: isQuote && portalLive ? null : hiringDate, entry_date: entryDate, conclusion_date: conclusionDate, lost_date: lostDate })
+          const cm = clientMoney(grandTotal, totalPaid)
+          const om = ourMoney(expensesVivas.filter(e => !isValidDate(e.payment_date)).reduce((sum, e) => sum + expTotalOf(e), 0))
+          const closed = !isQuote && isClosed(st, cm.status, om.status, allIncomesDated)
+          return (
+            <div className="bg-gray-900 border border-gray-700 rounded-2xl p-4">
+              <div className="flex items-center gap-3 flex-wrap">
+                <p className="text-lg font-bold">STAGE</p>
+                <span title={STAGE_HINT[st]} className={`px-3 py-1 rounded-full text-sm font-bold ${STAGE_CLASS[st]}`}>{STAGE_LABEL[st]}</span>
+                {!isQuote && <span className={`px-3 py-1 rounded-full text-sm font-bold ${CLIENT_MONEY_CLASS[cm.status]}`}>{CLIENT_MONEY_LABEL[cm.status]}{cm.amount ? ` ${formatUSD(cm.amount)}` : ''}</span>}
+                {!isQuote && <span className={`px-3 py-1 rounded-full text-sm font-bold ${OUR_MONEY_CLASS[om.status]}`}>{OUR_MONEY_LABEL[om.status]}{om.amount ? ` ${formatUSD(om.amount)}` : ''}</span>}
+                {closed && <span className="px-3 py-1 rounded-full text-sm font-bold bg-white text-black">CLOSED</span>}
+                {!isQuote && !allIncomesDated && <span className="px-3 py-1 rounded-full text-sm font-bold bg-yellow-900 text-yellow-200">INCOME WITHOUT DATE</span>}
+              </div>
+              <p className="text-sm text-gray-400 mt-2">The stage comes from the dates: HIRING → APPROVED · ENTRY → IN PROGRESS · CONCLUSION → DONE · LOST → LOST.</p>
+            </div>
+          )
+        })()}
 
         {isQuote && (portalLive || (portalLock && (portalLock.approved || portalLock.open)))
           ? <div><label className="block mb-2 text-lg font-bold">HIRING DATE</label><div className="text-sm text-amber-300 bg-amber-950 border border-amber-800 rounded-2xl px-4 py-3">{portalLock && (portalLock.approved || portalLock.open) ? 'Approved online — ' : 'Quote portal live — '}the DEPOSIT converts this quote (RECORD DEPOSIT on the quote screen). Leave it empty here.</div></div>
-          : <DatePicker label={isClient ? 'REQUEST DATE' : 'HIRING DATE'} value={hiringDate} onChange={setHiringDate} />}
-        {isClient && (
-          <div>
-            <DatePicker label="HIRING DATE" value={clientHiringDate} onChange={setClientHiringDate} />
-            {isQuote && <p className="text-sm text-yellow-400 mt-1">{portalLive ? 'Quote portal live: the DEPOSIT turns this quote into an invoice (RECORD DEPOSIT on the quote screen).' : 'Setting a HIRING DATE turns this shopping quote into an invoice on save.'}</p>}
-          </div>
-        )}
+          : <div>
+              <DatePicker label="HIRING DATE" value={hiringDate} onChange={setHiringDate} />
+              {isQuote && <p className="text-sm text-yellow-400 mt-1">Setting a HIRING DATE turns this quote into an invoice on save.</p>}
+            </div>}
         {!isClient && isValidDate(hiringDate) && <DatePicker label="ENTRY DATE" value={entryDate} onChange={setEntryDate} />}
 
         {!isClient && (
@@ -4758,8 +4710,9 @@ export default function EditInvoicePage() {
         </div>
 
         {!isClient && !isQuote && <DatePicker label="EXPECTED CONCLUSION (previsão)" value={expectedConclusionDate} onChange={setExpectedConclusionDate} />}
-        {!isClient && isValidDate(entryDate) && <DatePicker label="CONCLUSION DATE" value={conclusionDate} onChange={setConclusionDate} />}
+        {(isClient ? !isQuote && isValidDate(hiringDate) : isValidDate(entryDate)) && <DatePicker label={isClient ? 'CONCLUSION DATE (order done / delivered)' : 'CONCLUSION DATE'} value={conclusionDate} onChange={setConclusionDate} />}
         {!isClient && !isQuote && <DatePicker label="DELIVERY DATE" value={deliveryDate} onChange={setDeliveryDate} />}
+        <DatePicker label={isQuote ? 'LOST DATE (quote not approved)' : 'LOST DATE (job cancelled)'} value={lostDate} onChange={setLostDate} />
 
         {!isClient && (
         <div>

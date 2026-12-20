@@ -16,6 +16,7 @@ import { tabelaAtual } from '@/lib/tableRenames'
 import { HOUSE_PAYER } from '@/lib/payerRule'
 import { isBR } from '@/lib/books'
 import { PARTNER_CODES, isPartnerCode } from '@/lib/partners'
+import { isQuote, stageOf } from '@/lib/invoiceStage'
 
 // Rota fina da CONCILIAÇÃO BANCÁRIA — regras, pool e motores vivem em
 // lib/bankReconcile.server.ts (v0.3.0). Tudo exige sessão (JWT no header).
@@ -306,7 +307,7 @@ export async function GET(req: NextRequest) {
       const today = todayNY()
       const [brows, invRow] = await Promise.all([
         fetchAll(db, 'invoice_expenses', 'id, item, supplier, price, quantity, tax, extra, item_discount, payment_date, expense_date, purchase_group, created_at', (q: any) => q.eq('invoice_id', bucketId)),
-        db.from('invoices').select('id, invoice_code, ride_id, client_id, is_quote, live_status, origin').eq('id', bucketId).maybeSingle().then((x: any) => x.data),
+        db.from('invoices').select('id, invoice_code, ride_id, client_id, hiring_date, stage, origin').eq('id', bucketId).maybeSingle().then((x: any) => x.data),
       ])
       const rowIds = brows.map((r: any) => String(r.id)), groups = [...new Set(brows.map((r: any) => r.purchase_group).filter(Boolean).map(String))]
       const byRow = new Map<string, any>(), byGroup = new Map<string, any>()
@@ -318,13 +319,13 @@ export async function GET(req: NextRequest) {
       const attribLines = await fetchAll(db, 'bank_transactions', BSEL, (q: any) => q.eq('match_engine', ENGINE_BUCKET).eq('match_status', 'MATCHED').gte('reviewed_at', since60))
       const pool = await candidatePool(db)
       const [invoices, rides, fixedSups, seasons] = await Promise.all([
-        fetchAll(db, 'invoices', 'id, invoice_code, ride_id, live_status, is_quote, origin', (q: any) => q.eq('is_quote', false).not('ride_id', 'is', null).neq('origin', BUCKET_ORIGIN).in('live_status', ['REALTIME', 'INCOMPLETE', 'CLOSED'])),
+        fetchAll(db, 'invoices', 'id, invoice_code, ride_id, stage, hiring_date, origin', (q: any) => q.not('hiring_date', 'is', null).not('ride_id', 'is', null).neq('origin', BUCKET_ORIGIN).in('stage', ['APPROVED', 'IN_PROGRESS', 'DONE'])),
         fetchAll(db, 'rides', 'id, project_code, project_name'),
         fetchAll(db, 'fixed_cost_suppliers', 'id, company, cost_type', (q: any) => q.neq('cost_type', 'BANK').or('date_conclusion.is.null,date_conclusion.gte.' + today)),
         activeSeasons(db),
       ])
       const rideById = new Map(rides.map((r: any) => [r.id, r]))
-      const invList = invoices.map((i: any) => { const r = rideById.get(i.ride_id); return { id: i.id, code: i.invoice_code, ride_id: i.ride_id, ride_code: r?.project_code || '', ride_name: r?.project_name || '', closed: i.live_status === 'CLOSED' } })
+      const invList = invoices.map((i: any) => { const r = rideById.get(i.ride_id); return { id: i.id, code: i.invoice_code, ride_id: i.ride_id, ride_code: r?.project_code || '', ride_name: r?.project_name || '', closed: i.stage === 'DONE' || i.stage === 'LOST' } })
         .sort((a: any, b: any) => Number(a.closed) - Number(b.closed) || String(a.ride_code).localeCompare(String(b.ride_code)) || String(a.code).localeCompare(String(b.code)))
       const openIds = invList.filter((i: any) => !i.closed).map((i: any) => i.id)
       // afinidade por fornecedor + última atribuição + mesma data — só invoices abertas
@@ -393,7 +394,7 @@ export async function GET(req: NextRequest) {
       })
       const balance = Math.round(brows.reduce((a: number, r: any) => a + expLine(r), 0) * 100) / 100
       return NextResponse.json({ ok: true, total: brows.length, balance, older_7d: rowsOut.filter((r: any) => (r.age_days || 0) > 7).length,
-        invariants: invRow ? { id: invRow.id, invoice_code: invRow.invoice_code, ride_id: invRow.ride_id, client_id: invRow.client_id, is_quote: invRow.is_quote, live_status: invRow.live_status } : null,
+        invariants: invRow ? { id: invRow.id, invoice_code: invRow.invoice_code, ride_id: invRow.ride_id, client_id: invRow.client_id, hiring_date: invRow.hiring_date, stage: invRow.stage } : null,
         invoices: invList, seasons, fixed_suppliers: fixedSups.sort((a: any, b: any) => String(a.company).localeCompare(String(b.company))).map((x: any) => ({ id: x.id, company: x.company, cost_type: x.cost_type })),
         rows: rowsOut, attributed })
     }
@@ -1134,9 +1135,9 @@ export async function POST(req: NextRequest) {
           const target = String(b.invoice_id || '')
           // rides/clients embutidos: o balão «EXPENSE PAID» diz o DONO do carro (revisão).
           const qi: any = db.from('invoices')
-          const { data: inv } = await qi.select('id, invoice_code, ride_id, live_status, is_quote, origin, rides(project_name, project_code), clients(name)').eq('id', target).maybeSingle()
-          if (!inv || inv.is_quote || inv.origin === BUCKET_ORIGIN) throw new Error('invoice de destino inválida')
-          const closed = inv.live_status === 'CLOSED'
+          const { data: inv } = await qi.select('id, invoice_code, ride_id, stage, hiring_date, origin, rides(project_name, project_code), clients(name)').eq('id', target).maybeSingle()
+          if (!inv || isQuote(inv) || inv.origin === BUCKET_ORIGIN) throw new Error('invoice de destino inválida')
+          const closed = stageOf(inv) === 'DONE' || stageOf(inv) === 'LOST'
           if (closed && !b.force_closed) throw new Error('invoice fechada — confirme «reabre o período» ou escolha outra')
           const { data: moved } = await db.from('invoice_expenses').update({ invoice_id: target, item: mark(label, MARKER_ASSIGNED), supplier: supplier.slice(0, 120), position: null, updated_at: nowIso() }).eq('id', row.id).eq('invoice_id', bucketId).select('id')
           if (!moved || !moved.length) throw new Error('linha não está no balde — recarregue')
@@ -1223,7 +1224,7 @@ export async function POST(req: NextRequest) {
           if (parts.some((x: any) => !(num(x.amount) > 0)) || Math.abs(sum - amt) >= 0.011) throw new Error('as partes têm que somar exatamente o valor da linha')
           const invCache = new Map<string, any>()
           for (const x of parts) {
-            if (x.dest === 'CAR') { const { data: inv } = await db.from('invoices').select('id, invoice_code, ride_id, live_status, is_quote, origin').eq('id', String(x.invoice_id || '')).maybeSingle(); if (!inv || inv.is_quote || inv.origin === BUCKET_ORIGIN) throw new Error('invoice de destino inválida numa parte'); if (inv.live_status === 'CLOSED' && !x.force_closed) throw new Error('invoice fechada numa parte — confirme «reabre o período»'); invCache.set(inv.id, inv) }
+            if (x.dest === 'CAR') { const { data: inv } = await db.from('invoices').select('id, invoice_code, ride_id, stage, hiring_date, origin').eq('id', String(x.invoice_id || '')).maybeSingle(); if (!inv || isQuote(inv) || inv.origin === BUCKET_ORIGIN) throw new Error('invoice de destino inválida numa parte'); if ((stageOf(inv) === 'DONE' || stageOf(inv) === 'LOST') && !x.force_closed) throw new Error('invoice fechada numa parte — confirme «reabre o período»'); invCache.set(inv.id, inv) }
             else if (!['STOCK', 'SUPPLIES'].includes(String(x.dest))) throw new Error('parte só pode ir pra CARRO, ESTOQUE ou SUPPLIES (FIXO é ação da linha inteira — revisão C7: custo fixo não tem purchase_group)')
           }
           const members: { table: string; id: string }[] = []

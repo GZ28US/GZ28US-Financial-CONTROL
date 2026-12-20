@@ -16,6 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { stripeClient, stripeMode } from './stripe.server'
 import { orlandoDay } from './orlando'
 import { PUBLIC_BASE } from './quoteDoc.server'
+import { isQuote } from './invoiceStage'
 
 // ANY = Pix + cartão + Link (o cliente BR vê o Pix pelo Adaptive Pricing); CARD = só cartão. Pix SÓ é impossível em USD (Stripe 28/11/2026:
 // «pix only supports brl» no Payment Link; «no valid payment method types» na Session sem cartão). Os dois cobram pela PIOR taxa oferecida.
@@ -44,7 +45,7 @@ async function event(db: SupabaseClient, invoiceId: string, kind: string, actor:
 async function openIncome(db: SupabaseClient, incomeId: string) {
   const { data: inc } = await db.from('invoice_incomes').select('id, invoice_id, amount, paid_at, description, paid_to').eq('id', incomeId).maybeSingle()
   if (!inc) throw new Error('renda não encontrada')
-  const { data: inv } = await db.from('invoices').select('id, invoice_code, is_quote, ride_id').eq('id', inc.invoice_id).maybeSingle()
+  const { data: inv } = await db.from('invoices').select('id, invoice_code, hiring_date, ride_id').eq('id', inc.invoice_id).maybeSingle()
   if (!inv) throw new Error('invoice não encontrada')
   return { inc, inv }
 }
@@ -56,7 +57,7 @@ export const payUrl = (attemptId: string) => `${PUBLIC_BASE}/pay/${attemptId}`
 export async function createIncomeLink(db: SupabaseClient, incomeId: string, scope: LinkScope, actor: string) {
   const mode = stripeMode(); if (!mode) throw new Error('Stripe não configurado')
   const { inc, inv } = await openIncome(db, incomeId)
-  if (inv.is_quote) throw new Error('quote: a cobrança sai do /q, não daqui')
+  if (isQuote(inv)) throw new Error('quote: a cobrança sai do /q, não daqui')
   if (inc.paid_at) throw new Error('esta renda já está paga')
   const net = Number(inc.amount)
   if (!(net > 0)) throw new Error('renda sem valor positivo')
@@ -213,7 +214,7 @@ export async function adoptLink(db: SupabaseClient, incomeId: string, ref: strin
   }
   if (!link) throw new Error('link não encontrado (cole o plink_… ou a URL buy.stripe.com)')
   const { inc, inv } = await openIncome(db, incomeId)
-  if (inv.is_quote) throw new Error('quote: não')
+  if (isQuote(inv)) throw new Error('quote: não')
   const { data: taken } = await db.from('payment_attempts').select('id, income_id').eq('payment_link_id', link.id).limit(1)
   if (taken?.length) throw new Error('este link já está ligado a uma renda no app')
   // paid already?

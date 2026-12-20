@@ -17,6 +17,7 @@ import { loadFixedMember, staffCostOf, type FixedMember } from '@/lib/laborCost'
 import { OrderChip, DeliverChip, CancelChip, hasDeliverChip, type DeliverChipRow } from '@/components/DeliverChip'
 import { foraDoDinheiro, cancelOf } from '@/lib/estorno'
 import { isBR } from '@/lib/books'
+import { stageBadge, clientMoney, ourMoney, isClosed, CLIENT_MONEY_LABEL, CLIENT_MONEY_CLASS, OUR_MONEY_LABEL, OUR_MONEY_CLASS } from '@/lib/invoiceStage'
 
 type Invoice = {
   id: string
@@ -30,11 +31,11 @@ type Invoice = {
   service: string | null
   florida_taxes: number | null
   global_discount: number | null
-  feed_status: string | null
-  live_status: string | null
+  lost_date?: string | null
+  stage?: string | null      // gerada pelo banco a partir das datas (lib/invoiceStage.ts)
   show_part_numbers: boolean | null
   fl_tax_expense_date: string | null
-  is_quote: boolean | null
+  is_quote: boolean | null   // NÃO é coluna (saiu em 19/12/2026): derivado na leitura = sem HIRING DATE
 }
 
 type Client = {
@@ -78,33 +79,6 @@ function parseReceiptUrls(raw: string | null): string[] {
   try { const p = JSON.parse(raw); return Array.isArray(p) ? p : [raw] } catch { return raw ? [raw] : [] }
 }
 
-// Status ladder (first match wins):
-//   no entry_date            -> AWAITING CAR (gray)
-//   entry but no conclusion  -> ON DUTY (blue)
-//   conclusion but no delivery -> DONE (green)
-//   delivery                 -> DELIVERED (white)
-function getStatusBadge(inv: { entry_date: string | null; conclusion_date: string | null; delivery_date: string | null; is_quote?: boolean | null }) {
-  const valid = (d: string | null) => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d)
-  // QUOTE is the first rung of the ladder (no HIRING DATE yet → still a quote).
-  if (inv.is_quote) return { label: 'QUOTE', cls: 'bg-amber-600 text-black' }
-  if (!valid(inv.entry_date)) return { label: 'AWAITING CAR', cls: 'bg-gray-700 text-gray-300' }
-  if (!valid(inv.conclusion_date)) return { label: 'ON DUTY', cls: 'bg-blue-800 text-blue-200' }
-  if (!valid(inv.delivery_date)) return { label: 'DONE', cls: 'bg-green-800 text-green-300' }
-  return { label: 'DELIVERED', cls: 'bg-white text-black' }
-}
-
-// REPORT READY badge: shown for any non-quote invoice that is ONLINE or CLOSED.
-function getFeedBadge(live: string | null, _feed: string | null, isQuote?: boolean | null) {
-  const ready = !isQuote && (live === 'REALTIME' || live === 'CLOSED')
-  return ready ? { label: 'REPORT READY', cls: 'bg-green-800 text-green-300' } : null
-}
-
-// Manual status the user cycles by hand: INCOMPLETE / ONLINE / CLOSED ('REALTIME' is ONLINE).
-function getLiveBadge(liveStatus: string | null) {
-  if (liveStatus === 'CLOSED') return { label: 'CLOSED', cls: 'bg-green-700 text-white' }
-  if (liveStatus === 'REALTIME') return { label: 'ONLINE', cls: 'bg-blue-800 text-blue-200' }
-  return { label: 'INCOMPLETE', cls: 'bg-gray-700 text-gray-300' }
-}
 
 function pad3(n: number) { return String(n).padStart(3, '0') }
 
@@ -199,8 +173,8 @@ export default function ViewInvoicePage() {
     // A ATRIBUIR (origin BUCKET) não tem página de VIEW — SEND mandaria o PDF
     // de um balde. Vai direto pra fila. (next/router já inclui o basePath /ca.)
     if (inv?.origin === 'BUCKET') { router.replace('/adm/bank#a-atribuir'); return }
-    if (inv) setInvoice(inv)
-    if (inv && !inv.is_quote) {
+    if (inv) setInvoice({ ...inv, is_quote: !inv.hiring_date })   // quote = sem HIRING DATE (lib/invoiceStage.ts)
+    if (inv && inv.hiring_date) {
       const { count } = await supabase.from('invoice_revisions').select('id', { count: 'exact', head: true }).eq('invoice_id', invoiceId)
       setPortalInvoice((count || 0) > 0)
     }
@@ -582,9 +556,10 @@ export default function ViewInvoicePage() {
   const finalProfit = markupIncome - finalCost
   const finalProfitPct = finalCost > 0 ? (finalProfit / finalCost) * 100 : 0
   const profitColor = (val: number) => val < 0 ? 'text-red-500' : 'text-blue-400'
-  const statusBadge = getStatusBadge(invoice)
-  const feedBadge = getFeedBadge(invoice.live_status, invoice.feed_status, invoice.is_quote)
-  const liveBadge = getLiveBadge(invoice.live_status)
+  const statusBadge = stageBadge(invoice)
+  const cmView = clientMoney(grandTotal, totalPaid)
+  const omView = ourMoney(expensesVivas.filter(e => !isValidDate(e.payment_date)).reduce((s, e) => s + expLineOf(e), 0))
+  const closedView = !invoice.is_quote && isClosed(statusBadge.stage, cmView.status, omView.status, payments.every(p => isValidDate(p.payment_date) || !!(p as any).date_label))
   const sendMethod = client?.preferred_message_method || 'WhatsApp'
 
   const rowClass = 'flex items-center justify-between gap-4 px-4 py-3 border-b border-gray-700 last:border-0'
@@ -988,9 +963,10 @@ export default function ViewInvoicePage() {
           <div>
             <div className="flex items-center gap-3 mb-1 flex-wrap">
               <h1 className="text-4xl font-bold">{invoice.invoice_code}</h1>
-              <span className={`px-3 py-1 rounded-full text-sm font-bold ${statusBadge.cls}`}>{statusBadge.label}</span>
-              <span className={`px-3 py-1 rounded-full text-sm font-bold ${liveBadge.cls}`}>{liveBadge.label}</span>
-              {feedBadge && <span className={`px-3 py-1 rounded-full text-sm font-bold ${feedBadge.cls}`}>{feedBadge.label}</span>}
+              <span title={statusBadge.hint} className={`px-3 py-1 rounded-full text-sm font-bold ${statusBadge.cls}`}>{statusBadge.label}</span>
+              {!invoice.is_quote && <span className={`px-3 py-1 rounded-full text-sm font-bold ${CLIENT_MONEY_CLASS[cmView.status]}`}>{CLIENT_MONEY_LABEL[cmView.status]}{cmView.amount ? ` ${formatUSD(cmView.amount)}` : ''}</span>}
+              {!invoice.is_quote && <span className={`px-3 py-1 rounded-full text-sm font-bold ${OUR_MONEY_CLASS[omView.status]}`}>{OUR_MONEY_LABEL[omView.status]}{omView.amount ? ` ${formatUSD(omView.amount)}` : ''}</span>}
+              {closedView && <span className="px-3 py-1 rounded-full text-sm font-bold bg-white text-black">CLOSED</span>}
             </div>
             <p className="text-gray-400 text-xl">{isClient ? `${client?.client_number ?? ''}${client?.name ? ` — ${client.name}` : ''}` : `${projectCode}${projectName ? ` — ${projectName}` : ''}`}</p>
           </div>

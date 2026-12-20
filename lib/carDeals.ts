@@ -121,7 +121,7 @@ export async function loadExporterIncomes(db: any, deals: any[]): Promise<any[]>
   const { data: cls } = await db.from('clients').select('id').ilike('name', '%tripa%')
   const clientIds = (cls || []).map((c: any) => c.id)
   if (!clientIds.length) return []
-  const { data: invs } = await db.from('invoices').select('id, ride_id').in('ride_id', rideIds).in('client_id', clientIds).eq('is_quote', false)
+  const { data: invs } = await db.from('invoices').select('id, ride_id').in('ride_id', rideIds).in('client_id', clientIds).not('hiring_date', 'is', null)
   const rideOf = new Map<string, string>((invs || []).map((i: any) => [i.id, i.ride_id]))
   if (!rideOf.size) return []
   const { data: incs } = await db.from('invoice_incomes').select(POSITION_INCOME_COLS).in('invoice_id', [...rideOf.keys()]).is('paid_at', null)
@@ -138,7 +138,7 @@ export async function withPurchaseInvoices(db: any, deals: any[]): Promise<any[]
   const rideIds = [...new Set(main.map(d => d.ride_id))]
   let sibs: any[] = [], claimed = new Set<string>()
   if (rideIds.length) {
-    const { data } = await db.from('invoices').select('id, ride_id, client_id').in('ride_id', rideIds).eq('kind', 'CAR_PURCHASE').eq('is_quote', false)
+    const { data } = await db.from('invoices').select('id, ride_id, client_id').in('ride_id', rideIds).eq('kind', 'CAR_PURCHASE').not('hiring_date', 'is', null)
     sibs = data || []
     if (sibs.length) {
       const { data: cl } = await db.from('car_deals').select('purchase_invoice_id').in('purchase_invoice_id', sibs.map((s: any) => s.id))

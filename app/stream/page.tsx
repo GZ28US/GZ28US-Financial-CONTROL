@@ -114,7 +114,7 @@ type StaffRef = { id: string; name: string | null }
 // null por construção: shopping invoice não tem carro.
 type RideRef = { project_code: string | null; project_name: string | null }
 type ClientRef = { name: string | null }
-type InvoiceRef = { id: string; invoice_code: string; ride_id: string | null; client_id: string | null; is_quote: boolean | null; origin: string | null; rides: RideRef | null; clients: ClientRef | null }
+type InvoiceRef = { id: string; invoice_code: string; ride_id: string | null; client_id: string | null; hiring_date: string | null; origin: string | null; rides: RideRef | null; clients: ClientRef | null }
 
 // Uma linha do stream, já derivada e pronta para desenhar.
 type StreamItem = {
@@ -305,7 +305,7 @@ export default function StreamPage() {
         fetchAll<ExpenseRow>('staff_expenses', `id, description, amount, expense_date, origin, season_id, ${DELIVER_SELECT}`, flags, q => q.eq('origin', 'PERSONAL').or(EXPENSE_ITEM_GATE)),
         // O carro e o cliente vêm de carona (ordem (a)): mesma leitura, dois
         // embeds. Sem eles a linha continuaria dizendo só o código da invoice.
-        fetchAll<InvoiceRef>('invoices', 'id, invoice_code, ride_id, client_id, is_quote, origin, rides(project_code, project_name), clients(name)', flags),
+        fetchAll<InvoiceRef>('invoices', 'id, invoice_code, ride_id, client_id, hiring_date, origin, rides(project_code, project_name), clients(name)', flags),
       ])
       setNatureMissing(flags.natureMissing)
       const invMap = new Map(invoices.map(i => [i.id, i]))
@@ -335,7 +335,7 @@ export default function StreamPage() {
       // rotulada A ATRIBUIR e apontando pra fila, não pra uma invoice de carro.
       for (const r of ie) {
         const inv = r.invoice_id ? invMap.get(r.invoice_id) : undefined
-        if (inv?.is_quote) continue
+        if (inv && !inv.hiring_date) continue   // quote (sem HIRING DATE) não é dinheiro
         const status = deriveDeliverStatus(r)
         if (!status) continue
         const bucket = inv?.origin === 'BUCKET'

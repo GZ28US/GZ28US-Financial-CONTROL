@@ -17,6 +17,7 @@ import { stripeMode } from './stripe.server'
 import { termsSha256, type DocState } from './quoteDoc.server'
 import { TERMS_TEXT, FL_ESTIMATE_TEXT, type Lang } from './quoteStrings'
 import { orlandoDay } from './orlando'
+import { isQuote } from './invoiceStage'
 
 export const cookieName = (linkId: string) => `gz28_q_${linkId.replace(/-/g, '')}`
 export const gateCookieName = (linkId: string) => `gz28_qg_${linkId.replace(/-/g, '')}`
@@ -179,7 +180,7 @@ export function publicDto(s: DocState, link: { id: string; gate: string; gate_ti
     paid: !!s.stage.paidBySeq[i.seq], paid_amount: s.stage.paidAmountBySeq[i.seq] || 0,
   }))
   const lastSeq = plan.length ? plan[plan.length - 1].seq : 0
-  const attempts = s.attempts.filter(a => !live || a.revision_id === live.id || !s.bundle.invoice.is_quote)
+  const attempts = s.attempts.filter(a => !live || a.revision_id === live.id || !isQuote(s.bundle.invoice))
     .map(a => ({ id: a.id, seq: a.seq, status: a.status, rail: a.rail, provider: a.provider, amount_cents: a.amount_cents, verification: a.verification,
       authorized_at: a.authorized_at, succeeded_at: a.succeeded_at, failed_at: a.failed_at, failure_code: a.failure_code }))
   const contactHint = link.gate === 'CONTACT'
@@ -211,7 +212,7 @@ export function publicDto(s: DocState, link: { id: string; gate: string; gate_ti
       signer_contact_masked: ap.signer_contact ? (String(ap.signer_contact).includes('@') ? maskEmail(ap.signer_contact) : '••' + phoneDigits(ap.signer_contact).slice(-4)) : null,
       city: ap.attribution?.city || null, gate_tier: ap.attribution?.gate_tier || null } : null,
     attempts,
-    hired: !s.bundle.invoice.is_quote && hiredEvent ? { code: s.bundle.invoice.invoice_code, old_code: hiredEvent.payload?.invoice_code_before, at: hiredEvent.at,
+    hired: !isQuote(s.bundle.invoice) && hiredEvent ? { code: s.bundle.invoice.invoice_code, old_code: hiredEvent.payload?.invoice_code_before, at: hiredEvent.at,
       car: doc?.header?.car || '' } : null,
     declined_at: declinedAt, changes_at: changesAt, renewal_at: renewalAt, promised, refunded_at: refundedAt,
     gate: link.gate === 'CONTACT' ? { needed: true, ok: opts.gateOk, hint: contactHint } : { needed: false, ok: true, hint: null },

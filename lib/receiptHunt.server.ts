@@ -186,8 +186,8 @@ type Ride = { id: string; project_code: string; project_name: string | null; mod
 type Dest = { table: 'invoice_expenses'; invoice_id: string; invoice_code: string; ride: string } | { table: 'inputs'; category: 'CONSUMPTION' } | { table: 'assets' }
 
 async function openInvoiceOf(db: any, rideId: string): Promise<{ id: string; invoice_code: string } | null> {
-  const { data } = await db.from('invoices').select('id, invoice_code, live_status, origin').eq('ride_id', rideId).eq('is_quote', false).is('conclusion_date', null).order('created_at', { ascending: false }).limit(3)
-  const live = (data || []).filter((i: any) => i.live_status !== 'CLOSED' && i.origin !== BUCKET_ORIGIN)
+  const { data } = await db.from('invoices').select('id, invoice_code, stage, origin').eq('ride_id', rideId).not('hiring_date', 'is', null).is('conclusion_date', null).order('created_at', { ascending: false }).limit(3)
+  const live = (data || []).filter((i: any) => i.stage !== 'DONE' && i.stage !== 'LOST' && i.origin !== BUCKET_ORIGIN)
   return live[0] ? { id: live[0].id, invoice_code: live[0].invoice_code } : null
 }
 

@@ -19,6 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { pastaDoCarro, esqueceCachePastasDeCarro } from '@/lib/carMailFolder.server'
 import type { MailMsg } from '@/lib/streamMail.server'
+import { isQuote } from '@/lib/invoiceStage'
 
 export type CarroDaCarta = { code: string; name: string }
 const G = 'https://graph.microsoft.com/v1.0'
@@ -49,18 +50,18 @@ async function indiceDoBanco(db: SupabaseClient, idx: IndiceCarros): Promise<voi
   const invIds = [...new Set(rows.map(r => r.invoice_id).filter(Boolean))].map(String)
   const invs: any[] = []
   // `origin` (o balde A ATRIBUIR) só existe no banco do US — no BR a coluna não existe e a leitura vai sem ela.
-  let sel = 'id, ride_id, is_quote, origin'
+  let sel = 'id, ride_id, hiring_date, origin'
   for (let i = 0; i < invIds.length; i += 300) {
     try { invs.push(...await fetchAll(db, 'invoices', sel, q => q.in('id', invIds.slice(i, i + 300)))) }
-    catch (e) { if (sel.includes('origin') && /origin/.test(String((e as Error).message))) { sel = 'id, ride_id, is_quote'; i -= 300; continue } throw e }
+    catch (e) { if (sel.includes('origin') && /origin/.test(String((e as Error).message))) { sel = 'id, ride_id, hiring_date'; i -= 300; continue } throw e }
   }
-  const rideIds = [...new Set(invs.filter(i => i.ride_id && !i.is_quote && i.origin !== 'BUCKET').map(i => String(i.ride_id)))]
+  const rideIds = [...new Set(invs.filter(i => i.ride_id && !isQuote(i) && i.origin !== 'BUCKET').map(i => String(i.ride_id)))]
   const rides: any[] = []
   for (let i = 0; i < rideIds.length; i += 300) rides.push(...await fetchAll(db, 'rides', 'id, project_code, project_name', q => q.in('id', rideIds.slice(i, i + 300))))
   const rideOf = new Map<string, any>(rides.map(r => [String(r.id), r]))
   const carOfInv = new Map<string, CarroDaCarta>()
   for (const i of invs) {
-    const r = i.ride_id && !i.is_quote && i.origin !== 'BUCKET' ? rideOf.get(String(i.ride_id)) : null
+    const r = i.ride_id && !isQuote(i) && i.origin !== 'BUCKET' ? rideOf.get(String(i.ride_id)) : null
     if (r?.project_code && !/\.QT\./i.test(r.project_code)) carOfInv.set(String(i.id), { code: String(r.project_code), name: String(r.project_name || '') })
   }
   for (const r of rows) {

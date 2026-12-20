@@ -9,6 +9,7 @@ import { docMoneyFor, primeApproved } from '@/lib/money'
 import { clientCode, formatPhone } from '@/lib/utils'
 import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
 import { maisRecente, msAtividade, atividadeDasInvoices, rotuloAtividade } from '@/lib/ultimaAtividade'
+import { isQuote, clientMoney, ourMoney, CLIENT_MONEY_CLASS, OUR_MONEY_CLASS } from '@/lib/invoiceStage'
 
 type Client = {
   id: string
@@ -70,7 +71,7 @@ export default function ClientsPage() {
 
       const { data: invoices } = await supabase
         .from('invoices')
-        .select('id, invoice_code, ride_id, is_quote, global_discount, fl_tax_override, fl_tax_expense_date, live_status, feed_status, created_at, updated_at')
+        .select('id, invoice_code, ride_id, hiring_date, global_discount, fl_tax_override, fl_tax_expense_date, created_at, updated_at')
         .or(orParts.join(','))
 
       const invoiceList = invoices || []
@@ -94,6 +95,8 @@ export default function ClientsPage() {
       let expensesBalance = 0
       let sumExpensesPaid = 0
       let sumExpensesGlobal = 0
+      let toReceive = 0
+      let toPay = 0
 
       if (invoiceIds.length > 0) {
         await primeApproved(supabase)   // signed documents: the approved revision is the money (lib/money.ts, M3)
@@ -122,8 +125,8 @@ export default function ClientsPage() {
         const expenseLine = (e: any) => (parseFloat(e.price) || 0) * (parseFloat(e.quantity) || 1) + (parseFloat(e.tax) || 0) + (parseFloat(e.extra) || 0)
 
         for (const inv of invoiceList) {
-          // Reports count only REPORT-READY invoices: non-quote AND live ONLINE/CLOSED.
-          if ((inv as any).is_quote || (inv.live_status !== 'REALTIME' && inv.live_status !== 'CLOSED')) continue
+          // Os números contam toda invoice CONTRATADA (lib/invoiceStage.ts — quote nunca é dinheiro).
+          if (isQuote(inv)) continue
           const parts = partsBy.get(inv.id) || []
           const services = servicesBy.get(inv.id) || []
           const payments = paymentsBy.get(inv.id) || []
@@ -150,6 +153,9 @@ export default function ClientsPage() {
           expensesBalance += expensesTotalPaid - expensesTotalGlobal
           sumExpensesPaid += expensesTotalPaid
           sumExpensesGlobal += expensesTotalGlobal
+          const cm = clientMoney(grandTotal, totalPaid)
+          if (cm.status === 'TO_RECEIVE') toReceive += cm.amount
+          toPay += ourMoney(expenses.filter(e => !isValidDate(e.payment_date)).reduce((s, e) => s + expenseLine(e), 0)).amount
         }
       }
 
@@ -172,8 +178,8 @@ export default function ClientsPage() {
       return {
         ...client,
         _hasInvoices: invoiceIds.length > 0,
-        _liveStatus: latestInv?.live_status ?? null,
-        _feedStatus: latestInv?.feed_status ?? null,
+        _toReceive: toReceive,
+        _toPay: toPay,
         _activityTime: activityTime,
         _lastActivity: lastActivity,
         _currentProfit: currentProfit,
@@ -248,6 +254,8 @@ export default function ClientsPage() {
 
                 {client._hasInvoices && (
                   <div className="flex gap-3 mt-3 flex-wrap">
+                    {client._toReceive > 0.009 && <span className={`px-3 py-1 rounded-full text-sm font-bold ${CLIENT_MONEY_CLASS.TO_RECEIVE}`}>TO RECEIVE {formatUSD(client._toReceive)}</span>}
+                    {client._toPay > 0.009 && <span className={`px-3 py-1 rounded-full text-sm font-bold ${OUR_MONEY_CLASS.TO_PAY}`}>TO PAY {formatUSD(client._toPay)}</span>}
                     <span className={`px-3 py-1 rounded-full text-sm font-bold ${client._currentProfit < 0 ? 'bg-red-900 text-red-300' : 'bg-blue-900 text-blue-300'}`}>
                       CURRENT CASH FLOW: {formatUSD(client._currentProfit)} / {client._currentProfitPct.toFixed(1)}%
                     </span>

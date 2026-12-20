@@ -50,6 +50,7 @@ import { fetchAll, fetchBankLines, pointerKeys, num, nameHit, shortNameHit, word
 import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
 import { isBR } from '@/lib/books'
 import { PARTNER_CODES } from '@/lib/partners'
+import { isQuote } from '@/lib/invoiceStage'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -150,7 +151,7 @@ export function computeBucketOrders(d: BucketOrdersData): BucketOrdersResult {
   }
   for (const e of d.invoiceExpenses || []) {
     const i = invById.get(String(e.invoice_id))
-    consider('invoice_expenses', e, ieAmt(e), e.payment_date || e.expense_date, String(e.item || ''), `EXPENSE · ${invLabel(e.invoice_id)} · ${e.item || ''}${e.supplier ? ' · ' + e.supplier : ''}`, 'inv:' + e.invoice_id, invCode(e.invoice_id), invHref(e.invoice_id), !!i && !i.is_quote && i.origin !== BUCKET_ORIGIN)
+    consider('invoice_expenses', e, ieAmt(e), e.payment_date || e.expense_date, String(e.item || ''), `EXPENSE · ${invLabel(e.invoice_id)} · ${e.item || ''}${e.supplier ? ' · ' + e.supplier : ''}`, 'inv:' + e.invoice_id, invCode(e.invoice_id), invHref(e.invoice_id), !!i && !isQuote(i) && i.origin !== BUCKET_ORIGIN)
   }
   for (const x of d.inputs || []) consider('inputs', x, qtyAmt(x), x.payment_date || x.purchase_date, String(x.description || ''), `SUPPLY · ${x.category ? x.category + ' · ' : ''}${x.description || ''}${x.supplier ? ' · ' + x.supplier : ''}`, 'inputs', 'SUPPLIES', '/supplies', true)
   for (const g of d.goods || []) consider('assets', g, qtyAmt(g), g.payment_date || g.purchase_date, String(g.description || ''), `GOODS · ${g.description || ''}${g.supplier ? ' · ' + g.supplier : ''}`, 'assets', 'GOODS', '/goods', true)
@@ -364,7 +365,7 @@ export async function auditBucketOrders(db: any): Promise<BucketOrdersResult> {
   const optional = (p: Promise<any[]>, table: string) => p.catch((e: any) => { const m = String(e?.message || e); if (m.startsWith(table + ':') && /does not exist|schema cache|PGRST205|42P01/.test(m)) return []; throw e })
   const [bank, invoices, rides, invoiceExpenses, inputs, goods, inventory, fixed, expenses, suppliers, mailBooked] = await Promise.all([
     fetchBankLines(db, 'id, date, amount, name, merchant, pending, match_status, match_engine, matched_table, matched_id, reviewed_at, authorized_date:raw->>authorized_date'),
-    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, is_quote, origin'),
+    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, hiring_date, origin'),
     fetchAll(db, 'rides', 'id, project_name'),
     fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, purchase_group, order_number, paid_from, paid_to, cancel_status'),
     fetchAll(db, 'inputs', 'id, description, supplier, category, unit_price, quantity, purchase_date, payment_date, purchase_group, order_number, paid_from, paid_to, cancel_status'),

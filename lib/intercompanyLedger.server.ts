@@ -33,6 +33,7 @@ import { US_CLIENT_GZ28BR, BR_CLIENT_GZ28US, BR_APP_BASE } from '@/lib/crossingB
 import { foraDoDinheiro, valorDespesa, valorItem } from '@/lib/estorno'
 import { isPartnerCode, PARTNER_CODES } from '@/lib/partners'
 import { isBR, brBook, orBR, BR_DEFAULT, GZ28BR, GZ28LEGACY, type BrBook } from '@/lib/books'
+import { isQuote } from '@/lib/invoiceStage'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>
@@ -146,7 +147,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
 
   // ── US ──
   const [usInvoices, usExp, usStaff, usAssets, usAssetsExp, usInputs, usInventory, usFixed, usFixedSup, usIncomes, transfersRaw] = await Promise.all([
-    readAll(us, 'US', 'invoices', 'id, invoice_code, ride_id, client_id, is_quote, origin, service'),
+    readAll(us, 'US', 'invoices', 'id, invoice_code, ride_id, client_id, hiring_date, origin, service'),
     readAll(us, 'US', 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, amount_brl, receipt_url, cancel_status, order_number', q => q.or(citaBR)),
     readAll(us, 'US', 'staff_expenses', 'id, season_id, type, description, supplier, amount, amount_brl, expense_date, payment_date, paid_from, paid_to, source, origin, receipt_url, cancel_status, order_number', q => q.or(citaBR)),
     readAll(us, 'US', 'assets', 'id, description, supplier, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, receipt_url, cancel_status, order_number', q => q.or(citaBR)),
@@ -232,7 +233,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
       if (!isBR(payer)) continue                                   // cita o BR só no PAID TO: não é o BR pagando
       if (src.table === 'invoice_expenses') {
         if (!inv) { out('invoice não encontrada'); continue }
-        if (inv.is_quote) { out('quote — não é dinheiro'); continue }
+        if (isQuote(inv)) { out('quote — não é dinheiro'); continue }
         if (inv.client_id === US_CLIENT_GZ28BR) { out('shopping invoice 006.N (histórico do espelho)'); continue }
         if (inv.origin === 'BUCKET') { out('A ATRIBUIR (BUCKET) — ainda sem dono'); continue }
       }
@@ -256,7 +257,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
     const usd = r2(num(p.amount))
     const out = (reason: string) => leftOut.push({ key, app: 'US', table: 'invoice_incomes', id: p.id, code, label, usd, brl: p.amount_brl != null ? num(p.amount_brl) : null, reason, href, external: false })
     if (!inv) { out('invoice não encontrada'); continue }
-    if (inv.is_quote) { out('quote'); continue }
+    if (isQuote(inv)) { out('quote'); continue }
     if (inv.client_id === US_CLIENT_GZ28BR) { out('shopping invoice 006.N (histórico do espelho)'); continue }
     if (p.mirror_expense_id) { out('espelho de despesa paga pelo cliente — não é caixa'); continue }
     if (!p.paid_at) { out('renda ainda não recebida'); continue }

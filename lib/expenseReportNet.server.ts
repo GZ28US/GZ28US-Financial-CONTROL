@@ -20,6 +20,7 @@ import { semMarcacao } from '@/lib/waMentions'
 import { fillHiddenPayers } from '@/lib/payerRule'
 import { claimReport } from '@/lib/reportedAt'
 import { isTradeExpense, isTradeIncome } from '@/lib/trade'
+import { isQuote } from '@/lib/invoiceStage'
 
 // Só linhas criadas após a entrada da rede — histórico não é re-reportado.
 const EPOCH = '2026-07-26T16:00:00Z'
@@ -177,8 +178,8 @@ export async function enforceReceiptPaid(db: SupabaseClient): Promise<{ fixed: n
     // receipt_proves_payment TEM de vir no select (conferido em 30/ago/2026):
     // sem ele a guarda logo abaixo comparava undefined === false e NUNCA
     // disparava — a blindagem existia no banco e estava morta no código.
-    .select('id, item, supplier, expense_date, created_at, receipt_url, receipt_proves_payment, invoices!inner(is_quote)')
-    .not('receipt_url', 'is', null).is('payment_date', null).eq('invoices.is_quote', false)
+    .select('id, item, supplier, expense_date, created_at, receipt_url, receipt_proves_payment, invoices!inner(hiring_date)')
+    .not('receipt_url', 'is', null).is('payment_date', null).not('invoices.hiring_date', 'is', null)
   for (const e of (ie || []) as any[]) {
     if (!e.receipt_url || e.receipt_url === '[]') continue
     // EXCEÇÃO (19/ago, caso HHP #382526): compra CANCELADA/ESTORNADA fica
@@ -289,11 +290,11 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
   // qualquer linha — reporta se o dinheiro é recente, senão cala e data.
   // Leitura paginada (ver pageAll); a ordem por id desempata o created_at.
   const ie = await pageAll(() => db.from('invoice_expenses')
-    .select('id, invoice_id, item, price, quantity, tax, extra, supplier, order_number, payment_date, created_at, trade_income_id, invoices(invoice_code, is_quote, origin, rides(project_name, project_code), clients(name))')
+    .select('id, invoice_id, item, price, quantity, tax, extra, supplier, order_number, payment_date, created_at, trade_income_id, invoices(invoice_code, hiring_date, origin, rides(project_name, project_code), clients(name))')
     .gte('updated_at', EPOCH).is('reported_at', null).not('payment_date', 'is', null).order('created_at').order('id'))
   const groups = new Map<string, any[]>()
   for (const e of ie as any[]) {
-    if (e.invoices?.is_quote) continue
+    if (isQuote(e.invoices)) continue
     if (e.invoices?.origin === 'BUCKET') continue   // antes da reserva: linha do balde nunca ganha data aqui
     const gk = `${e.invoice_id}|${e.order_number || `${e.supplier || ''}~${e.payment_date || ''}`}`
     const arr = groups.get(gk) || []; arr.push(e); groups.set(gk, arr)
@@ -328,10 +329,10 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
   // ATENÇÃO ao modelo (incidente QuickSilver 31/jul): em incomes, payment_date é
   // a data PREVISTA — quem marca "recebido" é paid_at. Previsões nunca reportam.
   const ip = await pageAll(() => db.from('invoice_incomes')
-    .select('id, amount, payment_date, paid_at, description, source, created_at, invoices(invoice_code, is_quote, rides(project_name, project_code), clients(name), quote_links(is_test))')
+    .select('id, amount, payment_date, paid_at, description, source, created_at, invoices(invoice_code, hiring_date, rides(project_name, project_code), clients(name), quote_links(is_test))')
     .gte('updated_at', EPOCH).is('reported_at', null).not('paid_at', 'is', null).order('created_at').order('id'))
   for (const p of ip as any[]) {
-    if (p.invoices?.is_quote) continue
+    if (isQuote(p.invoices)) continue
     if ((p.invoices?.quote_links || []).some((l: any) => l.is_test)) continue          // portal TEST document: never reported (06/11/2026)
     if (!(await claim('invoice_incomes', [p.id])).has(p.id)) continue
     const owner = ownerOf(p.invoices)

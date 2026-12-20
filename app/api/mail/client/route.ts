@@ -8,6 +8,7 @@ import { requireStaff } from '@/lib/auth.server'
 import { serviceDb } from '@/lib/quoteDoc.server'
 import { maskEmail } from '@/lib/quotePublic.server'
 import { buildPortalMail, isPortalMailKind, PORTAL_MAIL_KINDS } from '@/lib/quoteMail.server'
+import { isQuote } from '@/lib/invoiceStage'
 
 // Client e-mails sent BY THE APP (Graph, gz28us@hotmail.com) as real HTML with
 // a clickable button — the old mailto: composer produced plain text with a dead
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
   if (kind === 'invoice-pdf') {
     const pdfUrl = String(b?.pdfUrl || '')
     if (!pdfUrl.startsWith(PDF_PREFIX)) return NextResponse.json({ error: 'pdfUrl must be an invoice-pdfs bucket URL' }, { status: 400 })
-    const { data: inv } = await db.from('invoices').select('invoice_code, is_quote, client_id, ride_id').eq('id', id).maybeSingle()
+    const { data: inv } = await db.from('invoices').select('invoice_code, hiring_date, client_id, ride_id').eq('id', id).maybeSingle()
     if (!inv) return NextResponse.json({ error: 'invoice not found' }, { status: 404 })
     let clientId = inv.client_id
     if (!clientId && inv.ride_id) {
@@ -87,11 +88,11 @@ export async function POST(req: NextRequest) {
 
     // Portuguese for a Portuguese-speaking client (BRAZIL, ANGOLA).
     const isPT = clientSpeaksPortuguese(c.country)
-    const noun = inv.is_quote ? (isPT ? 'orçamento' : 'quote') : (isPT ? 'fatura' : 'invoice')
+    const noun = isQuote(inv) ? (isPT ? 'orçamento' : 'quote') : (isPT ? 'fatura' : 'invoice')
     const first = (c.name || '').split(' ')[0]
     const filename = String(b?.filename || `${inv.invoice_code}.pdf`).replace(/[^\w.\- ]/g, '')
     const subject = filename.replace(/\.pdf$/i, '')
-    const btnLabel = inv.is_quote ? (isPT ? 'VER MEU ORÇAMENTO' : 'VIEW YOUR QUOTE') : (isPT ? 'VER MINHA FATURA' : 'VIEW YOUR INVOICE')
+    const btnLabel = isQuote(inv) ? (isPT ? 'VER MEU ORÇAMENTO' : 'VIEW YOUR QUOTE') : (isPT ? 'VER MINHA FATURA' : 'VIEW YOUR INVOICE')
     const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#111;max-width:560px;line-height:1.5">` +
       `<p>${isPT ? 'Olá' : 'Hello'}${first ? ` ${first}` : ''},</p>` +
       (isPT

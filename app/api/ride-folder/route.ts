@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js'
 import { supplierDirectoryFrom, matchSupplier } from '@/lib/supplierMatch'
 import { streamDb } from '@/lib/stream.server'
 import { ensureRideMailFolders } from '@/lib/rideMailFolders.server'
+import { isQuote } from '@/lib/invoiceStage'
 import { ROOTS, sanitize, dbxAccessToken, dbx, nomeNu, findFolderByCode, SUBFOLDERS, ensureSubfolders } from '@/lib/dropboxRides.server'
 
 // RIDE FOLDER SYNC — keeps the physical Dropbox ride folders in step with the
@@ -396,11 +397,11 @@ export async function POST(req: NextRequest) {
       if (!sUrl || !sKey) return NextResponse.json({ error: 'no service key' }, { status: 500 })
       const db = createClient(sUrl, sKey, { auth: { persistSession: false } })
 
-      const { data: inv } = await db.from('invoices').select('id, invoice_code, service, ride_id, is_quote').eq('id', invoiceId).maybeSingle()
+      const { data: inv } = await db.from('invoices').select('id, invoice_code, service, ride_id, hiring_date').eq('id', invoiceId).maybeSingle()
       if (!inv) return NextResponse.json({ ok: true, result: 'no-invoice' })
       // Quote não tem pasta (o carro dela também não tem) e invoice sem carro não
       // tem onde morar — as duas saem em silêncio, não são erro.
-      if (inv.is_quote || !inv.ride_id) return NextResponse.json({ ok: true, result: 'quote-or-no-ride' })
+      if (isQuote(inv) || !inv.ride_id) return NextResponse.json({ ok: true, result: 'quote-or-no-ride' })
       const { data: ride } = await db.from('rides').select('project_code, project_name').eq('id', inv.ride_id).maybeSingle()
       if (!ride?.project_code) return NextResponse.json({ ok: true, result: 'no-ride' })
 

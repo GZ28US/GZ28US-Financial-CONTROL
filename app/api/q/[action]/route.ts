@@ -12,6 +12,7 @@ import { clientRevisionPdf, attemptReceiptPdf, pdfResponseHeaders } from '@/lib/
 import { settingOn } from '@/lib/appSettings.server'
 import { supabaseOtpStore, otpSignGate, otpConsume, otpIssue, otpVerify, otpChannelFor, otpPassLive } from '@/lib/quoteOtp.server'
 import { toWaNumber } from '@/lib/utils'
+import { isQuote } from '@/lib/invoiceStage'
 
 // THE CLIENT'S QUOTE PAGE — server side (06/11/2026; blueprint §2.1, §5). /ca/api/q/<action>, all POST, all JSON.
 //   open      {token}                      → sets the per-link httpOnly cookie, returns the document DTO
@@ -173,8 +174,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
     }
     case 'sign': {
       if (await limited(db, 'sign', req, link.id)) return err('err_rate', 429)
-      const isCo = s.live?.kind === 'CHANGE_ORDER' && !s.bundle.invoice.is_quote   // M4: a change order is approved on the same link
-      if (!s.live || (!s.bundle.invoice.is_quote && !isCo)) return err('err_stale', 409)
+      const isCo = s.live?.kind === 'CHANGE_ORDER' && !isQuote(s.bundle.invoice)   // M4: a change order is approved on the same link
+      if (!s.live || (!isQuote(s.bundle.invoice) && !isCo)) return err('err_stale', 409)
       if (s.approvalOnLive) return err('already_approved', 409)
       if (!gateOk) return err('err_gate', 403, { gate: true })
       if (body.revision_id !== s.live.id || body.sha256 !== s.live.sha256) return err('err_stale', 409)
@@ -210,7 +211,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
     }
     case 'checkout': {
       if (await limited(db, 'checkout', req, link.id)) return err('err_rate', 429)
-      if (!s.live || (!s.approvalOnLive && s.bundle.invoice.is_quote)) return err('not_approved', 409)
+      if (!s.live || (!s.approvalOnLive && isQuote(s.bundle.invoice))) return err('not_approved', 409)
       if (s.live.kind === 'CHANGE_ORDER' && !s.approvalOnLive) return err('co_pending', 409)   // M4: payments resume after the change order is approved
       const seq = Number(body.seq || 1)
       // ONE online button (10/11/2026): Checkout offers every method of the Stripe account, so the rail is only the label the attempt

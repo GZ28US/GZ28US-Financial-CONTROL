@@ -27,6 +27,7 @@ import { fetchAll, fetchBankLines, pointerKeys, mixedMembers, MIXED_GROUP, num, 
 import { foraDoDinheiro } from './estorno'
 import { isBR } from '@/lib/books'
 import { PARTNER_CODES } from '@/lib/partners'
+import { isQuote } from '@/lib/invoiceStage'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -266,7 +267,7 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
   const bucketIds = new Set(d.invoices.filter(i => i.origin === BUCKET_ORIGIN).map(i => String(i.id)))
   const invHref = (invoiceId: unknown) => { const i = invById.get(String(invoiceId)); if (i && i.origin === BUCKET_ORIGIN) return '/adm/bank#a-atribuir'; return i && i.ride_id ? `/rides/${i.ride_id}/invoices/${invoiceId}` : '/adm/reports' }   // a régua do candidatePool
   const invCode = (invoiceId: unknown) => String(invById.get(String(invoiceId))?.invoice_code || '—')
-  const realInv = (invoiceId: unknown) => { const i = invById.get(String(invoiceId)); return !!i && !i.is_quote && i.origin !== BUCKET_ORIGIN }
+  const realInv = (invoiceId: unknown) => { const i = invById.get(String(invoiceId)); return !!i && !isQuote(i) && i.origin !== BUCKET_ORIGIN }
 
   // ── elos: quem aponta pra quem, e o elo morto (casada com registro que não existe mais) ──
   const idSet = (rows: any[] | null) => rows ? new Set(rows.map(r => String(r.id))) : null
@@ -605,7 +606,7 @@ export async function closeScore(db: any, opts: CloseOpts = {}): Promise<CloseSc
     fetchAll(db, 'inputs', 'id, description, supplier, category, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status'),
     fetchAll(db, 'inventory', 'id, description, supplier, source_type, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status'),
     fetchAll(db, 'invoice_incomes', 'id, invoice_id, amount, payment_date, paid_at, source, paid_to, description, mirror_expense_id'),
-    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, is_quote, origin'),
+    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, hiring_date, origin'),
     fetchAll(db, 'fixed_cost_suppliers', 'id, company, cost_type'),
     opt(fetchAll(db, 'cash_balances', 'id, account, balance_date, balance, source')),
     opt(fetchAll(db, 'financing_events', 'id')),

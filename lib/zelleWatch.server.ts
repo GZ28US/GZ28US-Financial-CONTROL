@@ -172,7 +172,7 @@ type Destino = {
 
 async function destinoPorValor(db: SupabaseClient, clientId: string, amount: number): Promise<Destino | null> {
   const { data: invs } = await db.from('invoices').select('id, invoice_code')
-    .eq('client_id', clientId).eq('is_quote', false)
+    .eq('client_id', clientId).not('hiring_date', 'is', null)
   const ids = (invs || []).map(i => String((i as Record<string, unknown>).id))
   if (!ids.length) return null
   const code = new Map((invs || []).map(i => [String((i as Record<string, unknown>).id), String((i as Record<string, unknown>).invoice_code || '?')]))
@@ -233,7 +233,7 @@ export async function targetInvoice(db: SupabaseClient, party: string, amount: n
     if (porValor) return porValor
     // QUOTE PORTAL: cliente com parcela do plano em aberto e nenhum valor exato — NUNCA palpite (renda solta num documento com plano
     // desmontaria o plano); vira pergunta, e a baixa é RECORD PAYMENT no /doc.
-    const { data: suas } = await db.from('invoices').select('id').eq('client_id', client.id).eq('is_quote', false)
+    const { data: suas } = await db.from('invoices').select('id').eq('client_id', client.id).not('hiring_date', 'is', null)
     const suasIds = (suas || []).map(i => String((i as Record<string, unknown>).id))
     if (suasIds.length) {
       const { count } = await db.from('invoice_incomes').select('id', { count: 'exact', head: true }).in('invoice_id', suasIds).not('installment_id', 'is', null).is('paid_at', null)
@@ -243,7 +243,7 @@ export async function targetInvoice(db: SupabaseClient, party: string, amount: n
     // Sem dívida que case: aí sim o palpite antigo — invoice viva mais recente
     // (nunca quote, nunca concluída). Vai rotulado como palpite no aviso.
     const { data: invs } = await db.from('invoices').select('id, invoice_code, conclusion_date, created_at')
-      .eq('client_id', client.id).eq('is_quote', false).is('conclusion_date', null)
+      .eq('client_id', client.id).not('hiring_date', 'is', null).is('conclusion_date', null).is('lost_date', null)
       .order('created_at', { ascending: false }).limit(1)
     if (invs?.[0]) return { invoice_id: invs[0].id, code: invs[0].invoice_code || '?', via: 'PALPITE: invoice aberta mais nova' }
   }

@@ -100,7 +100,7 @@ export default function PaymentsPage() {
     const invoiceIds = [...new Set([...(pays || []).map((p: any) => p.invoice_id), ...(exps || []).map((e: any) => e.invoice_id)])].filter(Boolean)
     let invs: any[] = []
     if (invoiceIds.length) {
-      const { data } = await supabase.from('invoices').select('id, invoice_code, service, ride_id, client_id, is_quote, origin').in('id', invoiceIds)
+      const { data } = await supabase.from('invoices').select('id, invoice_code, service, ride_id, client_id, hiring_date, origin').in('id', invoiceIds)
       invs = data || []
     }
     const invById = new Map<string, any>(); invs.forEach((i: any) => invById.set(i.id, i))
@@ -124,7 +124,7 @@ export default function PaymentsPage() {
     // Quotes are not real money in/out — never count their payments or expenses
     // in the PAST report (they have no income, but a quote's built-up expenses can
     // carry a payment_date and would otherwise leak in).
-    const notQuote = (invId: string) => !invById.get(invId)?.is_quote
+    const notQuote = (invId: string) => !!invById.get(invId)?.hiring_date   // contratada = tem HIRING DATE (lib/invoiceStage.ts)
     const paysReal = (pays || []).filter((p: any) => notQuote(p.invoice_id))
     const expsReal = soOQueConta((exps || []).filter((e: any) => notQuote(e.invoice_id)), valorDespesa, e => e.invoice_id)
 

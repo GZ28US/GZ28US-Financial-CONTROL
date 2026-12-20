@@ -17,10 +17,10 @@ export async function loadStatementData(db: SupabaseClient, clientId: string): P
   const { data: client } = await db.from('clients').select('id, name').eq('id', clientId).maybeSingle()
   const { data: myRides } = await db.from('rides').select('id').eq('client_id', clientId)
   const rideIds = (myRides || []).map((r: any) => r.id)
-  const cols = 'id, client_id, ride_id, is_quote, origin'
+  const cols = 'id, client_id, ride_id, hiring_date, origin'
   const [byClient, byRide] = await Promise.all([
-    db.from('invoices').select(cols).eq('client_id', clientId).eq('is_quote', false),
-    rideIds.length ? db.from('invoices').select(cols).in('ride_id', rideIds).is('client_id', null).eq('is_quote', false) : Promise.resolve({ data: [] as any[] }),
+    db.from('invoices').select(cols).eq('client_id', clientId).not('hiring_date', 'is', null),
+    rideIds.length ? db.from('invoices').select(cols).in('ride_id', rideIds).is('client_id', null).not('hiring_date', 'is', null) : Promise.resolve({ data: [] as any[] }),
   ])
   const ids = [...new Set([...(byClient.data || []), ...(byRide.data || [])].filter((i: any) => i.origin !== 'BUCKET').map((i: any) => i.id))] as string[]
   const { data: dealsRaw } = ids.length ? await db.from('car_deals').select('id, deal_no, purchase_invoice_id').in('purchase_invoice_id', ids) : { data: [] as any[] }
@@ -33,7 +33,7 @@ export async function loadStatementData(db: SupabaseClient, clientId: string): P
       if (!b) continue
       const inv = b.invoice
       invoices.push({ id: inv.id, invoice_code: inv.invoice_code, service: inv.service, kind: inv.kind, origin: inv.origin,
-        date: inv.hiring_date || inv.client_hiring_date || inv.entry_date || dayNY(inv.created_at), grand: b.money.grand,
+        date: inv.hiring_date || inv.entry_date || dayNY(inv.created_at), grand: b.money.grand,
         ride: b.ride ? { id: b.ride.id, model: b.ride.model, version: b.ride.version, color: b.ride.color, vin: b.ride.vin, project_code: b.ride.project_code } : null, dealNo: dealNoOf.get(inv.id) || null })
       for (const r of b.incomes) incomes.push({ id: r.id, invoice_id: r.invoice_id, amount: r.amount, description: r.description, amount_brl: r.amount_brl,
         paid: !!r.paid_at, date: r.payment_date || dayNY(r.paid_at), due: r.payment_date || null })

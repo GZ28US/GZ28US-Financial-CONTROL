@@ -11,6 +11,7 @@ import { buildDisplayLabel, buildFolderName, isBaselineName, packTargetBhp } fro
 import { crankForecast, isMechanical, type FDuty, type FStaff } from './crankForecast'
 import { syncTuningFiles } from './hpTuners.server'
 import { isHeraldoDuty, logOf, statusOf, sortLog, tuningToday } from './tuningStatus'
+import { isQuote } from './invoiceStage'
 import { isDead, isStock, folderNo, revOf, matchPull, naturalOrder, queueIn, notesOf, SHEET_KEYS, PRIORITY_RANK, type TBoard, type TBuild, type TCar, type TDuty, type TFile, type TPull } from './tuning'
 
 export const HERALDO = { US: '1239f0ec-3864-4db4-b78d-645d6fdb5b82', BR: '80a54e38-4091-4e93-9dad-b2fe4750f21a' }
@@ -64,7 +65,7 @@ const isHeraldo = (d: any) => d.staff_id ? d.staff_id === HERALDO.US || d.staff_
 
 async function dutiesOf(db: SupabaseClient, app: 'US' | 'BR'): Promise<any[]> {
   const rows = await all((a, b) => db.from('invoice_duties')
-    .select('id, description, priority, staff_id, estimated_seconds, done, tuning_log, tuning_promised, tuning_notes, invoice_id, invoices!inner(invoice_code, is_quote, delivery_date, expected_conclusion_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
+    .select('id, description, priority, staff_id, estimated_seconds, done, tuning_log, tuning_promised, tuning_notes, invoice_id, invoices!inner(invoice_code, hiring_date, delivery_date, expected_conclusion_date, conclusion_date, rides!inner(id, project_code, project_name, year, brand, model, version))')
     .or('done.eq.false,tuning_log.not.is.null').or('description.ilike.%calibr%,description.ilike.%tuning%,description.ilike.%tune%').order('id').range(a, b))
   const { data: staff } = await db.from('staff').select('id, name')
   const names = new Map((staff || []).map((s: any) => [s.id, String(s.name || '').split(' ')[0]]))
@@ -123,7 +124,7 @@ function carLoss(pulls: { base: boolean; loss: number | null }[], builds: any[],
 async function shop(us: SupabaseClient) {
   const today = tuningToday()
   const [rows, staffR, seasonR] = await Promise.all([
-    all((a, b) => us.from('invoice_duties').select('id, description, staff_id, priority, estimated_seconds, time_seconds, invoices!inner(is_quote, rides!inner(project_code))').eq('done', false).order('id').range(a, b)),
+    all((a, b) => us.from('invoice_duties').select('id, description, staff_id, priority, estimated_seconds, time_seconds, invoices!inner(hiring_date, rides!inner(project_code))').eq('done', false).order('id').range(a, b)),
     us.from('staff').select('id, name'),
     us.from('seasons').select('staff_id, date_entry, date_conclusion, hours_per_day, days_per_week').lte('date_entry', today),
   ])
@@ -132,7 +133,7 @@ async function shop(us: SupabaseClient) {
     const now = (seasonR.data || []).find((x: any) => x.staff_id === s.id && (!x.date_conclusion || x.date_conclusion >= today))
     return [s.id, { name: String(s.name || '').split(' ')[0], active: !!now, hoursPerDay: num(now?.hours_per_day) || 8, daysPerWeek: num(now?.days_per_week) || 5 }]
   }))
-  const duties: FDuty[] = rows.filter(d => !d.invoices.is_quote).map(d => ({
+  const duties: FDuty[] = rows.filter(d => !isQuote(d.invoices)).map(d => ({
     id: d.id, car: d.invoices.rides.project_code, text: String(d.description || ''), staff: d.staff_id, priority: String(d.priority || '4'),
     est: num(d.estimated_seconds) ? Number(d.estimated_seconds) / 3600 : null, worked: (num(d.time_seconds) || 0) / 3600, heraldo: isHeraldoDuty(d.staff_id, d.description),
   }))
@@ -153,7 +154,7 @@ export async function board(): Promise<TBoard> {
   ])
 
   const cars: TCar[] = codes.map(code => {
-    const approved = groups.get(code)!.filter(d => !d.invoices.is_quote)
+    const approved = groups.get(code)!.filter(d => !isQuote(d.invoices))
     const pool = approved.length ? approved : groups.get(code)!
     const openOnes = pool.filter(d => !d.done)
     // calibração concluída só aparece se o carro não tem outra aberta: a mais recente
@@ -187,7 +188,7 @@ export async function board(): Promise<TBoard> {
       }
     })
     const act = builds.find(b => b.no === active)
-    const duties: TDuty[] = ds.map(d => ({ id: d.id, app: d.app, text: String(d.description), priority: String(d.priority || '4'), owner: d.owner, hours: Math.round((d.estimated_seconds || 0) / 360) / 10, invoice: d.invoices.invoice_code, quote: !!d.invoices.is_quote }))
+    const duties: TDuty[] = ds.map(d => ({ id: d.id, app: d.app, text: String(d.description), priority: String(d.priority || '4'), owner: d.owner, hours: Math.round((d.estimated_seconds || 0) / 360) / 10, invoice: d.invoices.invoice_code, quote: isQuote(d.invoices) }))
     // O PROMETIDO ao cliente: EXPECTED CONCLUSION da invoice (senão a DELIVERY DATE); a duty só carrega data quando a calibração tem outra.
     const ownPromised: string | null = lead.tuning_promised || null, invoicePromised: string | null = lead.invoices.expected_conclusion_date || lead.invoices.delivery_date || null
     // REACHED = a ÚLTIMA puxada do build em curso pela DATA DA PUXADA (o mapa entregue), não a última digitada nem a melhor de todas:
@@ -389,9 +390,9 @@ export async function autoTuningStatus(): Promise<string[]> {
   const { duties } = await shop(us)
   const etDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(iso))
   const lastFinished = async (rideId: string): Promise<string | null> => {
-    const { data, error } = await us.from('invoice_duties').select('description, staff_id, work_ended_at, invoices!inner(ride_id, is_quote)').eq('done', true).eq('invoices.ride_id', rideId).not('work_ended_at', 'is', null).order('work_ended_at', { ascending: false }).limit(50)
+    const { data, error } = await us.from('invoice_duties').select('description, staff_id, work_ended_at, invoices!inner(ride_id, hiring_date)').eq('done', true).eq('invoices.ride_id', rideId).not('work_ended_at', 'is', null).order('work_ended_at', { ascending: false }).limit(50)
     if (error) throw new Error(error.message)
-    const d = (data || []).find((x: any) => !x.invoices.is_quote && isMechanical({ text: String(x.description || ''), heraldo: isHeraldoDuty(x.staff_id, x.description) }))
+    const d = (data || []).find((x: any) => !isQuote(x.invoices) && isMechanical({ text: String(x.description || ''), heraldo: isHeraldoDuty(x.staff_id, x.description) }))
     return d ? etDay(d.work_ended_at as string) : null
   }
   for (const c of cars) {

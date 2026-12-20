@@ -16,7 +16,7 @@
 // A correção é de DADO, linha a linha, com aval do Márcio. Por isso aqui é SÓ LEITURA: mostra a prova e pergunta.
 //
 // Onde o campo existe: só em invoice_expenses. inputs, assets, assets_expenses e inventory não têm a coluna (conferido no
-// banco em 10/set); packs.expenses é modelo, não compra. Linha de ORÇAMENTO (is_quote) não entra no DRE: é classificada
+// banco em 10/set); packs.expenses é modelo, não compra. Linha de ORÇAMENTO (sem HIRING DATE) não entra no DRE: é classificada
 // e contada no resumo, mas não vira item.
 //
 // Cada linha com item_discount > 0 é julgada dentro da COMPRA (purchase_group → order_number → fornecedor + dia), depois
@@ -39,6 +39,7 @@ import { fetchAll, fetchBankLines, mixedMembers, num, nameHit, loadDbAliases, st
 import { supplierDirectoryFrom, matchSupplier, normSup } from './supplierMatch'
 import { isBR } from '@/lib/books'
 import { PARTNER_CODES } from '@/lib/partners'
+import { isQuote } from '@/lib/invoiceStage'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -107,7 +108,7 @@ export async function loadDiscountData(db: any): Promise<DiscountData> {
   const pgOnly = (q: any) => q.not('purchase_group', 'is', null)
   const [expenses, invoices, rides, bank, parts, invParts, orders, suppliers, goods, inputs, inventory] = await Promise.all([
     fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, part_number, price, quantity, tax, extra, item_discount, order_number, purchase_group, payment_date, expense_date, paid_from, paid_to, receipt_url'),
-    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, is_quote, origin'),
+    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, hiring_date, origin'),
     fetchAll(db, 'rides', 'id, project_name'),
     fetchBankLines(db, 'id, date, amount, name, merchant, pending, match_status, matched_table, matched_id, authorized_date:raw->>authorized_date'),
     fetchAll(db, 'parts_database', 'id, item, part_number, map_price, shipping, handling, unit_price, part_discount, currency'),
@@ -228,7 +229,7 @@ export function auditDiscountFrom(d: DiscountData): DiscountAudit & { verdicts: 
     return sup && okDay(dt) ? 'sd:' + sup + '|' + dt : 'ln:' + e.id
   }
   const groups = new Map<string, any[]>()
-  for (const e of d.expenses) { const i = invOf(e); if (i && i.is_quote !== true) push(groups, keyOf(e), e) }   // orçamento fica fora da soma (candidatePool: realInvoice)
+  for (const e of d.expenses) { const i = invOf(e); if (i && !isQuote(i)) push(groups, keyOf(e), e) }   // orçamento fica fora da soma (candidatePool: realInvoice)
   const others = new Map<string, any[]>()
   for (const o of d.groupOthers) { if (!o.purchase_group || brPaid(o) || (o.table === 'inventory' && o.source_type !== 'PURCHASED')) continue; push(others, String(o.purchase_group), o) }
   const mkLevel = (key: string, kind: Level['kind'], rows: any[], oth: any[], pg: string | null): Level => {
@@ -318,7 +319,7 @@ export function auditDiscountFrom(d: DiscountData): DiscountAudit & { verdicts: 
   for (const e of scoped) {
     const inv = invOf(e)
     if (!inv) { orphan++; continue }
-    const quote = inv.is_quote === true
+    const quote = isQuote(inv)
     const mt = mapTest(e), receipt = fromReceipt(e), it = itemsOf(e)
     if (mt && Math.abs(num(mt.p.unit_price) - num(e.price)) < 0.011 && Math.abs(num(mt.p.part_discount) - discOf(e)) < 0.25) mirror.add(String(e.id))
     const v: DiscountVerdict = {

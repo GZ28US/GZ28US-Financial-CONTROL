@@ -35,6 +35,7 @@ import { randomUUID } from 'crypto'
 import { supplierDirectoryFrom, matchSupplier, type SupplierEntry } from './supplierMatch'
 import { isBR } from '@/lib/books'
 import { PARTNER_CODES } from '@/lib/partners'
+import { isQuote, stageOf } from '@/lib/invoiceStage'
 
 export const num = (v: unknown) => parseFloat(String(v)) || 0
 const okDate = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)
@@ -292,7 +293,7 @@ export async function candidatePool(db: any): Promise<Pool> {
     fetchAll(db, 'inputs', 'id, description, supplier, unit_price, quantity, payment_date, purchase_date, purchase_group, paid_from, category'),
     fetchAll(db, 'inventory', 'id, description, supplier, source_type, unit_price, quantity, payment_date, purchase_date, purchase_group, paid_from'),
     fetchAll(db, 'invoice_incomes', 'id, invoice_id, amount, payment_date, paid_at, source, description, paid_to, mirror_expense_id'),
-    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, is_quote, origin'),
+    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, hiring_date, origin'),
     fetchAll(db, 'rides', 'id, project_name, client_id'),
     fetchAll(db, 'clients', '*').catch(() => []),
     fetchAll(db, 'capital_events', 'id, event_date, kind, member, amount, description').catch(() => []),
@@ -326,7 +327,7 @@ export async function candidatePool(db: any): Promise<Pool> {
   // "Conferir" (UX, João 25/ago): todo candidato diz DE ONDE veio e abre o registro real.
   const invHref = (invoiceId: string) => { const i = invById.get(invoiceId); if (i && i.origin === BUCKET_ORIGIN) return '/adm/bank#a-atribuir'; return i && i.ride_id ? `/rides/${i.ride_id}/invoices/${invoiceId}` : '/adm/reports' }
   const dts = (pay: string | null | undefined, other: string | null | undefined, otherLabel: string) => [pay ? 'pago ' + pay : 'SEM data de pagamento', other ? otherLabel + ' ' + other : null].filter(Boolean).join(' · ')
-  const realInvoice = (invoiceId: string) => { const i = invById.get(invoiceId); return !!i && !i.is_quote }
+  const realInvoice = (invoiceId: string) => { const i = invById.get(invoiceId); return !!i && !isQuote(i) }
   const out: Cand[] = [], inn: Cand[] = []
   // Pagou/recebeu o Brasil ⇒ nunca passa na Regions. Datado no futuro ⇒ ainda não aconteceu.
   // Quem pagou por fora da Regions nunca casa com o extrato — e desde 11/set só existe
@@ -1485,8 +1486,8 @@ async function wireInvoiceFor(db: any, l: any): Promise<{ invoice_id: string; co
   if (w.matched_table === MIXED_GROUP) return null
   const { data: src } = await db.from(w.matched_table).select('invoice_id').eq('id', w.matched_id).maybeSingle()
   if (!src?.invoice_id) return null
-  const { data: inv } = await db.from('invoices').select('id, invoice_code, is_quote').eq('id', src.invoice_id).maybeSingle()
-  return inv && !inv.is_quote ? { invoice_id: inv.id, code: inv.invoice_code || '' } : null
+  const { data: inv } = await db.from('invoices').select('id, invoice_code, hiring_date').eq('id', src.invoice_id).maybeSingle()
+  return inv && !isQuote(inv) ? { invoice_id: inv.id, code: inv.invoice_code || '' } : null
 }
 
 // ── A TARIFA INTERNACIONAL VAI COM A COMPRA (Livro 14.22, Márcio, 13/set/2026; BL 1.7.0) ──
@@ -1532,9 +1533,9 @@ export async function assessmentParentFor(db: any, l: any): Promise<AssessmentHo
   if (t === 'invoice_expenses') {
     const { data: row } = await db.from('invoice_expenses').select('id, invoice_id, item, supplier, paid_from, paid_to').eq('id', p.matched_id).maybeSingle()
     if (!row || brPaidRow(row)) return null
-    const { data: inv } = await db.from('invoices').select('id, invoice_code, is_quote, origin, live_status').eq('id', row.invoice_id).maybeSingle()
-    // Orçamento, balde A ATRIBUIR (a compra ainda não tem dono) e job FECHADO (o período não reabre sozinho): destino padrão.
-    if (!inv || inv.is_quote || inv.origin === BUCKET_ORIGIN || inv.live_status === 'CLOSED') return null
+    const { data: inv } = await db.from('invoices').select('id, invoice_code, hiring_date, origin, stage').eq('id', row.invoice_id).maybeSingle()
+    // Orçamento, balde A ATRIBUIR (a compra ainda não tem dono) e job DONE (o período não reabre sozinho): destino padrão.
+    if (!inv || isQuote(inv) || inv.origin === BUCKET_ORIGIN || stageOf(inv) === 'DONE') return null
     return { table: 'invoice_expenses', row, parent: p, where: String(inv.invoice_code || 'invoice') }
   }
   if (t === 'staff_expenses') {

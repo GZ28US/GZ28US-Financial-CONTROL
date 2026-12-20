@@ -8,6 +8,7 @@ import { docMoneyFor, primeApproved } from '@/lib/money'
 import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
 import { isOurCar, realEdition } from '@/lib/utils'
 import { maisRecente, msAtividade, atividadeDasInvoices, rotuloAtividade } from '@/lib/ultimaAtividade'
+import { STAGES, STAGE_LABEL, stageBadge, stageOf, isQuote, clientMoney, ourMoney, CLIENT_MONEY_CLASS, OUR_MONEY_CLASS, type InvoiceStage } from '@/lib/invoiceStage'
 
 type Ride = {
   id: string
@@ -24,42 +25,13 @@ type Ride = {
 
 function isValidDate(d: string | null) { return !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) }
 
-// Status ladder (first match wins). PRE-DELIVERED fires when the delivery date is
-// filled but the conclusion date isn't — the car was handed back before the work
-// was officially closed out.
-function getStatusBadge(inv: { entry_date: string | null; conclusion_date: string | null; delivery_date: string | null } | null) {
-  if (!inv) return { label: 'AWAITING CAR', cls: 'bg-gray-700 text-gray-300' }
-  if (!isValidDate(inv.entry_date)) return { label: 'AWAITING CAR', cls: 'bg-gray-700 text-gray-300' }
-  const hasConclusion = isValidDate(inv.conclusion_date)
-  const hasDelivery = isValidDate(inv.delivery_date)
-  if (!hasConclusion && !hasDelivery) return { label: 'ON DUTY', cls: 'bg-blue-800 text-blue-200' }
-  if (!hasConclusion && hasDelivery) return { label: 'PRE-DELIVERED', cls: 'bg-purple-800 text-purple-200' }
-  if (hasConclusion && !hasDelivery) return { label: 'DONE', cls: 'bg-green-800 text-green-300' }
-  return { label: 'DELIVERED', cls: 'bg-white text-black' }
-}
-
-function getFeedBadge(live: string | null, _feed: string | null, isQuote?: boolean | null) {
-  // REPORT READY for any ONLINE ('REALTIME') or CLOSED ride — never on INCOMPLETE,
-  // and never on a quote (a quote has no live customer report).
-  const ready = !isQuote && (live === 'REALTIME' || live === 'CLOSED')
-  return ready ? { label: 'REPORT READY', cls: 'bg-green-800 text-green-300' } : null
-}
-
-function getLiveBadge(liveStatus: string | null) {
-  if (liveStatus === 'CLOSED') return { label: 'CLOSED', cls: 'bg-green-700 text-white' }
-  if (liveStatus === 'REALTIME') return { label: 'ONLINE', cls: 'bg-blue-800 text-blue-200' }
-  return { label: 'INCOMPLETE', cls: 'bg-gray-700 text-gray-300' }
-}
 
 export default function RidesPage() {
   const [rides, setRides] = useState<Ride[]>([])
   const [loading, setLoading] = useState(true)
   const [confirmId, setConfirmId] = useState<string | null>(null)
-  // Projects filter by the latest invoice's status-ladder badge. (Quote rides are
-  // always AWAITING CAR, so the Quotes view shows no filter at all.)
-  const [filter, setFilter] = useState<'ALL' | 'AWAITING CAR' | 'ON DUTY' | 'DONE' | 'DELIVERED'>('ALL')
-  const [liveFilter, setLiveFilter] = useState<'ALL' | 'INCOMPLETE' | 'REALTIME' | 'CLOSED'>('ALL')
-  const [reportFilter, setReportFilter] = useState<'ALL' | 'READY' | 'NOT'>('ALL')
+  // ETAPAS (19/12/2026, lib/invoiceStage.ts): o carro mostra a ETAPA da invoice contratada mais nova — sai das datas.
+  const [filter, setFilter] = useState<'ALL' | InvoiceStage>('ALL')
   const [search, setSearch] = useState('')
   // PROJECTS = origin PROJECT + is_quote false; QUOTES = origin PROJECT +
   // is_quote true; SHOP = origin SHOP (shop rides, kept fully separate).
@@ -137,14 +109,14 @@ export default function RidesPage() {
 
       const { data: invoices } = await supabase
         .from('invoices')
-        .select('id, invoice_code, is_quote, client_id, global_discount, fl_tax_override, fl_tax_expense_date, entry_date, conclusion_date, delivery_date, feed_status, live_status, updated_at, created_at')
+        .select('id, invoice_code, client_id, global_discount, fl_tax_override, fl_tax_expense_date, hiring_date, entry_date, conclusion_date, delivery_date, lost_date, stage, updated_at, created_at')
         .eq('ride_id', ride.id)
 
       const invoiceList = invoices || []
       const invoiceIds = invoiceList.map(i => i.id)
       // For the INVOICES / QUOTES / ALL filter: does this ride have each kind?
-      const hasQuote = invoiceList.some(i => i.is_quote)
-      const hasInvoice = invoiceList.some(i => !i.is_quote)
+      const hasQuote = invoiceList.some(i => isQuote(i))
+      const hasInvoice = invoiceList.some(i => !isQuote(i))
 
       for (const inv of invoiceList) {
         if (inv.updated_at) timestamps.push(inv.updated_at)
@@ -161,8 +133,8 @@ export default function RidesPage() {
         .limit(1) : { data: null }
       if (dynoRows?.[0]?.created_at) timestamps.push(dynoRows[0].created_at)
 
-      // Most recent invoice (by created_at) drives the status + feed balloons
-      const latestInvoice = invoiceList.slice().sort((a, b) =>
+      // Most recent invoice (by created_at) drives the stage balloon — the newest HIRED one when there is one.
+      const latestInvoice = (hasInvoice ? invoiceList.filter(i => !isQuote(i)) : invoiceList).slice().sort((a, b) =>
         String(b.created_at || '').localeCompare(String(a.created_at || ''))
       )[0] || null
 
@@ -173,6 +145,8 @@ export default function RidesPage() {
       let expensesBalance = 0
       let sumExpensesPaid = 0
       let sumExpensesGlobal = 0
+      let toReceive = 0
+      let toPay = 0
 
       if (invoiceIds.length > 0) {
         // «last activity 1st» (01/10/2026): renda, despesa, item, serviço e nota de TODAS as invoices do ride,
@@ -205,8 +179,8 @@ export default function RidesPage() {
         const expenseLine = (e: any) => (parseFloat(e.price) || 0) * (parseFloat(e.quantity) || 1) + (parseFloat(e.tax) || 0) + (parseFloat(e.extra) || 0)
 
         for (const inv of invoiceList) {
-          // Reports count only REPORT-READY invoices: non-quote AND live ONLINE/CLOSED.
-          if (inv.is_quote || (inv.live_status !== 'REALTIME' && inv.live_status !== 'CLOSED')) continue
+          // Os números contam toda invoice CONTRATADA (quote nunca é dinheiro).
+          if (isQuote(inv)) continue
           const parts = partsBy.get(inv.id) || []
           const services = servicesBy.get(inv.id) || []
           const payments = paymentsBy.get(inv.id) || []
@@ -233,6 +207,9 @@ export default function RidesPage() {
           expensesBalance += expensesTotalPaid - expensesTotalGlobal
           sumExpensesPaid += expensesTotalPaid
           sumExpensesGlobal += expensesTotalGlobal
+          const cm = clientMoney(grandTotal, totalPaid)
+          if (cm.status === 'TO_RECEIVE') toReceive += cm.amount
+          toPay += ourMoney(expenses.filter(e => !isValidDate(e.payment_date)).reduce((s, e) => s + expenseLine(e), 0)).amount
         }
       }
 
@@ -252,6 +229,8 @@ export default function RidesPage() {
         _finalProfitPct: finalProfitPct,
         _paymentsBalance: paymentsBalance,
         _expensesBalance: expensesBalance,
+        _toReceive: toReceive,
+        _toPay: toPay,
       }
     }))
 
@@ -273,19 +252,14 @@ export default function RidesPage() {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(v)
   }
 
-  // Project rides filter by status ladder + live status; quote rides aren't filtered.
-  const isReady = (r: any) => { if (r.is_quote) return false; const live = r._latestInvoice?.live_status; return live === 'REALTIME' || live === 'CLOSED' }
+  // Project rides filter by the STAGE of their newest hired invoice; quote rides aren't filtered.
   const q = search.trim().toLowerCase()
-  const baseFiltered = (rides as any[]).filter(r => {
-    const liveOk = liveFilter === 'ALL' || (r._latestInvoice?.live_status || 'INCOMPLETE') === liveFilter
+  const filteredRides = (rides as any[]).filter(r => {
     const searchOk = !q || (r.project_code || '').toLowerCase().includes(q) || (r.project_name || '').toLowerCase().includes(q)
-    if (mode === 'quote') return liveOk && searchOk
-    const statusOk = filter === 'ALL' || getStatusBadge(r._latestInvoice).label === filter
-    return statusOk && liveOk && searchOk
+    if (mode === 'quote') return searchOk
+    return searchOk && (filter === 'ALL' || stageOf(r._latestInvoice) === filter)
   })
-  // REPORT filter only when the current selection has both ready & not-ready (never on INCOMPLETE).
-  const showReportFilter = mode !== 'quote' && liveFilter !== 'INCOMPLETE' && baseFiltered.some(isReady) && baseFiltered.some(r => !isReady(r))
-  const filteredRides = baseFiltered.filter(r => !showReportFilter || reportFilter === 'ALL' || (reportFilter === 'READY' ? isReady(r) : !isReady(r)))
+  const stageCount = (st: InvoiceStage) => (rides as any[]).filter(r => stageOf(r._latestInvoice) === st).length
   const chip = (active: boolean) => `px-4 py-2 rounded-2xl font-bold text-sm ${active ? 'bg-white text-black' : 'bg-gray-700 hover:bg-gray-600 text-gray-200'}`
 
   return (
@@ -316,30 +290,12 @@ export default function RidesPage() {
         {mode !== 'quote' && (
           <>
             <div className="flex gap-2 flex-wrap">
-              {(['ALL', 'AWAITING CAR', 'ON DUTY', 'DONE', 'DELIVERED'] as const).map((f) => (
-                <button key={f} onClick={() => setFilter(f)} className={chip(filter === f)}>{f}</button>
+              <button onClick={() => setFilter('ALL')} className={chip(filter === 'ALL')}>ALL</button>
+              {STAGES.filter(st => st !== 'QUOTE').map((st) => (
+                <button key={st} onClick={() => setFilter(st)} className={chip(filter === st)}>{STAGE_LABEL[st]} ({stageCount(st)})</button>
               ))}
             </div>
-            <div className="flex gap-2 flex-wrap border-l border-gray-700 pl-4">
-              {(['ALL', 'INCOMPLETE', 'REALTIME', 'CLOSED'] as const).map((f) => (
-                <button key={f} onClick={() => setLiveFilter(f)} className={chip(liveFilter === f)}>{f === 'REALTIME' ? 'ONLINE' : f}</button>
-              ))}
-            </div>
-            {showReportFilter && (
-              <div className="flex gap-2 flex-wrap border-l border-gray-700 pl-4">
-                {(['ALL', 'READY', 'NOT'] as const).map((f) => (
-                  <button key={f} onClick={() => setReportFilter(f)} className={chip(reportFilter === f)}>{f === 'READY' ? 'REPORT READY' : f === 'NOT' ? 'REPORT NOT READY' : 'ALL'}</button>
-                ))}
-              </div>
-            )}
           </>
-        )}
-        {mode === 'quote' && (
-          <div className="flex gap-2 flex-wrap">
-            {(['ALL', 'INCOMPLETE', 'CLOSED'] as const).map((f) => (
-              <button key={f} onClick={() => setLiveFilter(f)} className={chip(liveFilter === f)}>{f}</button>
-            ))}
-          </div>
         )}
       </div>
 
@@ -350,9 +306,7 @@ export default function RidesPage() {
       ) : (
         <div className="space-y-5">
           {filteredRides.map((ride) => {
-            const statusBadge = getStatusBadge(ride._latestInvoice)
-            const feedBadge = getFeedBadge(ride._latestInvoice?.live_status ?? null, ride._latestInvoice?.feed_status ?? null, ride.is_quote)
-            const liveBadge = getLiveBadge(ride._latestInvoice?.live_status ?? null)
+            const statusBadge = stageBadge(ride._latestInvoice)
             return (
             <div key={ride.id} className="bg-gray-900 border border-gray-800 rounded-3xl overflow-hidden flex items-stretch">
               {/* PHOTO */}
@@ -385,9 +339,9 @@ export default function RidesPage() {
                         🔗 SAME CAR AS {vinTwins[ride.id].join(', ')}
                       </span>
                     )}
-                    {mode !== 'quote' && <span className={`px-3 py-1 rounded-full text-sm font-bold ${statusBadge.cls}`}>{statusBadge.label}</span>}
-                    <span className={`px-3 py-1 rounded-full text-sm font-bold ${liveBadge.cls}`}>{liveBadge.label}</span>
-                    {mode !== 'quote' && feedBadge && <span className={`px-3 py-1 rounded-full text-sm font-bold ${feedBadge.cls}`}>{feedBadge.label}</span>}
+                    {ride._latestInvoice && <span title={statusBadge.hint} className={`px-3 py-1 rounded-full text-sm font-bold ${statusBadge.cls}`}>{statusBadge.label}</span>}
+                    {ride._toReceive > 0.009 && <span className={`px-3 py-1 rounded-full text-sm font-bold ${CLIENT_MONEY_CLASS.TO_RECEIVE}`}>TO RECEIVE {formatUSD(ride._toReceive)}</span>}
+                    {ride._toPay > 0.009 && <span className={`px-3 py-1 rounded-full text-sm font-bold ${OUR_MONEY_CLASS.TO_PAY}`}>TO PAY {formatUSD(ride._toPay)}</span>}
                   </div>
                   <p className="text-lg text-gray-400">{ride.year} {ride.version}</p>
                   {realEdition(ride?.special_edition) && <p className="text-lg text-gray-400">{realEdition(ride?.special_edition)}</p>}

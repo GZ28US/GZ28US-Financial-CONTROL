@@ -1,6 +1,6 @@
 // THE STAGE of a quote/invoice document — derived from facts, never stored (blueprint §3.1; C-05, C-19). Pure, shared by the
-// staff page (/doc), the ACTION NEEDED index and the public page. `live_status` (INCOMPLETE / ONLINE / CLOSED) is the other,
-// independent axis and is not touched here.
+// staff page (/doc), the ACTION NEEDED index and the public page. The invoice's work stage (lib/invoiceStage: QUOTE / APPROVED /
+// IN_PROGRESS / DONE / LOST, from the dates) is the other, independent axis and is not touched here.
 //
 // PAID per installment = Σ amounts of the incomes carrying that installment_id with paid_at (refund / dispute rows carry the
 // installment they reverse, so a refund brings the installment back to unpaid).
@@ -9,7 +9,7 @@ export type Stage = 'VOID' | 'INVOICE' | 'SIGNED' | 'DRAFT' | 'EXPIRED' | 'DECLI
 export type SubStage = 'DEPOSIT_PENDING' | 'DEPOSIT_CLEARING' | 'DEPOSIT_FAILED' | 'DEPOSIT_RECEIVED' | 'DEPOSIT_REFUNDED' | 'NEW_VERSION_PENDING' | 'CHANGE_ORDER_PENDING' | null
 
 export type StageInput = {
-  is_quote: boolean
+  is_quote: boolean                                                                  // isQuote(invoice) — no HIRING DATE (lib/invoiceStage)
   link: { revoked_at: string | null; first_viewed_at: string | null } | null       // latest link (live, or the revoked one if none is live)
   liveLink: boolean                                                                  // a non-revoked link exists
   live: { id: string; seq: number; created_at: string; kind?: string } | null        // live revision (QUOTE/CHANGE_ORDER, not superseded)

@@ -385,9 +385,9 @@ export default function ViewRidePage() {
     <main className="min-h-screen bg-black text-white p-8"><Header /><p className="text-2xl text-gray-400">Ride not found.</p></main>
   )
 
-  // Consolidated across the ride's REPORT-READY invoices only (non-quote AND live ONLINE/CLOSED).
+  // Consolidated across the ride's HIRED invoices (quotes never count — lib/invoiceStage.ts).
   const reportReadyStats = invoices
-    .filter((inv: any) => !inv.is_quote && (inv.live_status === 'REALTIME' || inv.live_status === 'CLOSED'))
+    .filter((inv: any) => !!inv.hiring_date)
     .map((inv: any) => invoiceStats[inv.id])
     .filter(Boolean)
   const agg = reportReadyStats.reduce((a, v) => ({

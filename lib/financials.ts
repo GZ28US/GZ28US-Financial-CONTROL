@@ -15,6 +15,7 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { BASE_PATH } from '@/lib/utils'
 import { US_CLIENT_GZ28BR } from '@/lib/crossingBalance'
 import { isBR } from '@/lib/books'
+import { isHired, stageOf } from '@/lib/invoiceStage'
 import { PARTNERS, PARTNER_CODES, isOwnerPosition, isPartnerCode, partnerOf, partnerFromMember } from '@/lib/partners'
 
 const num = (v: unknown) => parseFloat(String(v)) || 0
@@ -58,7 +59,7 @@ export const CAP_FLOOR = 2500
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type FinData = {
-  invoices: any[]           // só reais (is_quote = false)
+  invoices: any[]           // só reais (contratadas: com hiring_date)
   payments: any[]
   invExpenses: any[]
   bucket: any[]             // linhas da pseudo-invoice A ATRIBUIR (origin BUCKET) — fora de invExpenses
@@ -121,7 +122,7 @@ export async function loadFinancials(opts: { withFixes?: boolean } = {}): Promis
   await primeApproved(supabase)   // signed documents: the approved revision is the money (lib/money.ts, M3)
   const [invoices, payments, invExpensesAll, invPartsAll, invServices, expensesAll,
     fixedExpenses, fixedSuppliers, goodsAll, goodExpensesAll, inputsAll, inventoryAll, rides, clients] = await Promise.all([
-    fetchAll('invoices', 'id, invoice_code, ride_id, client_id, is_quote, live_status, origin, florida_taxes, global_discount, fl_tax_override, fl_tax_expense_date, entry_date, hiring_date, conclusion_date, delivery_date, expected_conclusion_date, mileage'),
+    fetchAll('invoices', 'id, invoice_code, ride_id, client_id, stage, lost_date, origin, florida_taxes, global_discount, fl_tax_override, fl_tax_expense_date, entry_date, hiring_date, conclusion_date, delivery_date, expected_conclusion_date, mileage'),
     // mirror_expense_id é a cicatriz do espelho do cliente, que saiu do app US em
     // 11/set: a máquina que criava essas linhas morreu, a COLUNA fica até a onda que
     // a derruba no banco. Está preenchida em 0 de 220 linhas (medido) — o corte
@@ -205,7 +206,7 @@ export async function loadFinancials(opts: { withFixes?: boolean } = {}): Promis
   // viram `bucket` e nunca entram em invExpenses (realIds não a contém).
   const bucketInvs = invoices.filter(isBucketInvoice)
   const bucketIds = new Set(bucketInvs.map((i: any) => i.id))
-  const real = invoices.filter((i: any) => !i.is_quote && !isBucketInvoice(i))
+  const real = invoices.filter((i: any) => isHired(i) && !isBucketInvoice(i))
   // Filhas de QUOTE ficam fora de TUDO: linha de despesa de orçamento (herdada
   // dos packs) não é caixa, não é contas a pagar, não é custo — era $206k de
   // fornecedores-fantasma no Balanço antes deste filtro.
@@ -731,23 +732,12 @@ export function ledgerTotals(d: FinData) {
   return { contributions, partnerInKind, partnerDrawn, capDraws, loanBalance, interestPaid, cashAccounts, cashTotal }
 }
 
-// Data de reconhecimento de um invoice FECHADO (insight do Márcio, 20/ago):
-// CLOSED já exige todo income datado E recebido — então o último recebimento
-// é uma data de conclusão DERIVÁVEL. Hierarquia: conclusion_date explícita
-// (verdade do trabalho, capturada pela trava do fechamento) > delivery_date >
-// último income. Invoice aberto não tem data mesmo: é WIP sob D2.
-// ONLINE (REALTIME) = projeto concluído como a CLOSED (Márcio, 10/12/2026: «the online doesn't mean it's open, it only means the
-// incomes may not have a date»): mesma hierarquia; sem nenhuma data, null (balde «sem data», não WIP). Só INCOMPLETE é WIP.
-export function recognitionDate(d: FinData, inv: any): string | null {
-  if (inv.live_status !== 'CLOSED' && inv.live_status !== 'REALTIME') return null
-  if (inv.conclusion_date) return inv.conclusion_date
-  if (inv.delivery_date) return inv.delivery_date
-  let last = ''
-  for (const p of d.payments) if (p.invoice_id === inv.id) {
-    const dt = p.paid_at ? String(p.paid_at).slice(0, 10) : (p.payment_date || '')
-    if (dt && dt > last) last = dt
-  }
-  return last || null
+// Data de reconhecimento da receita (19/12/2026, etapas da invoice — lib/invoiceStage): receita é reconhecida na CONCLUSÃO.
+// Só DONE (tem CONCLUSION DATE) reconhece, e a data é a própria conclusion_date. Tudo antes (APPROVED / IN_PROGRESS) é WIP;
+// LOST não reconhece nada.
+export function recognitionDate(_d: FinData, inv: any): string | null {
+  if (stageOf(inv) !== 'DONE') return null
+  return inv.conclusion_date
 }
 
 // Sem data de pagamento = ainda devido (vira Fornecedores a Pagar no Balanço).

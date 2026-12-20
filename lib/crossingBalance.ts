@@ -20,7 +20,7 @@
 //   e cada conversão é contada (convertedByInvoiceRate) e marcada linha a linha.
 //
 // É A MESMA DEFINIÇÃO DA MANCHETE DO MOTOR (lib/crossing.server.ts, função manchete(), escrita em 14/set pela
-// sessão do motor): US = client GZ28BR && !is_quote && !ride_id, grandTotal(), rendas com paid_at; BR = client GZ28US
+// sessão do motor): US = client GZ28BR && !isQuote (tem HIRING DATE) && !ride_id, grandTotal(), rendas com paid_at; BR = client GZ28US
 // && !is_quote, partes e pagamentos com paid_at, unit_price_usd/amount_usd ou ÷ usd_rate; r2 só no fim.
 // Os totais são somados na MESMA ordem do motor (invoice por id, linha por id) e arredondados só no fim — é o que
 // faz os dois números baterem ao centavo. Se o motor mudar a régua, esta muda junto (e vice-versa).
@@ -38,6 +38,7 @@
 
 import { foraDoDinheiro, cancelOf } from '@/lib/estorno'
 import type { CancelStatus } from '@/lib/deliverStatus'
+import { isQuote, stageOf } from '@/lib/invoiceStage'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>
@@ -54,8 +55,8 @@ const lineValue = (r: Row) => num(r.unit_price) * qty(r)
 const recorded = (v: unknown) => v != null && String(v) !== ''
 
 /** A invoice do US entra no lado US da conta? (a régua do motor: cliente GZ28BR, não é QUOTE, não é de carro) */
-export function countsOnUsSide(inv: { client_id?: string | null; is_quote?: boolean | null; ride_id?: string | null }): boolean {
-  return inv.client_id === US_CLIENT_GZ28BR && !inv.is_quote && !inv.ride_id
+export function countsOnUsSide(inv: { client_id?: string | null; hiring_date?: string | null; ride_id?: string | null }): boolean {
+  return inv.client_id === US_CLIENT_GZ28BR && !isQuote(inv) && !inv.ride_id
 }
 /** A invoice do BR entra no lado BR da conta? (cliente GZ28US, não é QUOTE — carro não sai, como no motor) */
 export function countsOnBrSide(inv: { client_id?: string | null; is_quote?: boolean | null }): boolean {
@@ -212,8 +213,8 @@ export function computeCrossingBalance(rows: CrossingRows): CrossingBalance {
     const counted = countsOnUsSide(inv)
     return {
       id: inv.id, code: String(inv.invoice_code || '?'), path: ownerPath(inv), day: String(inv.hiring_date || inv.created_at || '').slice(0, 10) || null,
-      label: [rideLabel(usRides, inv), String(inv.service || '').trim()].filter(Boolean).join(' · '), status: inv.live_status ?? null,
-      counted, reason: counted ? null : inv.is_quote ? 'QUOTE' : 'CAR_INVOICE',   // carro: a régua do motor conta só as 006.N sem ride
+      label: [rideLabel(usRides, inv), String(inv.service || '').trim()].filter(Boolean).join(' · '), status: stageOf(inv),
+      counted, reason: counted ? null : isQuote(inv) ? 'QUOTE' : 'CAR_INVOICE',   // carro: a régua do motor conta só as 006.N sem ride
       parts: r2(g.base), services: r2(g.serv), flTaxPct: 0, discountPct: num(inv.global_discount),
       total: r2(g.grand), received: r2(received), open: r2(g.grand - received),
       pending: r2(pend.reduce((s, p) => s + num(p.amount), 0)), pendingN: pend.length,

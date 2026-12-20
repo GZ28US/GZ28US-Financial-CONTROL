@@ -47,8 +47,8 @@ async function create(br: boolean) {
     client = ins.data
   }
   const code = `${num}.${Date.now() % 100000}`
-  const inv = await db.from('invoices').insert({ invoice_code: code, client_id: client.id, ride_id: null, service: src.service, is_quote: true, live_status: 'INCOMPLETE',
-    feed_status: 'INCOMPLETE', origin: 'PROJECT', global_discount: null }).select('*').single()
+  const inv = await db.from('invoices').insert({ invoice_code: code, client_id: client.id, ride_id: null, service: src.service, hiring_date: null,
+    origin: 'PROJECT', global_discount: null }).select('*').single()
   if (inv.error) throw new Error(inv.error.message)
   const id = inv.data.id as string
   const [it, sv, nt] = await Promise.all([
@@ -161,7 +161,7 @@ async function e2e(id: string) {
   ok((other.data as any)?.anomaly === 'replay', 'a different session → anomaly replay')
   // A-08 assertions
   const { data: inv } = await db.from('invoices').select('*').eq('id', id).single()
-  ok(inv.is_quote === false && inv.live_status === 'REALTIME' && inv.hiring_date === today, 'invoice: not a quote, ONLINE, hired today', { code: inv.invoice_code, hiring: inv.hiring_date })
+  ok(inv.hiring_date === today && inv.stage === 'APPROVED', 'invoice: hired today (stage APPROVED)', { code: inv.invoice_code, hiring: inv.hiring_date })
   const { data: cl } = await db.from('clients').select('client_number, is_quote').eq('id', inv.client_id).single()
   ok(cl?.is_quote === false, 'client promoted', cl)
   const { data: inc } = await db.from('invoice_incomes').select('*').eq('invoice_id', id).order('created_at')
@@ -175,10 +175,8 @@ async function e2e(id: string) {
   const { count: bk } = await db.from('quote_backups').select('id', { count: 'exact', head: true }).eq('invoice_id', id)
   ok((bk || 0) >= 1, 'quote_backups snapshot')
   // C-07 / C-09 guards
-  const flip = await db.from('invoices').update({ is_quote: true }).eq('id', id)
-  ok(!!flip.error, 'A-22 is_quote back to true → refused', flip.error?.message?.slice(0, 60))
-  const parked = await db.from('invoices').update({ live_status: 'INCOMPLETE' }).eq('id', id)
-  ok(!!parked.error, 'A-22 hired-online invoice cannot drop to INCOMPLETE')
+  const flip = await db.from('invoices').update({ hiring_date: null }).eq('id', id)
+  ok(!!flip.error, 'A-22 hired invoice cannot lose its HIRING DATE (back to quote) → refused', flip.error?.message?.slice(0, 60))
   const del = await db.from('invoice_incomes').delete().eq('id', inc![1].id)
   ok(!!del.error, 'plan income cannot be deleted')
   // public page after hire

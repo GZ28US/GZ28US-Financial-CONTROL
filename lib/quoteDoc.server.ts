@@ -21,6 +21,7 @@ import { quoteStage, type StageOut } from './quoteStage'
 import { orlandoToday } from './orlando'
 import { realEdition } from './utils'
 import { isPackageInvoice, laborIncluded } from './packageRule'
+import { isQuote } from './invoiceStage'
 
 export const COMPANY = {
   name: 'GZ28 V8 SpeedShop USA LLC',
@@ -178,7 +179,7 @@ export function buildRevision(b: InvoiceMoneyBundle, terms: Terms, plan: PlanRow
   const document = {
     v: 1, kind: 'QUOTE', language: lang, invoice_id: String(inv.id),
     header: {
-      code: String(inv.invoice_code || ''), display_code: displayCode(inv.invoice_code, !!inv.is_quote), service: String(inv.service || ''),
+      code: String(inv.invoice_code || ''), display_code: displayCode(inv.invoice_code, isQuote(inv)), service: String(inv.service || ''),
       car: carLabel(ride), client_name: String(client?.name || ''), client_first: firstName(client?.name), ride_code: ride?.project_code || null,
       parts_only: !ride, has_package: hasPackage,
     },
@@ -267,7 +268,7 @@ export async function loadDocState(db: SupabaseClient, invoiceId: string): Promi
     : (() => { const st = bundle.services.reduce((a, x) => a + num(x.price), 0); const c = planCents(plan, bundle.money.grand, st); return livePlan(plan, bundle.money.grand, st).map(p => ({ id: p.id, seq: p.seq, amount: (c.find(x => x.seq === p.seq)?.cents || 0) / 100 })) })()
   const latestLink = liveLink || links[links.length - 1] || null
   const stage = quoteStage({
-    is_quote: !!bundle.invoice.is_quote,
+    is_quote: isQuote(bundle.invoice),
     link: latestLink ? { revoked_at: latestLink.revoked_at, first_viewed_at: latestLink.first_viewed_at } : null,
     liveLink: !!liveLink,
     live: live ? { id: live.id, seq: live.seq, created_at: live.created_at, kind: live.kind } : null,
@@ -286,7 +287,7 @@ export async function loadDocState(db: SupabaseClient, invoiceId: string): Promi
     const now = buildRevision(bundle, terms, plan)
     presentedDrift = now.presented_sha256 !== live.presented_sha256
     signedDrift = approvalOnLive ? r2(Number(live.grand_total) - now.grand) : 0
-    if (!bundle.invoice.is_quote) {
+    if (!isQuote(bundle.invoice)) {
       const sumPlan = frozen.reduce((s, i) => s + Number(i.amount_cents || 0), 0)
       planDrift = Math.round(now.grand * 100) - sumPlan
     }

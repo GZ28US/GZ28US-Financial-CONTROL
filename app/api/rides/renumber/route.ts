@@ -17,6 +17,7 @@ async function nascePasta(token: string, path: string): Promise<{ ok: boolean; e
 import { renameRideMailFolders, ensureRideMailFolders } from '@/lib/rideMailFolders.server'
 import { parseRideCode, checkRideCode, scaleOf } from '@/lib/rideCodes'
 import { renumeraCarroBR } from '@/lib/renumberBR.server'
+import { isQuote } from '@/lib/invoiceStage'
 
 // RENUMERAR / RENOMEAR UM CARRO — UM CAMINHO SÓ (27/set/2026).
 // Pedido da AutoBook GZ28US, aprovado pelo Márcio («everything»): a tela Edit Ride, a
@@ -265,10 +266,10 @@ export async function POST(req: NextRequest) {
   // 2e. Recibos das invoices do US: o sincronizador renomeia pelo código/nome novos.
   const base = process.env.GZ28_SELF_URL || 'https://www.gz28us.com/ca'
   if (usPasta) {
-    const { data: invs } = await us.from('invoices').select('id, invoice_code, is_quote').eq('ride_id', rideId)
+    const { data: invs } = await us.from('invoices').select('id, invoice_code, hiring_date').eq('ride_id', rideId)
     const recibos: unknown[] = []
     for (const inv of invs || []) {
-      if (inv.is_quote) continue
+      if (isQuote(inv)) continue
       let volta = 0, ultimo: any = null
       do {
         const r = await fetch(`${base}/api/ride-folder`, { method: 'POST', headers: selfCallHeaders(), body: JSON.stringify({ action: 'invoice-receipts', zone: 'US', invoiceId: inv.id }) })

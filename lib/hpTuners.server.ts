@@ -112,7 +112,7 @@ async function ridesOf(db: SupabaseClient): Promise<Ride[]> {
 }
 async function alreadyCredited(db: SupabaseClient, ride: Ride, order?: string): Promise<boolean> {
   if (ride.app !== 'US') return false   // the BR side is not read here: a BR car is never excluded by this rule
-  const { data: invs } = await db.from('invoices').select('id').eq('ride_id', ride.id).eq('is_quote', false)
+  const { data: invs } = await db.from('invoices').select('id').eq('ride_id', ride.id).not('hiring_date', 'is', null)
   if (!invs?.length) return false
   const { data } = await db.from('invoice_expenses').select('id').in('invoice_id', invs.map(i => i.id)).ilike('supplier', 'HP Tuners%').ilike('item', '%credit%').not('order_number', 'is', null).neq('order_number', order || '-').limit(1)
   return !!data?.length
@@ -165,7 +165,7 @@ export async function whichCar(db: SupabaseClient, atIso: string, qty: number, o
 
 // ── 4. BOOK (US car) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 export async function bookHptCredits(db: SupabaseClient, ride: Ride, o: HptOrder, date: string, why: string): Promise<{ table: string; id: string; invoice: string } | { erro: string }> {
-  const { data: inv } = await db.from('invoices').select('id, invoice_code').eq('ride_id', ride.id).eq('is_quote', false).order('created_at', { ascending: false }).limit(1).maybeSingle()
+  const { data: inv } = await db.from('invoices').select('id, invoice_code').eq('ride_id', ride.id).not('hiring_date', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle()
   if (!inv) return { erro: `${ride.code} não tem invoice (não quote) para receber a despesa` }
   const unit = r2(o.total / o.qty)
   const row = {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { cronOk, readKeyOk, selfCallHeaders } from '@/lib/apiAuth.server'
+import { isQuote } from '@/lib/invoiceStage'
 
 // O RECIBO TAMBÉM CHEGA NA PASTA QUANDO QUEM ESCREVE É ROBÔ.
 //
@@ -59,11 +60,11 @@ export async function GET(req: NextRequest) {
   // A zona sai do CÓDIGO da invoice, não do app que está rodando: o cofre BR
   // guarda carros US.xxx espelhados, e mandar zona errada faz a rota procurar
   // a pasta na raiz errada e não achar nada (silencioso, que é o pior).
-  const { data: invs } = await d.from('invoices').select('id, invoice_code, is_quote, ride_id').in('id', ids)
+  const { data: invs } = await d.from('invoices').select('id, invoice_code, hiring_date, ride_id').in('id', ids)
   const base = process.env.GZ28_SELF_URL || 'https://www.gz28us.com/ca'
   const resultados: Array<Record<string, unknown>> = []
   for (const inv of invs || []) {
-    if (inv.is_quote || !inv.ride_id) continue
+    if (isQuote(inv) || !inv.ride_id) continue
     const zone = String(inv.invoice_code || '').startsWith('BR.') ? 'BR' : 'US'
     try {
       const r = await fetch(`${base}/api/ride-folder`, {

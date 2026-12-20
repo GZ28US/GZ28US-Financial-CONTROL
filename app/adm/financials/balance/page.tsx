@@ -17,6 +17,7 @@ import { loadFinancials, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockL
 import { countsOnUsSide, type CrossingBalance } from '@/lib/crossingBalance'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { downloadStatementPdf } from '@/lib/statementPdf'
+import { stageOf, isWip } from '@/lib/invoiceStage'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
 
@@ -97,7 +98,7 @@ export default function BalancePage() {
       else if (scope === 'PART_OUT') donorCost += t.cost
       // Carro EXPORTED embarcou: trabalho entregue, custo não é mais obra
       // em andamento — fica no CPV as-booked, fora do WIP.
-      else if (inv.live_status !== 'CLOSED' && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) {
+      else if (stageOf(inv) !== 'DONE' && stageOf(inv) !== 'LOST' && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) {   // obra em andamento = não concluída (lib/invoiceStage.ts)
         wip += t.cost
         // CARROS × OFICINA (João, 25/ago): quanto do WIP é carro de export parado.
         const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null

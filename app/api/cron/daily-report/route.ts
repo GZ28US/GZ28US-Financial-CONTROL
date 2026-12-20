@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { streamDb, sendStreamWhatsApp } from '@/lib/stream.server'
 import { cronOk, readKeyOk } from '@/lib/apiAuth.server'
 import { semMarcacao } from '@/lib/waMentions'
+import { isQuote as isQuoteInvoice } from '@/lib/invoiceStage'
 
 // TEXTO DE FORA NESTE RELATÓRIO (11/set/2026). Este cron manda pro GRUPO REPORTS
 // pelo sendStreamWhatsApp → enviaUltra, que monta o campo `mentions` a partir do
@@ -53,14 +54,14 @@ export async function GET(req: NextRequest) {
   //   • OUT = linha com payment_date na janela, sem orçamento.
   //   • O que foi só REGISTRADO saiu do report em 10/12/2026 (ver REGISTRATIONS abaixo) — antes aparecia com o status,
   //     pra ninguém ler lançamento como dinheiro.
-  //   • ORÇAMENTO (is_quote) não entra em nada: nem rides novas, nem invoices novas (lei de 06/11: quote = no income, no reports).
-  const isQuote = (e: any) => e.invoices?.is_quote === true
+  //   • ORÇAMENTO (invoice sem HIRING DATE) não entra em nada: nem rides novas, nem invoices novas (lei de 06/11: quote = no income, no reports).
+  const isQuote = (e: any) => isQuoteInvoice(e.invoices)
   // PORTAL DE QUOTE (06/11/2026): documento de TESTE (quote_links.is_test) não entra em NADA deste report — estrutural, não chave.
   const { data: testLinks } = await db.from('quote_links').select('invoice_id').eq('is_test', true)
   const testInv = new Set(((testLinks || []) as any[]).map(l => l.invoice_id))
   const isTest = (e: any) => testInv.has(e.invoice_id)
   const { data: payRaw } = await db.from('invoice_incomes')
-    .select('amount, paid_at, source, mirror_expense_id, invoice_id, invoices(invoice_code, is_quote)')
+    .select('amount, paid_at, source, mirror_expense_id, invoice_id, invoices(invoice_code, hiring_date)')
     .gte('paid_at', since).lte('paid_at', nowIso)
   const pay = ((payRaw || []) as any[]).filter((p) => p.paid_at && !p.mirror_expense_id && !isTradeIncome(p) && !isQuote(p) && !isTest(p))
   const inTotal = pay.reduce((s, p: any) => s + (Number(p.amount) || 0), 0)
@@ -72,7 +73,7 @@ export async function GET(req: NextRequest) {
   // ninguém ler o balde como custo de carro.
   const isBucket = (e: any) => e.invoices?.origin === 'BUCKET'
   const { data: paidExpRaw } = await db.from('invoice_expenses')
-    .select('item, price, trade_income_id, invoices(invoice_code, origin, is_quote)')
+    .select('item, price, trade_income_id, invoices(invoice_code, origin, hiring_date)')
     .gte('payment_date', sinceDay).lte('payment_date', hojeOrl)
   const paidExp = ((paidExpRaw || []) as any[]).filter((e) => !isQuote(e) && !isTradeExpense(e))   // troca não é caixa (lib/trade.ts)
   const { data: paidFix } = await db.from('fixed_cost_expenses')
@@ -133,7 +134,7 @@ export async function GET(req: NextRequest) {
   }
 
   // ── New invoices / rides.
-  const { data: invRaw } = await db.from('invoices').select('id, invoice_code').gte('created_at', since).neq('is_quote', true)
+  const { data: invRaw } = await db.from('invoices').select('id, invoice_code').gte('created_at', since).not('hiring_date', 'is', null)
   const inv = ((invRaw || []) as any[]).filter((i) => !testInv.has(i.id))
   if (inv.length) lines.push(`🧾 *New invoices*: ${inv.map((i) => i.invoice_code).join(', ')}`)
   const { data: rid } = await db.from('rides').select('project_code, project_name').gte('created_at', since).neq('is_quote', true)

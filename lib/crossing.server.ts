@@ -63,6 +63,7 @@ import { supabaseBRService } from '@/lib/supabaseBR.server'
 import { foraDoDinheiro, soOQueConta } from '@/lib/estorno'
 import { gravarRecibo, nomeDoArquivo, urlsDoRecibo, urlsDoTipo } from '@/lib/receiptKinds'
 import { isBR, orBR, BR_DEFAULT } from '@/lib/books'
+import { isQuote, stageOf } from '@/lib/invoiceStage'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -272,7 +273,7 @@ export async function lerFoto(b: Bancos): Promise<Foto> {
     uInv, uRides, uExp, uItens, uRendas, uServ, uAssets, uAssetsExp, uStaffExp, uSeasons, uStaff, uInputs, uInventory, uFixed, uFixSup, uBanco,
     bCli, bInv, bRides, bExp, bPartes, bPag, bServ, bStaffExp, bSeasons, bStaff, bFixos, bFixSup,
   ] = await Promise.all([
-    lerTudo(b.us, 'US', 'invoices', 'id, invoice_code, client_id, ride_id, is_quote, br_invoice_id, service, florida_taxes, import_margin, global_discount, origin, live_status, hiring_date, created_at' + x('US.invoices')),
+    lerTudo(b.us, 'US', 'invoices', 'id, invoice_code, client_id, ride_id, br_invoice_id, service, florida_taxes, import_margin, global_discount, origin, stage, hiring_date, created_at' + x('US.invoices')),
     lerTudo(b.us, 'US', 'rides', 'id, project_code, project_name'),
     lerTudo(b.us, 'US', 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, payment_date, expense_date, paid_from, paid_to, source, order_number, part_number, position, br_expense_id, created_at, cancel_status' + x('US.invoice_expenses')),
     // cancel_status do item: MIGRATION_invoice_items_cancel_status.sql (14/set) — roda ANTES deste deploy.
@@ -811,10 +812,10 @@ function planejarUS(foto: Foto, cot: Cotacoes, excluidos: Excluido[], correcoes:
     if (cands.length > 1) m.conflito(`mais de uma 006.N para a mesma invoice do BR: ${cands.map(i => i.invoice_code).join(' + ')}`)
     else if (cands.length === 1) {
       alvo = cands[0]
-      if (alvo.is_quote) m.conflito(`a ${alvo.invoice_code} do US é QUOTE`)
+      if (isQuote(alvo)) m.conflito(`a ${alvo.invoice_code} do US é QUOTE`)
       m.c.alvo = { id: alvo.id, codigo: alvo.invoice_code, como: porKey.length ? 'mirror_key' : ptr ? 'ponteiro' : 'texto' }
       const lista = reivindicadas.get(alvo.id) || []; lista.push(key); reivindicadas.set(alvo.id, lista)
-      if (String(alvo.live_status || '') === 'CLOSED') m.aviso(`${alvo.invoice_code} está CLOSED no US — linha nova entra numa invoice fechada`)
+      if (stageOf(alvo) === 'DONE') m.aviso(`${alvo.invoice_code} está DONE no US — linha nova entra numa invoice concluída`)
     } else m.c.alvo = { id: null, codigo: null, como: 'criar' }
     // Para o elo das LINHAS o casamento olha todas as candidatas juntas (006.2 + 006.16 dividem a BR.496.1).
     const invAlvo = cands.map(i => i.id)
@@ -1088,9 +1089,9 @@ function planejarUS(foto: Foto, cot: Cotacoes, excluidos: Excluido[], correcoes:
     if (alvo && alvo.mirror_key !== key && temEscrita) m.op({ tipo: 'vincular_invoice', banco: 'US', id: alvo.id, codigo: alvo.invoice_code, como: m.c.alvo.como === 'texto' ? 'texto' : 'ponteiro', rotulo: `adota ${alvo.invoice_code}` })
     if (!alvo && temEscrita) {
       m.op({ tipo: 'criar_invoice', banco: 'US', serie: '006', codigo_previsto: '', rotulo: `nova 006.N para ${B.invoice_code}`, campos: {
-        client_id: US_CLIENTE_GZ28BR, ride_id: null, is_quote: false, live_status: 'REALTIME', feed_status: 'REAL_TIME', global_discount: null,
+        client_id: US_CLIENTE_GZ28BR, ride_id: null, global_discount: null,
         service: `GZ28BR Invoice ${B.invoice_code}.${dono ? ` ${dono}` : ''}${B.service ? ` - ${B.service}` : ''}`, florida_taxes: 0, import_margin: 10,
-        hiring_date: ymd(B.hiring_date), client_hiring_date: ymd(B.hiring_date), mirror_key: key,
+        hiring_date: ymd(B.hiring_date) || hojeEm('America/New_York'), mirror_key: key,   // hiring_date = contratada (sem ela vira QUOTE)
       } })
     }
     // O ponteiro também sai quando só ele ficou para trás (a 006.N já tem a mirror_key desta chave): rodada que
@@ -1170,10 +1171,10 @@ function planejarStaffBR(foto: Foto, excluidos: Excluido[]): ChavePlano[] {
     if (cands.length > 1) m.conflito(`mais de uma 006.N para a mesma season do BR: ${cands.map(i => i.invoice_code).join(' + ')}`)
     else if (cands.length === 1) {
       alvo = cands[0]
-      if (alvo.is_quote) m.conflito(`a ${alvo.invoice_code} do US é QUOTE`)
+      if (isQuote(alvo)) m.conflito(`a ${alvo.invoice_code} do US é QUOTE`)
       if (alvo.mirror_key && alvo.mirror_key !== key) m.conflito(`a ${alvo.invoice_code} já é espelho de outra origem (${alvo.mirror_key})`)
       m.c.alvo = { id: alvo.id, codigo: alvo.invoice_code, como: porKey.length ? 'mirror_key' : 'texto' }
-      if (String(alvo.live_status || '') === 'CLOSED') m.aviso(`${alvo.invoice_code} está CLOSED no US — linha nova entra numa invoice fechada`)
+      if (stageOf(alvo) === 'DONE') m.aviso(`${alvo.invoice_code} está DONE no US — linha nova entra numa invoice concluída`)
     } else m.c.alvo = { id: null, codigo: null, como: 'criar' }
     const invAlvo = cands.map(i => i.id)
 
@@ -1304,9 +1305,9 @@ function planejarStaffBR(foto: Foto, excluidos: Excluido[]): ChavePlano[] {
     if (alvo && alvo.mirror_key !== key && temEscrita) m.op({ tipo: 'vincular_invoice', banco: 'US', id: alvo.id, codigo: alvo.invoice_code, como: 'texto', rotulo: `adota ${alvo.invoice_code}` })
     if (!alvo && temEscrita) {
       m.op({ tipo: 'criar_invoice', banco: 'US', serie: '006', codigo_previsto: '', rotulo: `nova 006.N para ${textoService}`, campos: {
-        client_id: US_CLIENTE_GZ28BR, ride_id: null, is_quote: false, live_status: 'REALTIME', feed_status: 'REAL_TIME', global_discount: null,
+        client_id: US_CLIENTE_GZ28BR, ride_id: null, global_discount: null,
         service: textoService, florida_taxes: 0, import_margin: 0,
-        hiring_date: ymd(se.date_entry), client_hiring_date: ymd(se.date_entry), mirror_key: key,
+        hiring_date: ymd(se.date_entry) || hojeEm('America/New_York'), mirror_key: key,
       } })
     }
     conferirElos(m, elosUS, codigoUS)
@@ -1391,11 +1392,11 @@ function planejarFixoBR(foto: Foto, excluidos: Excluido[]): ChavePlano[] {
     if (cands.length > 1) m.conflito(`mais de uma 006.N para o mesmo fornecedor do BR: ${cands.map(i => i.invoice_code).join(' + ')}`)
     else if (cands.length === 1) {
       alvo = cands[0]
-      if (alvo.is_quote) m.conflito(`a ${alvo.invoice_code} do US é QUOTE`)
+      if (isQuote(alvo)) m.conflito(`a ${alvo.invoice_code} do US é QUOTE`)
       if (alvo.mirror_key && alvo.mirror_key !== key && !(adotada && alvo.mirror_key === adocao?.chaveAntiga)) m.conflito(`a ${alvo.invoice_code} já é espelho de outra origem (${alvo.mirror_key})`)
       m.c.alvo = { id: alvo.id, codigo: alvo.invoice_code, como: porKey.length ? 'mirror_key' : adotada ? 'ponteiro' : 'texto' }
       if (adotada && !porKey.length) m.aviso(`adoção do dono: ${adocao!.motivo}`)
-      if (String(alvo.live_status || '') === 'CLOSED') m.aviso(`${alvo.invoice_code} está CLOSED no US — linha nova entra numa invoice fechada`)
+      if (stageOf(alvo) === 'DONE') m.aviso(`${alvo.invoice_code} está DONE no US — linha nova entra numa invoice concluída`)
     } else m.c.alvo = { id: null, codigo: null, como: 'criar' }
     const invAlvo = cands.map(i => i.id)
 
@@ -1521,9 +1522,9 @@ function planejarFixoBR(foto: Foto, excluidos: Excluido[]): ChavePlano[] {
     if (!alvo && temEscrita) {
       const primeira = g.fontes.map(f => ymd(f.payment_date)).filter(Boolean).sort()[0] || ymd(sup.date_entry)
       m.op({ tipo: 'criar_invoice', banco: 'US', serie: '006', codigo_previsto: '', rotulo: `nova 006.N para ${textoService}`, campos: {
-        client_id: US_CLIENTE_GZ28BR, ride_id: null, is_quote: false, live_status: 'REALTIME', feed_status: 'REAL_TIME', global_discount: null,
+        client_id: US_CLIENTE_GZ28BR, ride_id: null, global_discount: null,
         service: textoService, florida_taxes: 0, import_margin: 0,
-        hiring_date: primeira, client_hiring_date: primeira, mirror_key: key,
+        hiring_date: primeira || hojeEm('America/New_York'), mirror_key: key,
       } })
     }
     conferirElos(m, elosUS, codigoUS)
@@ -1565,7 +1566,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
     const usd = r2(custoUS(e)), rot = limpa(e.item)
     if (!cruzaBR(e, 'invoice_expenses', docUS(U), rot, usd)) continue
     if (U.client_id === US_CLIENTE_GZ28BR) { exclui('invoice_expenses', e, docUS(U), rot, usd, null, 'linha PAID FROM GZ28BR dentro de invoice do cliente GZ28BR — pergunta'); continue }
-    if (U.is_quote) { exclui('invoice_expenses', e, docUS(U), rot, usd, null, 'invoice do US ainda é QUOTE'); continue }
+    if (isQuote(U)) { exclui('invoice_expenses', e, docUS(U), rot, usd, null, 'invoice do US ainda é QUOTE'); continue }
     if (U.origin === 'BUCKET') { exclui('invoice_expenses', e, docUS(U), rot, usd, null, 'compra no balde (a atribuir) — atravessa quando tiver dono'); continue }
     if (foto.us.estornadas.has(e)) { exclui('invoice_expenses', e, docUS(U), rot, usd, null, ESTORNADA_US); continue }
     const dia = ymd(e.payment_date)
@@ -1581,7 +1582,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
     if (!U) continue
     const rot = String(p.description || 'renda')
     if (U.client_id === US_CLIENTE_GZ28BR) { exclui('invoice_incomes', p, docUS(U), rot, num(p.amount), null, 'renda PAID TO GZ28BR dentro de invoice do cliente GZ28BR — pergunta', 4); continue }
-    if (U.is_quote) { exclui('invoice_incomes', p, docUS(U), rot, num(p.amount), null, 'invoice do US ainda é QUOTE', 4); continue }
+    if (isQuote(U)) { exclui('invoice_incomes', p, docUS(U), rot, num(p.amount), null, 'invoice do US ainda é QUOTE', 4); continue }
     if (!p.paid_at) { exclui('invoice_incomes', p, docUS(U), rot, num(p.amount), p.amount_brl == null ? null : num(p.amount_brl), 'renda ainda não recebida (sem paid_at)', 4); continue }
     grupo(`US:invoice:${U.id}`, 'invoice', U.id).rendas.push(p)
   }
@@ -1654,7 +1655,7 @@ function planejarBR(foto: Foto, cot: Cotacoes, excluidos: Excluido[]): ChavePlan
   }
   // Espelho que já existe no BR sem fonte hoje também entra, para aparecer.
   for (const i of br085) { const s = parseSrc(i.mirror_key); if (s?.banco === 'US') { const tipo = s.tabela as 'invoice' | 'season' | 'assets' | 'fixed' | 'supplies'; if (['invoice', 'season', 'assets', 'fixed', 'supplies'].includes(tipo)) grupo(i.mirror_key, tipo, s.id) } }
-  for (const U of foto.us.invoices) if (U.br_invoice_id && bInv.get(U.br_invoice_id)?.client_id === BR_CLIENTE_GZ28US && !U.is_quote) grupo(`US:invoice:${U.id}`, 'invoice', U.id)
+  for (const U of foto.us.invoices) if (U.br_invoice_id && bInv.get(U.br_invoice_id)?.client_id === BR_CLIENTE_GZ28US && !isQuote(U)) grupo(`US:invoice:${U.id}`, 'invoice', U.id)
 
   const chaves: ChavePlano[] = []
   const reivindicadas = new Map<string, string[]>()
@@ -2009,7 +2010,7 @@ function impressao(c: ChavePlano): string {
 }
 
 export function manchete(foto: Foto): Manchete {
-  const us006 = foto.us.invoices.filter(i => i.client_id === US_CLIENTE_GZ28BR && !i.is_quote && !i.ride_id)
+  const us006 = foto.us.invoices.filter(i => i.client_id === US_CLIENTE_GZ28BR && !isQuote(i) && !i.ride_id)
   const ids = new Set(us006.map(i => i.id))
   // Item estornado sai da manchete (lib/estorno.ts) — a mesma régua de lib/crossingBalance.ts, para os dois números baterem.
   const itens = agrupar(foto.us.itens.filter(i => ids.has(i.invoice_id) && !foto.us.estornadas.has(i)), i => i.invoice_id)
