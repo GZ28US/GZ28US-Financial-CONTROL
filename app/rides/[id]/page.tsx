@@ -12,6 +12,7 @@ import { plateStatus, fmtPlateExpiry, PLATE_RENEWAL_URL } from '@/lib/plateExpir
 import { OrderChip, DeliverChip, DeliverFields, hasDeliverChip, normCancelStatus, DELIVER_COLUMNS, type DeliverChipRow, type CancelStatus } from '@/components/DeliverChip'
 import { hiddenPayers } from '@/lib/payerRule'
 import { soOQueConta, foraDoDinheiro, valorDespesa, valorItem } from '@/lib/estorno'
+import HptLicensesBox from '@/components/HptLicensesBox'
 
 type Ride = {
   id: string
@@ -494,6 +495,9 @@ export default function ViewRidePage() {
             {realEdition(ride?.special_edition) && <div className={rowClass}><span className={labelClass}>PACK</span><span className="font-bold">{realEdition(ride?.special_edition)}</span></div>}
           </div>
         </div>
+
+        {/* HP TUNERS LICENSES — aparelhos pareados com o carro (Márcio, 19/12/2026) */}
+        <HptLicensesBox rideId={rideId} />
 
         {/* TITLE & DOCS — who OWNS this car and who handles its paperwork (US-only).
             The seven destinations live in lib/utils CAR_DESTINY (OWNER & DESTINATION, 27/set/2026). USA / CLIENT are an
