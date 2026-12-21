@@ -184,7 +184,7 @@ export type Cand = { payout_id?: string; table: string; id: string; label: strin
 // nos centavos duplicava a conta e deixava um "a pagar" fantasma).
 export type Sched = { id: string; supplier_id: string; expense_date: string; amount: number; description: string | null; paid_from: string | null }
 // shadow: registros da FOLHA pagos por outra conta (brPaid) — não casam, mas guardam contra gêmeo (CASAR COM AJUSTE).
-export type Pool = { out: Cand[]; inn: Cand[]; sched: Sched[]; shadow: Cand[]; payouts?: PayoutCand[]; apps?: { id: string; name: string }[] }
+export type Pool = { out: Cand[]; inn: Cand[]; sched: Sched[]; shadow: Cand[]; payouts?: PayoutCand[]; apps?: { id: string; name: string }[]; cigSeasons?: { id: string; season_code: string | null; date_entry: string | null; date_conclusion: string | null }[] }
 // ASSINATURA CADASTRADA NUNCA VAI PRO BALDE (09/11/2026, caso Amazon Prime mar–ago): mês de APP não é agendado de antemão
 // (só o recibo do Gmail cria a linha), então a cobrança que chega ANTES do recibo não tinha par e a regra BUCKET a lançava
 // na A ATRIBUIR — e o recibo lançava de novo no APPS. Linha cujo texto do banco traz TODAS as palavras do nome de um APP
@@ -419,7 +419,9 @@ const brPaid = (r: any) => ['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES].includes(S
   groups.forEach((g, id) => { if (g.n > 1) push(out, { table: 'purchase_group', id, label: `${g.label} · ${g.n} itens`, date: g.date, amount: g.amount, undated: g.undated, members: g.members, detail: `PEDIDO: soma de ${g.n} itens comprados juntos — o banco cobra o pedido inteiro de uma vez` }) })
   const payouts = await payoutCands(db, out, inn)
   const apps = suppliers.filter((x: any) => x.cost_type === 'APP').map((x: any) => ({ id: String(x.id), name: String(x.company || x.description || '') })).filter((x: any) => x.name.trim().length >= 3)
-  return { out, inn, sched, shadow, payouts, apps }
+  // POSTO, caixa da loja (BL 1.7.4): as seasons do dono do cigarro — o plano escolhe a que cobre a data da linha; sem season, vira pergunta.
+  const cigSeasons = (await fetchAll(db, 'seasons', 'id, season_code, date_entry, date_conclusion', (q: any) => q.eq('staff_id', CIGARETTE_STAFF_ID)).catch(() => [])) as SeasonSpan[]
+  return { out, inn, sched, shadow, payouts, apps, cigSeasons }
 }
 
 async function payoutCands(db: any, out: Cand[], inn: Cand[]): Promise<PayoutCand[]> {
@@ -641,7 +643,7 @@ const isFeeCand = (c: Cand) => { const segs = c.label.split(' · '); const sup =
 // humano); alvo TRANSFER (status, sem lançamento — só regra humana com regex);
 // direção; teto de valor. Precedência: HUMAN+regex > HUMAN só-pfc > LEARNED.
 export type MerchantRule = { id: string; pattern: string | null; target: 'FIXED_EXPENSE' | 'INPUT' | 'TRANSFER' | 'BUCKET' | 'IGNORE'; supplier_id: string | null; category: string | null; label: string | null; active: boolean; pfc_primary?: string | null; pfc_detailed?: string | null; origin?: 'HUMAN' | 'LEARNED' | 'DEFAULT' | null; merchant_key?: string | null; direction?: 'OUT' | 'IN' | 'ANY' | null; amount_max?: number | null; key?: string | null; klass?: string | null; priority?: number | null; created_at?: string | null }
-export type PlanItem = { line: any; cand: Cand | null; engine: 'FEE' | 'EXACT' | 'NAME' | 'RULE' | 'LEARN' | 'BUCKET' | 'SET' | 'PAYOUT'; create: boolean; rule?: MerchantRule; adopt?: Sched; transfer?: boolean; ignore?: boolean; cls?: Classified; reason?: string }
+export type PlanItem = { line: any; cand: Cand | null; engine: 'FEE' | 'EXACT' | 'NAME' | 'RULE' | 'LEARN' | 'BUCKET' | 'SET' | 'PAYOUT'; create: boolean; rule?: MerchantRule; adopt?: Sched; transfer?: boolean; ignore?: boolean; cls?: Classified; reason?: string; station?: 'PUMP' | 'CIGARETTE' | 'TEAM_FOOD'; season?: { id: string; season_code: string | null } }
 // A DÚVIDA DO MOTOR (BL 0.10.0, lei do João de 4/set: «silêncio é promessa de que está tudo
 // certo»). Toda linha que o plano NÃO resolve leva o motivo e o candidato que o motor viu —
 // a tela mostra o par e pergunta; nada fica parado calado.
@@ -688,6 +690,8 @@ export function stmtMerchant(name: string | null | undefined): string {
   t = t.replace(/#\S*/g, ' ').replace(/\*/g, ' ').replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim()
   return t.split(' ').filter(w => w.length >= 2).slice(0, 3).join(' ')
 }
+// Marcas de POSTO que a classe FUEL cobre — um regex só: a tabela BRAND e o veredito bomba × loja (stationVerdict) leem daqui.
+export const STATION_BRAND_RE = /RACETRAC|WAWA|\bSHELL\b|\bBP\b|BP#|7-ELEVEN|CHEVRON|EXXON|SUNOCO|MARATHON|TEXACO|CIRCLE K|\bMOBIL\b|\bREBEL\b|MURPHY/i
 const BRAND: [Klass, RegExp][] = [
   ['SAAS', /AMAZON PRIME|PRIME VIDEO/i],                       // antes de MARKETPLACE (Amzn.com/bill)
   ['ADVERTISING', /METAPLATFOR|FACEBK|META PLATFORMS|FB\.ME|GOOGLE ?\*?ADS/i],   // antes de SAAS (GOOGLE)
@@ -714,7 +718,7 @@ const BRAND: [Klass, RegExp][] = [
   ['LODGING', /ORLANDO PALMS|HOTEL|\bINN\b|MARRIOTT|HILTON|HYATT|AIRBNB|VRBO/i],
   ['TRAVEL', /UNITED ?AIR|COPA ?AIR|AMERICAN ?AIR|DELTA ?AIR|SPIRIT ?AIR|JETBLUE|FRONTIER|\bUBER\b(?! ?EATS)|LYFT|HERTZ|AVIS|ENTERPRISE RENT|EXPEDIA|BOOKING\.COM/i],
   ['ACCOUNTING', /DRUMMOND|\bCPA\b/i],
-  ['FUEL', /RACETRAC|WAWA|\bSHELL\b|\bBP\b|BP#|7-ELEVEN|CHEVRON|EXXON|SUNOCO|MARATHON|TEXACO|CIRCLE K|\bMOBIL\b|\bREBEL\b|MURPHY/i],
+  ['FUEL', STATION_BRAND_RE],
 ]
 const PFC_MAP: [RegExp, Klass][] = [
   [/^TRANSPORTATION_GAS$/, 'FUEL'], [/^TRANSPORTATION_TOLLS$/, 'TOLLS'], [/^FOOD_AND_DRINK_GROCERIES$/, 'GROCERY'],
@@ -777,6 +781,59 @@ export function classify(l: any): Classified {
   const mk = mccKlass(mcc)
   if (mk) return { ...out, klass: mk, via: 'MCC' }
   return out
+}
+
+/* ─────────── POSTO: BOMBA OU LOJA (BL 1.7.4 · Márcio, 21/12/2026) ───────────
+ * Posto vende gasolina e vende cigarro/comida, e a classe FUEL não separa. Quem separa é o MCC que a Regions escreve
+ * depois do número da loja: «WAWA 5205 5542 …» = BOMBA (automated fuel dispenser); «WAWA 5205 5541 …» = CAIXA DA LOJA.
+ * A categoria do Plaid não distingue (vem GAS até em compra de caixa, e CONVENIENCE em posto). Lei aprovada pelo dono:
+ *   5542 (bomba) ........................... combustível da frota (o que a regra def:fuel sempre fez);
+ *   5541 (caixa), valor da tabela de cigarro  cigarro do Márcio → staff_expenses PERSONAL, na season dele;
+ *   5541 (caixa), qualquer outro valor ....... comida do time → inputs TEAM;
+ *   sem MCC ainda (recém-postada, nome truncado «WAWA 5205 09292033») → NÃO lança: espera a passada em que o nome traz o MCC.
+ * Vale para toda marca de posto da classe FUEL, não só Wawa. Caso que motivou: 4 linhas «WAWA <loja> 5541» de 16,98 e 19,11
+ * (11 e 14/12) lançadas como combustível da frota — corrigidas à mão (data_fixes wawa-cigarro-nao-combustivel-2112).
+ * Regra HUMANA (digitada no ⚙) continua mandando; PADRÃO e APRENDIDA obedecem ao veredito. */
+// TABELA DE PREÇO DO CIGARRO no caixa do posto, em US$ com imposto — mudou o preço, edite só esta linha.
+export const CIGARETTE_PRICES_USD: number[] = [16.98, 18.91, 19.11]
+// De quem é o cigarro: o staff do Márcio De Maria (US.002). A SEASON nunca é fixa: é a dele que cobre a data da linha (cigaretteSeasonFor).
+export const CIGARETTE_STAFF_ID = '507d328d-7305-4834-b8db-53efb0923fc9'
+export const CIGARETTE_OWNER = 'Márcio'
+export const PUMP_MCC = '5542', STORE_MCC = '5541'
+export const isCigarettePrice = (amount: number) => CIGARETTE_PRICES_USD.some(p => Math.abs(Math.abs(amount) - p) < 0.005)
+export type StationVerdict = 'PUMP' | 'CIGARETTE' | 'TEAM_FOOD' | 'NO_MCC'
+export const STATION_WAIT_REASON = 'posto sem MCC no nome (linha recém-postada/truncada, ou nome limpo do Plaid) — espera o nome dizer bomba (5542) ou caixa da loja (5541); nada é lançado por regra — se o nome não mudar, diga o que foi'
+// MCC de uma linha de posto. O mccOf geral lê «… LOJA MCC CIDADE UF CEP CARTÃO»; na forma curta, sem cidade nem cartão («WAWA 5205 5541»,
+// «CARD PURCHASE RACETRAC 2357 5542», «PIN PURCHASE BP#9491713CIRC 5541»), ele toma a ponta por cartão e devolve a LOJA ou nada — por
+// isso, quando o mccOf não achou um MCC conhecido e a ponta é 5541/5542 (3+ palavras), a ponta é o MCC.
+export function stationMccOf(name: string | null | undefined): string | null {
+  const m = mccOf(name)
+  if (m === PUMP_MCC || m === STORE_MCC) return m
+  if (m && mccKlass(m)) return m
+  const t = String(name || '').trim().split(/\s+/)
+  const last = t[t.length - 1]
+  if (t.length >= 3 && (last === PUMP_MCC || last === STORE_MCC)) return last
+  return m
+}
+// PURO. null = não é linha de posto (ou é posto com MCC de outra família conhecida — 5499 conveniência, 5172 distribuidora): segue o
+// motor de sempre. Entrada (estorno) e PayPal/Square nunca passam por aqui.
+export function stationVerdict(l: any, cls: Classified = classify(l)): StationVerdict | null {
+  if (!(num(l.amount) > 0) || cls.via === 'PAYPAL') return null
+  const text = String(l.merchant || '') + ' ' + String(l.name || '')
+  if (!(cls.klass === 'FUEL' || (cls.klass === 'CONVENIENCE' && STATION_BRAND_RE.test(text)))) return null
+  const mcc = stationMccOf(l.name)
+  if (mcc === PUMP_MCC) return 'PUMP'
+  if (mcc === STORE_MCC) return isCigarettePrice(num(l.amount)) ? 'CIGARETTE' : 'TEAM_FOOD'
+  if (!mcc || !mccKlass(mcc)) return 'NO_MCC'   // sem MCC, ou 4 dígitos que não são MCC conhecido (número de loja lido no lugar)
+  return null
+}
+export type SeasonSpan = { id: string; season_code: string | null; date_entry: string | null; date_conclusion: string | null }
+// A season do dono do cigarro que COBRE a data da compra (entrada ≤ data ≤ conclusão, ou ainda aberta); a mais recente se houver duas.
+export function cigaretteSeasonFor(seasons: SeasonSpan[] | undefined, date: string | null | undefined): SeasonSpan | null {
+  const d = String(date || '').slice(0, 10)
+  if (!d || !seasons || !seasons.length) return null
+  const ok = seasons.filter(x => x.date_entry && String(x.date_entry).slice(0, 10) <= d && (!x.date_conclusion || String(x.date_conclusion).slice(0, 10) >= d))
+  return ok.sort((a, b) => String(b.date_entry).localeCompare(String(a.date_entry)))[0] || null
 }
 
 /* ─────────── A CLASSE JÁ SABE "O QUE É ESTA LINHA" (04/set/2026) ───────────
@@ -1045,7 +1102,23 @@ export function buildPlan(lines: any[], pool: Pool, rules: MerchantRule[] = [], 
       // Sem candidato: a REGRA decide (BL 0.7.0 → 0.8.0). TRANSFER = status sem
       // lançamento; FIXED_EXPENSE ADOTA a agendada do mês ou cria; INPUT cria.
       // Só saídas criam; maturidade de 7 dias evita o humano lançar depois.
-      const rule = compiled.find(x => ruleMatches(x, l, amt, cls))
+      let rule = compiled.find(x => ruleMatches(x, l, amt, cls))
+      // POSTO: BOMBA OU LOJA (BL 1.7.4): o MCC do nome decide antes de qualquer regra PADRÃO/APRENDIDA (a HUMANA do ⚙ continua mandando).
+      const stationRaw = num(l.amount) > 0 && (!rule || rule.r.origin !== 'HUMAN') ? stationVerdict(l, cls) : null
+      // Posto SEM MCC no nome: linha postada com nome limpo do Plaid («Shell», «7-Eleven») nunca ganha o MCC, e a truncada só existe como pendente (que o motor já pula). Não dá pra saber bomba × loja: segue o motor de sempre, como antes de 21/12.
+      const station = stationRaw === 'NO_MCC' ? null : stationRaw
+      // Bomba é SEMPRE combustível (Livro do AutoBook, «posto pago na BOMBA»): regra aprendida que mandaria a bomba pra insumo/balde cede a vez à da frota.
+      // A da frota é procurada com a classe FUEL: na forma curta («CARD PURCHASE RACETRAC 2603 5542») o mccOf não lê o MCC e a pfc do Plaid
+      // deixa a linha em CONVENIENCE — mas 5541/5542 é posto por definição (o classify faz o mesmo quando lê o MCC).
+      const fuelCls: Classified = station && cls.klass !== 'FUEL' ? { ...cls, klass: 'FUEL' } : cls
+      const fleet = station ? compiled.find(x => x.r.origin === 'DEFAULT' && x.r.klass === 'FUEL' && x.r.target === 'FIXED_EXPENSE' && ruleMatches(x, l, amt, fuelCls)) : undefined
+      if (station === 'PUMP' && (!rule || rule.r.target !== 'FIXED_EXPENSE')) {
+        if (fleet) rule = fleet
+        else if (rule) { skip('bomba (5542) é combustível, mas a regra «' + (rule.r.label || '?') + '» manda pra outro lugar e a da frota não casa — decida'); continue }
+      }
+      // Caixa da loja: a regra que casou é só a PORTA (o destino é do veredito). Havendo a PADRÃO do posto, é ela que assina o
+      // lançamento — nunca a aprendida do comerciante, que o DESFAZER pausaria por um lançamento que ela não decidiu.
+      if ((station === 'CIGARETTE' || station === 'TEAM_FOOD') && fleet) rule = fleet
       if (!rule) {
         // Regra que casaria não fosse o TETO (revisão 32): rótulo próprio, pro dono ver o que o teto segura.
         const capped = compiled.find(x => x.r.amount_max != null && amt > num(x.r.amount_max) && ruleMatches(x, l, 0, cls))
@@ -1089,6 +1162,18 @@ export function buildPlan(lines: any[], pool: Pool, rules: MerchantRule[] = [], 
       }
       // APP cadastrado: só a regra que ADOTA/CRIA a conta do próprio fornecedor (FIXED_EXPENSE) segue; balde e insumo esperam o recibo.
       if (rule.r.target !== 'FIXED_EXPENSE') { const appR = appHomeOf(l, pool.apps); if (appR) { skip('assinatura APP cadastrada (' + appR.name + ') — espera o recibo/agendada do mês; nunca ' + (rule.r.target === 'BUCKET' ? 'balde' : 'lançamento avulso')); continue } }
+      // POSTO, CAIXA DA LOJA (5541 · BL 1.7.4): valor da tabela de cigarro → PESSOAL na season do dono; outro valor → comida do time
+      // (insumo TEAM). A regra que casou (def:fuel, ou outra PADRÃO/APRENDIDA) é só a porta: sem nenhuma, nada disto lança. Mesmas guardas de toda criação
+      // acima (maturidade, quase-gêmeo, abastecimento de carro já lançado, APP cadastrado).
+      // DESFAZER com juízo (NÃO É ESSE) de um lançamento deste veredito grava a recusa em doubt_answered: o motor não refaz o mesmo destino
+      // a cada rodada — a linha vira pergunta.
+      if ((station === 'CIGARETTE' || station === 'TEAM_FOOD') && [...rejected].some(k => k.startsWith(station === 'CIGARETTE' ? 'staff_expenses:' : 'inputs:'))) { skip('caixa de posto (5541): o lançamento automático (' + (station === 'CIGARETTE' ? 'cigarro pessoal' : 'comida do time') + ') já foi recusado nesta linha — diga o que foi'); continue }
+      if (station === 'CIGARETTE') {
+        const se = cigaretteSeasonFor(pool.cigSeasons, l.date)
+        if (!se) { skip('caixa de posto (5541) com valor de cigarro, mas ' + CIGARETTE_OWNER + ' não tem season cobrindo ' + String(l.date).slice(0, 10) + ' — diga de quem é'); continue }
+        plan.items.push({ line: l, cand: null, engine: 'RULE', create: true, rule: rule.r, cls, station, season: { id: se.id, season_code: se.season_code } }); continue
+      }
+      if (station === 'TEAM_FOOD') { plan.items.push({ line: l, cand: null, engine: 'RULE', create: true, rule: rule.r, cls, station }); continue }
       if (rule.r.target === 'BUCKET') {
         // BALDE (fase B): despesa real no mesmo dia, sem dono. Maturidade de 7 dias
         // também no APLICAR humano (a nota escaneada 3 dias depois costuma estar ali);
@@ -1163,7 +1248,7 @@ export function buildPlan(lines: any[], pool: Pool, rules: MerchantRule[] = [], 
 
 // Impressão digital do plano: APLICAR só roda o plano que o Márcio VIU (revisão #22).
 export function planHash(plan: Plan): string {
-  const ids = plan.items.map(i => i.line.id + '>' + (i.cand ? i.cand.table + ':' + i.cand.id : i.adopt ? 'adopt:' + i.adopt.id : i.transfer ? 'transfer' : i.engine === 'BUCKET' ? 'bucket' : 'create') + (i.rule ? '#' + i.rule.id : '')).sort()
+  const ids = plan.items.map(i => i.line.id + '>' + (i.cand ? i.cand.table + ':' + i.cand.id : i.adopt ? 'adopt:' + i.adopt.id : i.transfer ? 'transfer' : i.engine === 'BUCKET' ? 'bucket' : 'create') + (i.rule ? '#' + i.rule.id : '') + (i.station && i.station !== 'PUMP' ? '!' + i.station + (i.season ? ':' + i.season.id : '') : '')).sort()
   let h = 5381; for (const s of ids) for (let k = 0; k < s.length; k++) h = ((h * 33) ^ s.charCodeAt(k)) >>> 0
   return ids.length + '-' + h.toString(36)
 }
@@ -1178,6 +1263,8 @@ export const planSummary = (plan: Plan) => {
   const byKlass: Record<string, number> = {}
   for (const i of bucket) { const k = i.cls?.klass || '?'; byKlass[k] = (byKlass[k] || 0) + 1 }
   const ruleLabel = (i: PlanItem) => { const l = i.line, r = i.rule!; const base = `${l.date} · ${l.merchant || l.name} · $${Math.abs(num(l.amount)).toFixed(2)}`
+    if (i.station === 'CIGARETTE') return `${base} → CRIA PESSOAL · cigarro do ${CIGARETTE_OWNER} (caixa da loja 5541, valor tabelado) · season ${i.season?.season_code || '?'}`
+    if (i.station === 'TEAM_FOOD') return `${base} → CRIA SUPPLY TEAM · comida do time (caixa da loja 5541)`
     if (i.adopt) return `${base} → ADOTA agendada de ${i.adopt.expense_date} ($${i.adopt.amount.toFixed(2)} → $${Math.abs(num(l.amount)).toFixed(2)})${r.label ? ' · ' + r.label : ''}`
     return `${base} → CRIA ${r.target === 'INPUT' ? 'SUPPLY ' + inputCategoryFor(r, (i.cls || classify(l)).klass, String(l.merchant || l.name || ''), String(l.name || '')) : 'despesa do fornecedor'}${r.label ? ' · ' + r.label : ''}${i.engine === 'LEARN' ? ' (regra aprendida)' : ''}` }
   return {
@@ -2048,7 +2135,33 @@ export async function applyPlan(db: any, plan: Plan, opts: { max?: number; batch
         // UMA DATA (lei do Márcio): expense_date = purchase_date = payment_date = data
         // do banco em tudo que o motor cria (fase B; antes usava authorized_date).
         const bookDate = String(l.date).slice(0, 10)
-        if (r.target === 'FIXED_EXPENSE') {
+        if (it.station === 'CIGARETTE') {
+          // POSTO, CAIXA DA LOJA, VALOR DE CIGARRO (BL 1.7.4): despesa PESSOAL na season do dono — sai do custo da casa. Elo idempotente =
+          // payment_reference 'bank:<id>' (o mesmo do PESSOAL da fila, é por ele que o DESFAZER apaga) + bank_transaction_id (o porteiro
+          // lê: duas linhas do banco = duas compras, mesmo valor no mesmo dia).
+          const se = it.season
+          if (!se) throw new Error('cigarro sem season no plano — replaneje')
+          const linkRef = 'bank:' + l.id
+          const label = 'PADRÃO · posto, caixa da loja (5541), valor de cigarro → PESSOAL ' + CIGARETTE_OWNER + ' · season ' + (se.season_code || String(se.id).slice(0, 6))
+          const { data: prev } = await db.from('staff_expenses').select('id').eq('payment_reference', linkRef).eq('origin', 'PERSONAL').maybeSingle()
+          let rowId: string = prev?.id || ''
+          let inserted = false
+          if (!rowId) {
+            const { data: row, error } = await db.from('staff_expenses').insert({
+              season_id: se.id, type: 'SINGLE', origin: 'PERSONAL', amount: amtAbs,
+              description: (canon.slice(0, 40) + ' — cigarro pessoal do ' + CIGARETTE_OWNER + ' (caixa da loja 5541, valor tabelado; sem recibo) · ' + String(l.name || bankName).slice(0, 60) + ' ' + MARKER_CREATED).slice(0, 200),
+              supplier: canon, expense_date: bookDate, payment_date: l.date, paid_from: 'GZ28US', paid_to: HOUSE_PAYER, payment_method: 'GZ28US Regions DebitCard',
+              payment_reference: linkRef, bank_transaction_id: l.id,
+            }).select('id').single()
+            if (error || !row) throw new Error('staff_expenses: ' + (error?.message || 'insert falhou'))
+            rowId = row.id; inserted = true
+          }
+          try {
+            await writeMatch(db, l, { table: 'staff_expenses', id: rowId }, { matched_note: ('AUTO · ' + tag + ' · ' + label).slice(0, 150), match_engine: tag, match_batch: batch, match_rule: r.id, reviewed_at: new Date().toISOString() })
+          } catch (e) { if (inserted && await stillOurs('staff_expenses', rowId)) await db.from('staff_expenses').delete().eq('id', rowId).eq('payment_reference', linkRef).eq('origin', 'PERSONAL'); throw e }
+          res.rule_create++
+          fixes.push(fix(l.id, `${tag} criou PESSOAL cigarro (posto, caixa 5541) season ${se.season_code || ''} · ${lineLabel(l)}`))
+        } else if (r.target === 'FIXED_EXPENSE' && it.station !== 'TEAM_FOOD') {
           if (!r.supplier_id) throw new Error('regra sem fornecedor')
           const { data: prev } = await db.from('fixed_cost_expenses').select('id').eq('bank_transaction_id', l.id).maybeSingle()
           let rowId: string = prev?.id || ''
@@ -2101,13 +2214,16 @@ export async function applyPlan(db: any, plan: Plan, opts: { max?: number; batch
           // INPUT/SUPPLY — inputs não tem bank_transaction_id: o elo idempotente
           // vai em order_number ('bank:<id>'), que também documenta a origem.
           const linkRef = ('bank:' + l.id).slice(0, 120)
-          const inputCat = inputCategoryFor(r, clsRule.klass, canon, bankName)
+          // POSTO, CAIXA DA LOJA, valor fora da tabela de cigarro (BL 1.7.4): comida do time — TEAM, sem consultar a regra-porta.
+          const teamFood = it.station === 'TEAM_FOOD'
+          const inputCat = teamFood ? 'TEAM' : inputCategoryFor(r, clsRule.klass, canon, bankName)
+          const ruleLabelTxt = teamFood ? 'PADRÃO · posto, caixa da loja (5541) → comida do time' : (r.label || bankName)
           const { data: prev } = await db.from('inputs').select('id').eq('order_number', linkRef).maybeSingle()
           let rowId: string = prev?.id || ''
           let inserted = false
           if (!rowId) {
             const { data: row, error } = await db.from('inputs').insert({
-              description: (canon + ' — ' + bankName.slice(0, 80) + ' ' + MARKER_CREATED).slice(0, 200), category: inputCat,
+              description: ((teamFood ? canon.slice(0, 60) : canon) + ' — ' + bankName.slice(0, 80) + (teamFood ? ' · comida do time (caixa da loja 5541)' : '') + ' ' + MARKER_CREATED).slice(0, 200), category: inputCat,
               quantity: 1, unit_price: amtAbs, supplier: canon,
               purchase_date: bookDate, payment_date: l.date, paid_from: 'GZ28US', paid_to: HOUSE_PAYER, payment_method: 'BANK ACCOUNT', source: 'GZ28US', order_number: linkRef,
               // Mesma tradução do balde: a regra cria o insumo JÁ classificado.
@@ -2117,11 +2233,11 @@ export async function applyPlan(db: any, plan: Plan, opts: { max?: number; batch
             rowId = row.id; inserted = true
           }
           try {
-            await writeMatch(db, l, { table: 'inputs', id: rowId }, { matched_note: ('AUTO · ' + tag + ' · ' + (r.label || bankName)).slice(0, 150), match_engine: tag, match_batch: batch, match_rule: r.id, reviewed_at: new Date().toISOString() })
+            await writeMatch(db, l, { table: 'inputs', id: rowId }, { matched_note: ('AUTO · ' + tag + ' · ' + ruleLabelTxt).slice(0, 150), match_engine: tag, match_batch: batch, match_rule: r.id, reviewed_at: new Date().toISOString() })
           } catch (e) { if (inserted && await stillOurs('inputs', rowId)) await db.from('inputs').delete().eq('id', rowId).eq('order_number', linkRef); throw e }
           res.rule_create++
           if (tag === 'LEARN') res.learn++
-          fixes.push(fix(l.id, `${tag} criou SUPPLY ${inputCat} · ${lineLabel(l)}`))
+          fixes.push(fix(l.id, `${tag} criou SUPPLY ${inputCat}${teamFood ? ' (posto, caixa 5541)' : ''} · ${lineLabel(l)}`))
         }
       } else if (it.engine === 'BUCKET' && it.create && it.rule) {
         // BALDE (fase B): a compra vira despesa REAL no mesmo dia, na pseudo-invoice

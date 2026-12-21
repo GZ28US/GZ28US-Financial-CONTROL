@@ -40,6 +40,9 @@ function itemSentence(it: PlanItem): string {
     default:
       if (it.transfer) return `O AUTO-LINK marca como TRANSFER na próxima rodada, pela regra ${rule}.`
       if (it.ignore) return `O AUTO-LINK ignora esta linha na próxima rodada, pela regra ${rule}.`
+      // POSTO, caixa da loja (BL 1.7.4): o destino é do veredito bomba × loja, não do rótulo da regra-porta.
+      if (it.station === 'CIGARETTE') return `Posto, caixa da loja (5541), valor da tabela de cigarro: o AUTO-LINK lança como despesa PESSOAL do Márcio${it.season?.season_code ? ' (season ' + it.season.season_code + ')' : ''} na próxima rodada. Se não é cigarro, case ou responda antes.`
+      if (it.station === 'TEAM_FOOD') return `Posto, caixa da loja (5541), valor fora da tabela de cigarro: o AUTO-LINK lança como comida do time (insumo TEAM) na próxima rodada. Se ela já está lançada, case antes.`
       if (it.adopt) return `O AUTO-LINK adota a conta agendada de ${dm(it.adopt.expense_date)} (${usd(it.adopt.amount)}) na próxima rodada, pela regra ${rule}.`
       return `O AUTO-LINK lança esta linha na próxima rodada pela regra ${rule}. Se ela já está lançada, case antes.`
   }
