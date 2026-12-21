@@ -103,7 +103,7 @@ const toKey = (x: unknown) => { const s = String(x || '').trim(); return !s ? ''
 export async function matchCrossBook(db: SupabaseClient, bankId: string, rawKeys: unknown[], note?: string | null, opts: { engine?: string | null; ledger?: Ledger } = {}) {
   const keys = [...new Set((rawKeys || []).map(toKey).filter(Boolean))]
   if (!bankId || !keys.length) throw new BrMatchError('bank_id/br_ids required', 400)
-  if (keys.length > 10) throw new BrMatchError('casamento entre livros pede de 1 a 10 linhas', 400)
+  if (keys.length > 40) throw new BrMatchError('casamento entre livros pede de 1 a 40 linhas', 400)
   const { data: line, error: lErr } = await db.from('bank_transactions').select('id, date, amount, name, merchant, pending, match_status, matched_table, matched_id').eq('id', bankId).maybeSingle()
   if (lErr) throw new BrMatchError('bank_transactions: ' + lErr.message, 500)
   if (!line) throw new BrMatchError('bank line not found', 404)
