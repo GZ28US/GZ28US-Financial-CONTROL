@@ -72,7 +72,7 @@ async function gmail(db: any, auth: any, op: string, p: URLSearchParams): Promis
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: auth.refresh_token, grant_type: 'refresh_token' }),
   })).json()
-  if (!tk?.access_token) return NextResponse.json({ error: 'gmail token refresh failed: ' + (tk?.error || '?') }, { status: 502 })
+  if (!tk?.access_token) return NextResponse.json({ error: 'gmail token refresh failed: ' + (tk?.error || '?') + (tk?.error_description ? ' — ' + String(tk.error_description).slice(0, 300) : '') }, { status: 502 })
   const GH = { Authorization: `Bearer ${tk.access_token}` }
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me'
   const hdr = (m: any, name: string) => (m.payload?.headers || []).find((h: any) => h.name.toLowerCase() === name.toLowerCase())?.value || null
