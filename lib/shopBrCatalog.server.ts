@@ -13,7 +13,7 @@ import { SHOP_BR_CARS, shopBrCar, partFitsCar, partYearsForCar, shopBrPrice, par
 
 // A foto sai pelo NOSSO endereço (/api/shop-br/img): o link cru do Parts DB é do site do fornecedor.
 const IMG = 'https://www.gz28us.com/ca/api/shop-br/img?id='
-const COLS = 'id, item, alias, shop_name_pt, part_number, category, image_url, is_kit, kit_items, weight_lbs, unit_price, tax, shipping, handling, extra, quantity, supplier_id, fitment, est_gain_hp, est_gain_by_car, shop_locked'
+const COLS = 'id, item, alias, shop_name_pt, part_number, category, image_url, is_kit, kit_items, weight_lbs, unit_price, tax, shipping, handling, extra, quantity, supplier_id, fitment, est_gain_hp, est_gain_by_car, shop_locked, shop_br_hidden'
 export type ShopBrItem = {
   id: string; name: string; part_number: string | null; category: string | null; image_url: string | null; is_kit: boolean
   price_brl: number | null; gain_hp: number | null; years: number[]; all_years: boolean
@@ -50,6 +50,7 @@ export async function shopBrCatalog(db: SupabaseClient, slug: string, opts: { in
   const supBy = new Map(sups.map(s => [s.id, s]))
   const items: ShopBrItem[] = []
   for (const p of parts) {
+    if (p.shop_br_hidden === true) continue   // fora da loja BR por decisão de quem cuida do mix (Parts & Packs, 21/12/2026)
     if (!partFitsCar(p.fitment, car)) continue
     const price = shopBrPrice(p as never, rate, nfPct)
     const sup = p.supplier_id ? supBy.get(String(p.supplier_id)) : undefined
