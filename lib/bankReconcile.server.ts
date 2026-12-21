@@ -795,7 +795,7 @@ export function classify(l: any): Classified {
  * (11 e 14/12) lançadas como combustível da frota — corrigidas à mão (data_fixes wawa-cigarro-nao-combustivel-2112).
  * Regra HUMANA (digitada no ⚙) continua mandando; PADRÃO e APRENDIDA obedecem ao veredito. */
 // TABELA DE PREÇO DO CIGARRO no caixa do posto, em US$ com imposto — mudou o preço, edite só esta linha.
-export const CIGARETTE_PRICES_USD: number[] = [16.98, 18.91, 19.11]
+export const CIGARETTE_PRICES_USD: number[] = [16.98, 18.91, 19.11, 48.10, 92.45, 103.73, 105.65]
 // De quem é o cigarro: o staff do Márcio De Maria (US.002). A SEASON nunca é fixa: é a dele que cobre a data da linha (cigaretteSeasonFor).
 export const CIGARETTE_STAFF_ID = '507d328d-7305-4834-b8db-53efb0923fc9'
 export const CIGARETTE_OWNER = 'Márcio'
