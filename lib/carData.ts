@@ -269,15 +269,20 @@ export const versionsByModelAndYear: Record<string, Record<number, string[]>> = 
 }
 
 export const specialEditions: Record<string, string[]> = {
-  '2010-CAMARO-SS 6.2': ['None', 'Synergy Green Edition', 'Transformers Edition', 'Indy Pace Car Edition'],
-  '2011-CAMARO-SS 6.2': ['None', 'Neiman Marcus Edition', 'Synergy Series'],
-  '2012-CAMARO-SS 6.2': ['None', '45th Anniversary', 'Transformers Edition', 'Honor and Valor Edition'],
+  // RS (RPO WRS) = pacote de aparência da 5ª geração (faróis HID com halo, lanternas RS), vendido sobre o SS
+  // 2010–2015 e combinável com o 1LE (2013–2015): «SS/RS» = versão 'SS 6.2' + edição 'RS'; «SS/RS 1LE» = versão
+  // 'SS 1LE 6.2' + edição 'RS'. Na 6ª geração (2016+) o RS só existiu nos LS/LT — o SS nunca teve, por isso não
+  // entra. 1SS/2SS (nível de equipamento) não é camada do catálogo: fica só 'SS 6.2'. (21/12/2026)
+  '2010-CAMARO-SS 6.2': ['None', 'RS', 'Synergy Green Edition', 'Transformers Edition', 'Indy Pace Car Edition'],
+  '2011-CAMARO-SS 6.2': ['None', 'RS', 'Neiman Marcus Edition', 'Synergy Series'],
+  '2012-CAMARO-SS 6.2': ['None', 'RS', '45th Anniversary', 'Transformers Edition', 'Honor and Valor Edition'],
   '2012-CAMARO-ZL1 6.2 SC': ['None', '45th Anniversary'],
-  '2013-CAMARO-SS 6.2': ['None', 'Dusk Edition', 'Hot Wheels Edition'],
-  '2013-CAMARO-SS 1LE 6.2': ['None', 'Hot Wheels Edition'],
-  '2014-CAMARO-SS 6.2': ['None', 'Spring Edition'],
-  '2015-CAMARO-SS 6.2': ['None', 'Green Flash Edition', 'Commemorative Edition'],
-  '2015-CAMARO-SS 1LE 6.2': ['None', 'Green Flash Edition'],
+  '2013-CAMARO-SS 6.2': ['None', 'RS', 'Dusk Edition', 'Hot Wheels Edition'],
+  '2013-CAMARO-SS 1LE 6.2': ['None', 'RS', 'Hot Wheels Edition'],
+  '2014-CAMARO-SS 6.2': ['None', 'RS', 'Spring Edition'],
+  '2014-CAMARO-SS 1LE 6.2': ['None', 'RS'],
+  '2015-CAMARO-SS 6.2': ['None', 'RS', 'Green Flash Edition', 'Commemorative Edition'],
+  '2015-CAMARO-SS 1LE 6.2': ['None', 'RS', 'Green Flash Edition'],
   // "Fifty" package for the Camaro's 50th anniversary (2017 only) — Nightfall Gray
   // with orange accents. It was an appearance package on 2SS, never sold on the 1LE.
   '2017-CAMARO-SS 6.2': ['None', '50th Anniversary'],
@@ -394,12 +399,12 @@ export const specialEditions: Record<string, string[]> = {
   '2020-MUSTANG-GT 5.0': ['None', 'California Special'],
   '2020-MUSTANG-Shelby GT350 5.2': ['None', 'Heritage Edition'],
   '2020-MUSTANG-Shelby GT350R 5.2': ['None', 'Heritage Edition'],
-  '2020-MUSTANG-Shelby GT500 5.2 SC': ['None', 'Carbon Fiber Track Pack'],
+  '2020-MUSTANG-Shelby GT500 5.2 SC': ['None', 'Handling Package', 'Carbon Fiber Track Pack'],
   '2021-MUSTANG-Mach 1 5.0': ['None', 'Handling Package'],
-  '2021-MUSTANG-Shelby GT500 5.2 SC': ['None', 'Carbon Fiber Track Pack'],
+  '2021-MUSTANG-Shelby GT500 5.2 SC': ['None', 'Handling Package', 'Carbon Fiber Track Pack'],
   '2022-MUSTANG-GT 5.0': ['None', 'California Special', 'Ice White Edition'],
   '2022-MUSTANG-Mach 1 5.0': ['None', 'Handling Package'],
-  '2022-MUSTANG-Shelby GT500 5.2 SC': ['None', 'Heritage Edition', 'Carbon Fiber Track Pack'],
+  '2022-MUSTANG-Shelby GT500 5.2 SC': ['None', 'Heritage Edition', 'Handling Package', 'Carbon Fiber Track Pack'],
   '2023-MUSTANG-GT 5.0': ['None', 'California Special'],
   '2023-MUSTANG-Mach 1 5.0': ['None', 'Handling Package'],
   '2024-MUSTANG-GT 5.0': ['None', 'California Special'],
@@ -1890,6 +1895,7 @@ const colorsByConfiguration: Record<string, string[]> = {
   '2015-CAMARO-SS 6.2-Green Flash Edition': ['Emerald Green'],
   '2015-CAMARO-SS 1LE 6.2-Green Flash Edition': ['Emerald Green'],
   '2015-CAMARO-SS 6.2-Commemorative Edition': ['Rally Yellow', 'Black'],
+  '2017-CAMARO-SS 6.2-50th Anniversary': ['Nightfall Gray'],
   '2024-CAMARO-LT1 6.2-Panther Collector Edition': ['Panther Matte Black'],
   '2024-CAMARO-SS 6.2-Panther Collector Edition': ['Panther Matte Black'],
   '2024-CAMARO-ZL1 6.2-Panther Collector Edition': ['Panther Matte Black'],
