@@ -101,8 +101,11 @@ export function transmissionOptionsFor(
     if (y >= 2020) return ['TR9080 (DCT8)']
     if (y >= 2015 && y <= 2019) return ['GM8L90 (Auto8)', 'TR6070 (Manual7)']
     if (y === 2014) return ['GM6L80 (Auto6)', 'TR6070 (Manual7)']
-    if (y >= 2008 && y <= 2013) return has('ZR1') ? ['TR6060 (Manual6)'] : ['GM6L80 (Auto6)', 'TR6060 (Manual6)']
-    if (y >= 2005 && y <= 2007) return ['GM6L80 (Auto6)', 'T56 (Manual6)']
+    // C6 (2005–2013): Z06 (LS7 7.0, 2006–2013) e ZR1 (LS9, 2009–2013) só saíram manuais —
+    // nunca houve automática em nenhum dos dois. O Z06 usou a T56 em 2006–2007 e a TR6060
+    // de 2008 em diante, junto com o resto da linha. Base e Grand Sport seguem com as duas.
+    if (y >= 2008 && y <= 2013) return has('ZR1') || has('Z06') ? ['TR6060 (Manual6)'] : ['GM6L80 (Auto6)', 'TR6060 (Manual6)']
+    if (y >= 2005 && y <= 2007) return has('Z06') ? ['T56 (Manual6)'] : ['GM6L80 (Auto6)', 'T56 (Manual6)']
     // C4 LT1 era: 4L60 (92-93) / 4L60E (94-96) auto or ZF 6-speed; ZR-1 manual only.
     if (y >= 1992 && y <= 1996) {
       if (has('ZR-1') || has('ZR1')) return ['ZF S6-40 (Manual6)']
@@ -176,6 +179,21 @@ export function transmissionOptionsFor(
   // TODAS as três carrocerias, então y >= 2018 separa 7G de 9G sem depender de como o
   // rótulo da versão estiver escrito.
   if (b === 'MERCEDES-BENZ' && m === 'S63 AMG') return y >= 2018 ? ['AMG SPEEDSHIFT MCT 9G (Auto9)'] : ['AMG SPEEDSHIFT MCT 7G (Auto7)']
+  // C63 AMG: automática em todas as gerações, nunca manual. O corte é por ANO, como na S63.
+  //   W204 (M156 6.2) 2008–2010  AMG SPEEDSHIFT PLUS 7G-TRONIC (conversor de torque)
+  //   W204 2011                  ano de virada: o facelift trouxe a MCT (embreagem úmida de
+  //                              partida) no meio de 2011 — carro 2011 pode ser um ou outro,
+  //                              então o ride ESCOLHE em vez de receber carimbo errado
+  //   W204 facelift 2012–2015    AMG SPEEDSHIFT MCT 7G
+  //   W205 (M177 4.0 TT) 2015–2018 a mesma MCT 7G; 2019 em diante (facelift) a MCT 9G
+  // Sem ano não dá para saber a fase: fica sem lista, como qualquer carro fora do catálogo.
+  if (b === 'MERCEDES-BENZ' && m.startsWith('C63')) {
+    if (y >= 2019) return ['AMG SPEEDSHIFT MCT 9G (Auto9)']
+    if (y >= 2012) return ['AMG SPEEDSHIFT MCT 7G (Auto7)']
+    if (y === 2011) return ['AMG SPEEDSHIFT PLUS 7G-TRONIC (Auto7)', 'AMG SPEEDSHIFT MCT 7G (Auto7)']
+    if (y >= 2008) return ['AMG SPEEDSHIFT PLUS 7G-TRONIC (Auto7)']
+    return []
+  }
 
   return []
 }

@@ -1636,6 +1636,15 @@ for (let y = 1995; y <= 1999; y++) {
   bodyStyles[`${y}-ECLIPSE-GS-T 2.0 Turbo`] = y >= 1996 ? ['Coupe', 'Spyder'] : ['Coupe']
   bodyStyles[`${y}-ECLIPSE-GSX 2.0 Turbo AWD`] = ['Coupe']
 }
+// LX da Chrysler (20/dez/2026). O Dodge Magnum (2005–2008) só existiu perua. O 300C LX
+// (2005–2010) saiu sedã e Touring — a perua de exportação, montada na Magna Steyr, com o
+// 5.7 e com o SRT8 6.1; o LD (2011 em diante) é só sedã.
+for (const [y, versions] of Object.entries(versionsByModelAndYear['MAGNUM'])) {
+  for (const v of versions) bodyStyles[`${y}-MAGNUM-${v}`] = ['Wagon']
+}
+for (const [y, versions] of Object.entries(versionsByModelAndYear['300C'])) {
+  for (const v of versions) bodyStyles[`${y}-300C-${v}`] = Number(y) <= 2010 ? ['Sedan', 'Wagon'] : ['Sedan']
+}
 // GTA Notchback: vidro traseiro fixo no lugar da tampa — opção de 1988 (718 carros; a
 // Pontiac cancelou em ago/1988, sobraram poucos 1989 que o catálogo não tem).
 bodyStyles['1988-FIREBIRD-Trans Am GTA 5.7 V8'] = ['Coupe', 'Notchback']
@@ -2136,6 +2145,12 @@ addCatalogCar('MOPAR', 'CHRYSLER', '300', '300S 5.7', yr(2011, 2023))
 addCatalogCar('MOPAR', 'CHRYSLER', '300', '300C 6.4', [2023])
 addCatalogCar('MOPAR', 'CHRYSLER', '300', 'SRT8 6.1', yr(2005, 2010))
 addCatalogCar('MOPAR', 'CHRYSLER', '300', 'SRT8 6.4', yr(2012, 2014))
+// O mesmo carro sob o modelo '300' (o nome que os packs usam): mesma regra de carroceria do
+// '300C' — LX 2005–2010 sedã e Touring (perua), LD 2011+ só sedã. Fica AQUI e não na seção
+// CARROCERIA porque estas versões só passam a existir com as chamadas acima.
+for (const [y, versions] of Object.entries(versionsByModelAndYear['300'])) {
+  for (const v of versions) bodyStyles[`${y}-300-${v}`] = Number(y) <= 2010 ? ['Sedan', 'Wagon'] : ['Sedan']
+}
 addCatalogCar('MOPAR', 'DODGE', 'DURANGO', 'R/T 5.7', yr(2011, 2024))
 addCatalogCar('MOPAR', 'DODGE', 'DURANGO', 'SRT 392 6.4', yr(2018, 2026))
 addCatalogCar('MOPAR', 'DODGE', 'DURANGO', 'SRT HellCat 6.2', [2021, 2023, 2024, 2025, 2026])
