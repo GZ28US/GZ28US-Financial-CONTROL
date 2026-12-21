@@ -1966,14 +1966,27 @@ const colorsByConfiguration: Record<string, string[]> = {
   '2018-S63 AMG-C217 4.0 TT V8 4MATIC+-Yellow Night Edition': ['designo Selenite Grey Magno', 'designo Night Black Magno'],
 }
 
+// ── Paletas dos carros de 21/dez/2026 (bloco «RIDES QUE FALTAVAM», no fim do arquivo) ──
+// Porsche 911 (992.1) ano-modelo 2024: a paleta de série + as «Special Colors» da Porsche
+// USA para o Turbo S e a linha GTS. Chalk é o nome americano do Crayon («branco giz»).
+const porsche992Colors2024 = ['White', 'Black', 'Guards Red', 'Racing Yellow', 'Carrara White Metallic', 'Jet Black Metallic', 'GT Silver Metallic', 'Agate Grey Metallic', 'Gentian Blue Metallic', 'Ice Grey Metallic', 'Chalk', 'Carmine Red', 'Shark Blue', 'Ruby Star Neo', 'Arctic Grey']
+// Ford GT 2005–2006: seis cores nos dois anos; Tungsten Grey só em 2006. O Heritage
+// (pintura Gulf, 2006) é pacote de pintura = edição especial, ainda fora do catálogo.
+const fordGtColorsByYear: Record<number, string[]> = {
+  2005: ['Centennial White', 'Mark II Black', 'Mark IV Red', 'Midnight Blue', 'Quick Silver', 'Speed Yellow'],
+  2006: ['Centennial White', 'Mark II Black', 'Mark IV Red', 'Midnight Blue', 'Quick Silver', 'Speed Yellow', 'Tungsten Grey'],
+}
+
 export function getAvailableColors(year: number, brand: string, model: string, version: string, specialEdition: string, bodyStyle?: string | null): string[] {
   const key = `${year}-${model}-${version}-${specialEdition}`
   if (colorsByConfiguration[key]) return colorsByConfiguration[key]
   if (bodyStyle && colorsByBodyStyle[`${year}-${model}-${version}-${bodyStyle}`]) return colorsByBodyStyle[`${year}-${model}-${version}-${bodyStyle}`]
   if (model === 'DEFENDER') return landRoverDefenderColors
   if (model === 'M5') return year >= 2011 ? bmwM5F10Colors : bmwM5E60Colors
+  if (model === 'M3' && year <= 2006) return []   // E46: sem paleta conferida — não herda a do G80
   if (model === 'M3') return specialEdition === 'CS' ? bmwM3CSColors : bmwM3G80Colors
   if (model === 'X6') return bmwX6G06Colors
+  if (model === '911' && year >= 2019) return year === 2024 ? porsche992Colors2024 : []   // 992: só o 2024 tem paleta
   if (model === '911') return porsche997TurboColors
   // Paleta única para a geração W222 inteira: a lista de fábrica mexeu ao longo dos anos
   // (Palladium Silver e Verde Brook somem depois de 2016, Dune Silver e os designo
@@ -2017,6 +2030,8 @@ export function getAvailableColors(year: number, brand: string, model: string, v
   if (brand === 'RAM') return ramColors
   if (model === 'F150' && year <= 2004) return svtLightningColors
   if (model === 'BRONCO') return broncoRaptorColors
+  if (model === 'GT' && brand === 'FORD') return fordGtColorsByYear[year] || []
+  if (model === 'HURACAN') return []   // STO: sem paleta conferida — não cai na paleta Mopar
   if (brand === 'FORD') return fordColors
   return moparColors
 }
@@ -2193,4 +2208,31 @@ addCatalogCar('FORD', 'FORD', 'EXPEDITION', '5.4L 3V V8', yr(2008, 2014))
 addCatalogCar('FORD', 'LINCOLN', 'NAVIGATOR', '5.4L 3V V8', yr(2008, 2014))
 addCatalogCar('FORD', 'FORD', 'MUSTANG', 'Shelby GT350 5.2', yr(2015, 2020))
 addCatalogCar('FORD', 'FORD', 'MUSTANG', 'Shelby GT500 5.4 SC', yr(2007, 2012))
+years.sort((a, b) => a - b)
+
+// ── RIDES QUE FALTAVAM NO CATÁLOGO (21/dez/2026) ────────────────────────────────────
+// Carros de cliente que já tinham compra provada e nenhuma entrada aqui. Só entra o que
+// o documento prova — ano-modelo incluído; o resto da linha de cada carro fica para
+// quando um ride pedir. Tudo ACRESCENTA (push), nada sobrescreve o que os blocos de cima
+// montaram: 2006 já tem o M5 E60 na BMW, 2005–2006 já têm Mustang/F150 na Ford.
+//   Porsche 911 (992.1) 2024   Turbo S 3.8 TT H6 (640 hp, só PDK) — Coupe e Cabriolet;
+//                              Carrera 4 GTS 3.0 TT H6 (473 hp) — Coupe, Cabriolet e
+//                              Targa (o «Targa 4 GTS» é a carroceria Targa deste trim).
+//   Lamborghini Huracán STO    5.2 V10 aspirado, 631 hp, tração traseira, só cupê —
+//                              anos-modelo 2021–2024.
+//   BMW M3 E46 2001–2006       S54 3.2 I6, 333 hp (EUA) — Coupe e Convertible.
+//   Ford GT 2005–2006          5.4 V8 supercharged, 550 hp, só cupê, só manual (Ricardo).
+// Cores: 911 2024 e Ford GT têm paleta (acima, junto do getAvailableColors); Huracán STO
+// e M3 E46 ficam SEM lista de propósito — a paleta por ano não está conferida.
+// Câmbios em lib/transmissions.ts.
+addCatalogCar('PORSCHE', 'PORSCHE', '911', 'Turbo S 3.8 TT H6', [2024])
+addCatalogCar('PORSCHE', 'PORSCHE', '911', 'Carrera 4 GTS 3.0 TT H6', [2024])
+addCatalogCar('LAMBORGHINI', 'LAMBORGHINI', 'HURACAN', 'STO 5.2 V10', yr(2021, 2024))
+addCatalogCar('BMW', 'BMW', 'M3', 'E46 3.2 I6', yr(2001, 2006))
+addCatalogCar('FORD', 'FORD', 'GT', '5.4 V8 SC', [2005, 2006])
+bodyStyles['2024-911-Turbo S 3.8 TT H6'] = ['Coupe', 'Cabriolet']
+bodyStyles['2024-911-Carrera 4 GTS 3.0 TT H6'] = ['Coupe', 'Cabriolet', 'Targa']
+for (let y = 2021; y <= 2024; y++) bodyStyles[`${y}-HURACAN-STO 5.2 V10`] = ['Coupe']
+for (let y = 2001; y <= 2006; y++) bodyStyles[`${y}-M3-E46 3.2 I6`] = ['Coupe', 'Convertible']
+for (const y of [2005, 2006]) bodyStyles[`${y}-GT-5.4 V8 SC`] = ['Coupe']
 years.sort((a, b) => a - b)

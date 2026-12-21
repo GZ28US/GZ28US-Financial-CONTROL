@@ -169,6 +169,15 @@ export function transmissionOptionsFor(
   // M Steptronic (8HP75); the M50i/M60i the standard 8HP76.
   if (b === 'BMW' && m === 'X6' && y >= 2020) return has(' M ') || v.startsWith('M ') || has('M COMPETITION') ? ['ZF8HP75 (Auto8)'] : ['ZF8HP76 (Auto8)']
   if (b === 'PORSCHE' && m === '911' && has('TURBO') && y >= 2006 && y <= 2009) return ['G97 (Manual6)', 'Tiptronic S (Auto5)']
+  // 992 (21/dez/2026): o Turbo S só saiu com a PDK de 8; a linha GTS teve PDK de 8 ou manual de 7.
+  if (b === 'PORSCHE' && m === '911' && y >= 2019 && has('TURBO S')) return ['PDK (DCT8)']
+  if (b === 'PORSCHE' && m === '911' && y >= 2019 && has('GTS')) return ['PDK (DCT8)', 'Manual7']
+  // Huracán: LDF (Lamborghini Doppia Frizione) de 7, a única caixa da linha.
+  if (b === 'LAMBORGHINI' && m === 'HURACAN') return ['LDF (DCT7)']
+  // M3 E46: Getrag manual de 6 em toda a linha; a SMG II (a mesma caixa, robotizada) a partir do ano-modelo 2002.
+  if (b === 'BMW' && m === 'M3' && y >= 2001 && y <= 2006) return y >= 2002 ? ['Getrag (Manual6)', 'SMG II (SMG6)'] : ['Getrag (Manual6)']
+  // Ford GT 2005–2006: transaxle Ricardo manual de 6 — nunca houve automática.
+  if (b === 'FORD' && m === 'GT' && y >= 2005 && y <= 2006) return ['Ricardo (Manual6)']
   if (b === 'LAND ROVER' && m === 'DEFENDER') return y >= 2012 ? ['MT82 (Manual6)'] : ['R380 (Manual5)']
   if (b === 'MITSUBISHI' && m === 'ECLIPSE') return ['F5M33 (Manual5)', 'INVECS-II (Auto4)']
   if (b === 'MERCEDES-BENZ' && m === '300 SEL') return ['W3A 040 K4A 050 (Auto4)']
