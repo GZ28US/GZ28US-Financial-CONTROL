@@ -35,6 +35,7 @@ type Ride = {
   title_scope: string | null
   admission_mileage: number | null
   exported: boolean | null
+  show_on_site?: boolean | null
   title_transferred: boolean | null
   insurance_company: string | null
   insurance_policy: string | null
@@ -414,7 +415,7 @@ export default function ViewRidePage() {
       {/* Standard: title + action buttons on the top line, filters/badges below. */}
       <div className="mb-8">
         <div className="flex items-center justify-between gap-4 flex-wrap mb-3">
-          <h1 className="text-4xl font-bold">{ride.project_code}{(ride as any).pinned ? ' 📌' : ''}{ride.project_name ? ` — ${ride.project_name}` : ''}</h1>
+          <h1 className="text-4xl font-bold">{ride.project_code}{(ride as any).pinned ? ' 📌' : ''}{ride.project_name ? ` — ${ride.project_name}` : ''}{ride.show_on_site && /^US\.\d{3,4}$/i.test((ride.project_code || '').trim()) && <span title="Shows on the public performance page of gz28br.com. No owner, no money. Change it in EDIT." className="ml-3 align-middle px-3 py-1 rounded-full text-sm font-bold bg-emerald-900 text-emerald-300">ON SITE</span>}</h1>
           <div className="flex gap-3 flex-wrap justify-end">
             {/* Pedir foto ao "cliente" de um carro NOSSO não faz sentido: o
                 cliente seria a própria LLC. Some junto com a seção CLIENT. */}

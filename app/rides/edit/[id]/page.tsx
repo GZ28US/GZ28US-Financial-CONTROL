@@ -81,6 +81,9 @@ export default function EditRidePage() {
   // EXPORTED = embarcou, fim do ciclo. Num GZ28 EXPORT o carro sai do nome
   // da GZ28US e vira ride da GZ28BR; o custo do job sai do WIP do Balanço.
   const [exported, setExported] = useState(false)
+  // SHOW ON SITE (21/12/2026): o carro aparece na página pública de performance do gz28br.com.
+  // Mora SÓ em rides.show_on_site (default false). O site nunca mostra dono nem dinheiro.
+  const [showOnSite, setShowOnSite] = useState(false)
   // SOLD (09/12/2026): carro DA CASA vendido ou entregue em troca. Sai da frota ativa; a história fica (lei: nada se apaga).
   const [soldAt, setSoldAt] = useState('')
   const [soldTo, setSoldTo] = useState('')
@@ -138,6 +141,7 @@ export default function EditRidePage() {
     setTitleScope(r.title_scope || '')
     setAdmissionMileage(r.admission_mileage != null ? String(r.admission_mileage) : '')
     setExported(!!r.exported)
+    setShowOnSite(!!r.show_on_site)
     setSoldAt(r.sold_at || '')
     setSoldTo(r.sold_to || '')
     setTitleTransferred(!!r.title_transferred)
@@ -353,6 +357,7 @@ export default function EditRidePage() {
       title_notes: titleNotes || null,
       admission_mileage: admissionMileage !== '' ? (parseFloat(admissionMileage) || 0) : null,
       exported,
+      show_on_site: showOnSite,
       sold_at: (titleScope === 'OWN' || titleScope === 'TOOL') && soldAt ? soldAt : null,
       sold_to: (titleScope === 'OWN' || titleScope === 'TOOL') && soldAt ? (soldTo.trim() || null) : null,
     }).eq('id', rideId)
@@ -657,6 +662,17 @@ export default function EditRidePage() {
           {photoUrl && (
             <button onClick={() => setPhotoUrl('')} className="ml-3 text-red-400 hover:text-red-300 font-bold text-lg">REMOVE</button>
           )}
+        </div>
+
+        <div>
+          <label className="block mb-2 text-lg font-bold">PUBLIC SITE</label>
+          <label className="flex items-center gap-3 text-lg font-bold cursor-pointer">
+            <input type="checkbox" checked={showOnSite} onChange={(e) => setShowOnSite(e.target.checked)} className="w-6 h-6" />
+            Show on site
+            <span className={`px-3 py-1 rounded-full text-sm font-bold ${showOnSite ? 'bg-emerald-900 text-emerald-300' : 'bg-gray-700 text-gray-300'}`}>{showOnSite ? 'ON' : 'OFF'}</span>
+          </label>
+          <p className="mt-1 text-sm text-gray-500">Shows on the public performance page of gz28br.com. No owner, no money.</p>
+          {!/^US\.\d{3,4}$/i.test(projectCode.trim()) && <p className="mt-1 text-sm text-amber-400 font-bold">The site only reads US.xxx rides from this app: for this code the switch has no effect.</p>}
         </div>
 
         <div>
