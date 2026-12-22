@@ -100,6 +100,25 @@ const SPEED_KEY: Record<TrackMode, keyof Run | null> = { QUARTER: 'v402m_kmh', E
 const HEAD_LABEL: Record<TrackMode, string> = { QUARTER: '1/4 ET', EIGHTH: '1/8 ET', HALF: '1/2 ET', M600: '600 M ET', M1000: '1000 M ET', ROLL: '100-200' }
 const headline = (mode: TrackMode, r: Run): number | null => n(r[HEAD_KEY[mode]])
 const speedOf = (mode: TrackMode, r: Run): number | null => { const k = SPEED_KEY[mode]; return k ? n(r[k]) : null }
+// BEST BY FINAL SPEED (Márcio, 21/12/2026): the 1/2 MILE and the 600 M («Top Speed 600») are ranked by TRAP SPEED — the
+// best pass is the one with the HIGHEST FINAL SPEED, not the lowest time. 1/8, 1/4, 1000 M and 100-200 stay lowest time.
+//   · a pass WITH a final speed always beats a pass that only has a time (a time alone cannot be ranked by speed);
+//   · same speed → the lower time wins; still tied → the earlier pass keeps it;
+//   · when NO pass on the tab has a speed, the tab falls back to the lowest time (the old rule).
+// Every row on the tab is compared by the figures of THIS distance, a split of a longer pass included (as before).
+const SPEED_RANKED: Record<TrackMode, boolean> = { QUARTER: false, EIGHTH: false, HALF: true, M600: true, M1000: false, ROLL: false }
+const rankSpeed = (mode: TrackMode, r: Run): number | null => { const v = SPEED_RANKED[mode] ? speedOf(mode, r) : null; return v != null && v > 0 ? v : null }
+// true = pass a is BETTER than pass b on this tab (strict: a tie keeps b, the earlier one).
+const beats = (mode: TrackMode, a: Run, b: Run): boolean => {
+  const sa = rankSpeed(mode, a), sb = rankSpeed(mode, b)
+  if (sa != null || sb != null) {
+    if (sa == null) return false
+    if (sb == null) return true
+    if (sa !== sb) return sa > sb
+  }
+  const ta = headline(mode, a), tb = headline(mode, b)
+  return ta != null && (tb == null || ta < tb)
+}
 // The drag distances, shortest → longest (metres · mode · short name). A pass's FINISH is the longest one it has a
 // time for; on the tab of a shorter distance the same row is an intermediate split of that pass.
 const DRAG_MARKS: Array<[number, TrackMode, string]> = [[201, 'EIGHTH', '1/8'], [402, 'QUARTER', '1/4'], [603, 'M600', '600 m'], [804, 'HALF', '1/2'], [1000, 'M1000', '1000 m']]
@@ -294,12 +313,8 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
   const nonBase = ordered.filter((r) => !isBase(r) && counts(r))
   const latest = nonBase[nonBase.length - 1] ?? null
   const reference = runs.find((r) => isBase(r) && counts(r)) ?? (nonBase.length > 1 ? nonBase[0] : null)
-  const best = nonBase.reduce<Run | null>((b, r) => {
-    const v = headline(mode, r)
-    if (v == null) return b
-    const bv = b ? headline(mode, b) : null
-    return bv == null || v < bv ? r : b
-  }, null)
+  // Best = lowest time; on 1/2 MILE and 600 M = highest final speed (see beats / SPEED_RANKED).
+  const best = nonBase.reduce<Run | null>((b, r) => (headline(mode, r) == null ? b : !b || beats(mode, r, b) ? r : b), null)
 
   function sheetTitle(): string {
     const carName = [car?.year, car?.brand, car?.model, car?.version].filter(Boolean).join(' ')
@@ -668,13 +683,21 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
         const b64: string = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.onerror = reject; r.readAsDataURL(blob) })
         await fetch(`${BASE_PATH}/api/ride-folder`, { method: 'POST', headers: await sessionHeaders(), body: JSON.stringify({ action: 'upload', zone: DIALECT, code: rideCode, name: rideName, filename, subfolder: 'Performance', contentBase64: b64 }) })
       } catch { /* non-fatal */ }
-      const head = cols.find((c) => c.label === HEAD_LABEL[mode]) ?? cols.find((c) => c.better === 'lower')!
+      const etHead = cols.find((c) => c.label === HEAD_LABEL[mode]) ?? cols.find((c) => c.better === 'lower')!
+      // 1/2 MILE · 600 M: the mark is the FINAL SPEED — BEST and FROM … TO read in speed (gain = speed increase). When the
+      // best has no speed, or the reference / latest pass lacks it, that line falls back to the time, as on the other tabs.
+      const spHead = SPEED_RANKED[mode] ? cols.find((c) => c.label === `${HEAD_LABEL[mode].replace(/ ET$/, '')} ${SPD}`) ?? null : null
+      const bestSpeed = best ? rankSpeed(mode, best) : null
+      const head = spHead && reference && latest && rankSpeed(mode, reference) != null && rankSpeed(mode, latest) != null ? spHead : etHead
+      const gainUnit = head === spHead ? SPD.toLowerCase() : 's'
       const lines = [
         `🏁 *GZ28${DIALECT} · ${title} RECEIPT:*`,
         sheetTitle() ? `*${sheetTitle()}*` : null,
-        best ? `BEST: *${head.fmt(headline(mode, best))} s*${mode !== 'ROLL' ? (() => { const v = speedOf(mode, best); return v != null ? ` @ ${f1(spd(v))} ${SPD.toLowerCase()}` : '' })() : ''}${best.run_date ? ` (${fmtDate(best.run_date)})` : ''}` : null,
+        best && bestSpeed != null
+          ? `BEST: *${f1(spd(bestSpeed))} ${SPD.toLowerCase()}* in ${etHead.fmt(headline(mode, best))} s${best.run_date ? ` (${fmtDate(best.run_date)})` : ''}`
+          : best ? `BEST: *${etHead.fmt(headline(mode, best))} s*${mode !== 'ROLL' ? (() => { const v = speedOf(mode, best); return v != null ? ` @ ${f1(spd(v))} ${SPD.toLowerCase()}` : '' })() : ''}${best.run_date ? ` (${fmtDate(best.run_date)})` : ''}` : null,
         reference && latest && reference !== latest
-          ? `${head.label}: FROM ${head.fmt(head.get(reference))} TO *${head.fmt(head.get(latest))}* - GAIN: *${(() => { const g = gainOf(head, latest, reference); return g == null ? '—' : (g > 0 ? '+' : '') + head.fmt(g) + ' s' })()}*`
+          ? `${head.label}: FROM ${head.fmt(head.get(reference))} TO *${head.fmt(head.get(latest))}* - GAIN: *${(() => { const g = gainOf(head, latest, reference); return g == null ? '—' : (g > 0 ? '+' : '') + head.fmt(g) + ' ' + gainUnit })()}*`
           : null,
       ].filter(Boolean).join('\n') + '\n\nSent by GZ28 Control App'
       if (!(await sendWa({ toGroupName: reportGroup, body: lines, documentUrl: url, filename }))) return
@@ -824,7 +847,7 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
                   <tr key={r.id} className={`border-b border-gray-800 align-top ${isBase(r) ? 'bg-gray-800/40' : r === best ? 'bg-green-900/40' : ''} ${counts(r) ? '' : 'text-gray-500'}`}>
                     {/* HIGHLIGHT of the best pass (Márcio, 21/12/2026): the 🏆 row also gets a green tint + a left accent bar. */}
                     <td className={`py-3 pr-4 font-bold ${isBase(r) ? 'text-amber-300' : ''} ${r === best ? 'shadow-[inset_4px_0_0_0_#4ade80] pl-3' : ''}`}>
-                      {r.pack || '—'}{r === best ? <span className="ml-2 text-xs font-normal text-green-400">🏆 best</span> : null}
+                      {r.pack || '—'}{r === best ? <span className="ml-2 text-xs font-normal text-green-400">🏆 best{rankSpeed(mode, r) != null ? ' · top speed' : ''}</span> : null}
                       {mode !== 'ROLL' && (hasEvent(r) || ((mode === 'HALF' || mode === 'M600' || mode === 'M1000') && (r.category || r.driver || r.lane))) ? (
                         <div className="text-xs font-normal text-gray-400 mt-1">
                           {[r.position != null ? `P${r.position}` : null, r.event_name, r.category, r.car_number ? `car #${r.car_number}` : null, r.lane ? `lane ${r.lane}` : null, r.driver].filter(Boolean).join(' · ')}
