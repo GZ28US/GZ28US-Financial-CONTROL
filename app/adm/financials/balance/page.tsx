@@ -11,8 +11,12 @@
 //     «Related-party loans – <membro>», «Partner pay payable – <membro>», «Due to/from GZ28BR» e «Due to/from GZ28LEGACY» separados.
 //   · «Capital» SÓ de capital_events. «Loans & financing» só terceiros (financing sem partner_code). A folha vencida do sócio sai de
 //     «Accounts payable» (unpaidTotals.partnerPay) — nada é somado duas vezes.
-//   · Depósito de garantia (Space ORL, 26.000) → «Deposits»; obra da Ovation (157.450,78) → «Leasehold improvements» (sem tabela de
-//     contrato de locação ainda: a amortização fica marcada TODO na tela). Os dois saem de «Equipment».
+//   · Depósito de garantia (Space ORL, 26.000) → «Deposits»; obra da Ovation → «Leasehold improvements». Os dois saem de «Equipment».
+//     O valor da obra é o que foi PAGO: 203.355,99 (18 pagamentos de 2025, C2B) + 4.456,00 (nº 19, A/C, pago pela LLC em 31/03/2026).
+//     O 157.450,78 antigo era o valor de CONTRATO da planilha de 16/10/2025, não a soma dos pagamentos.
+// 21/12/2026 — AMORTIZAÇÃO DA BENFEITORIA (prontidão do valuation): linear, por dia, da entrada em serviço (Certificate of Occupancy,
+//   04/03/2026) até o fim do lease (28/02/2030, sem renovação; a obra fica para o locador). A tela mostra bruto, amortização acumulada
+//   e líquido; só o líquido entra no ativo — o patrimônio (residual) desce junto. Régua única: lib/finCore.ts leaseholdAmortization.
 //   · Motor fora do ar → as linhas mostram «?», ficam FORA dos totais e o selo fica vermelho (NOT TRUSTED). Nunca um número velho.
 // 21/12/2026 — ADIANTAMENTO DE CLIENTE (prontidão do valuation): invoice de cliente ainda ABERTA (etapa ≠ DONE/LOST) não entregou o
 //   trabalho — tudo o que ela já recebeu (incomes com paid_at) é PASSIVO, «Customer advances (open invoices)», e não patrimônio.
@@ -23,18 +27,21 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, expLine, unpaidTotals, isCarLine, fleetDepreciation, CAP_FLOOR, FinData } from '@/lib/financials'
+import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, expLine, unpaidTotals, isCarLine, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf } from '@/lib/invoiceStage'
 import type { CcPayload } from '@/lib/contaCorrente'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
+// data de calendário YYYY-MM-DD → MM/DD/YYYY (app US), sem passar por Date (nada de fuso no meio)
+const mdy = (s: string) => `${s.slice(5, 7)}/${s.slice(8, 10)}/${s.slice(0, 4)}`
 
-// Os dois ativos da locação do galpão (Space ORL / Ovation), pagos pela C2B — por id: a tabela assets não tem natureza para depósito
+// A caução da locação do galpão (Space ORL), paga pela C2B — por id: a tabela assets não tem natureza para depósito
 // nem benfeitoria (CHECK category = FLEET/MACHINERY/ELECTRONICS/GOODS). TODO: campo de natureza do ativo + tabela de contrato de locação.
+// As linhas da obra (LEASEHOLD_ASSET_IDS) e o prazo do lease moram em lib/finCore.ts, junto da régua da amortização.
 const DEPOSIT_ASSET_IDS = new Set(['2ed7833d-6645-488c-9474-e8b53d595760'])
-const LEASEHOLD_ASSET_IDS = new Set(['5f8652eb-9a71-4a03-91b8-f6a51a975b6b'])
+// (LEASEHOLD_ASSET_IDS: lib/finCore.ts)
 const MEMBER_NAME: Record<string, string> = { C2B: 'C2B Agency LLC', DEMA: 'Dema', BETO: 'Beto', CHEFE: 'Heraldo (Chefe)' }
 
 type CcSignal = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ok'; data: CcPayload }
@@ -117,7 +124,9 @@ export default function BalancePage() {
     const stockPurch = d.inventory.filter(s => s.source_type === 'PURCHASED').reduce((s, r) => s + stockLine(r), 0)
     const stockDon = d.inventory.filter(s => s.source_type === 'DONATED').reduce((s, r) => s + stockLine(r), 0)
     const deposits = d.goods.filter(g => DEPOSIT_ASSET_IDS.has(g.id)).reduce((s, g) => s + qtyLine(g), 0)
-    const leasehold = d.goods.filter(g => LEASEHOLD_ASSET_IDS.has(g.id)).reduce((s, g) => s + qtyLine(g), 0)
+    // Benfeitoria: bruto − amortização acumulada até hoje (Orlando). Só o LÍQUIDO entra no ativo.
+    const lh = leaseholdAmortization(d)
+    const leasehold = lh.net
     const equip = d.goods.filter(g => !DEPOSIT_ASSET_IDS.has(g.id) && !LEASEHOLD_ASSET_IDS.has(g.id) && qtyLine(g) >= CAP_FLOOR).reduce((s, g) => s + qtyLine(g), 0)
       + d.goodExpenses.filter(g => (parseFloat(g.amount) || 0) >= CAP_FLOOR).reduce((s, g) => s + (parseFloat(g.amount) || 0), 0)
     const unpaid = unpaidTotals(d)
@@ -158,7 +167,7 @@ export default function BalancePage() {
     const totalLiab = unpaid.total + advances + openAdvances + flPayable + Math.max(thirdLoans, 0) + ccLiab
     // Residual = ativo − passivo − capital. É o resultado acumulado MAIS o que ainda não foi lançado.
     const residual = lt && ok ? totalAssets - totalLiab - (capital || 0) : null
-    return { ar, advances, openAdvances, openAdvN, wip, wipCars, fleetOwn, fleetTool, depOwn, depTool, donorCost, flPayable, historyN, stockPurch, stockDon, equip, deposits, leasehold, unpaid, lt, thirdLoans, ccLines, seal, capital, totalAssets, totalLiab, residual }
+    return { ar, advances, openAdvances, openAdvN, wip, wipCars, fleetOwn, fleetTool, depOwn, depTool, donorCost, flPayable, historyN, stockPurch, stockDon, equip, deposits, leasehold, lh, unpaid, lt, thirdLoans, ccLines, seal, capital, totalAssets, totalLiab, residual }
   }, [d, cc])
 
   const ccNote = cc.state === 'ok' ? `current accounts from the single engine (/api/conta-corrente) · generated ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'short' }).format(new Date(cc.data.generatedAt))} ET`
@@ -189,7 +198,9 @@ export default function BalancePage() {
             { cells: ['Parts inventory', usd(m.stockPurch)] },
             { cells: ['Donated inventory', usd(m.stockDon)] },
             { cells: ['Deposits', usd(m.deposits)] },
-            { cells: ['Leasehold improvements (amortization TODO — no lease term recorded)', usd(m.leasehold)] },
+            { cells: ['Leasehold improvements — cost', usd(m.lh.gross)] },
+            { cells: ['  less accumulated amortization', usd(-m.lh.accum)] },
+            { cells: ['Leasehold improvements — net', usd(m.leasehold)] },
             { cells: ['Equipment', usd(m.equip)] },
             { cells: ['Service vehicles (TOOL)', usd(m.fleetTool)] },
             { cells: ['Marketing & development fleet (OWN)', usd(m.fleetOwn)] },
@@ -219,6 +230,7 @@ export default function BalancePage() {
         'Partner payments never become capital by themselves: what a member paid or lent is a current account or a loan, one line per member and nature.',
         'C2B Agency LLC is a related party, not an LLC member: everything it paid and lent is GZ28US debt to C2B.',
         'Customer cars (USA/EXPORT/CLIENT) are never LLC assets, even titled in our name; OWN/TOOL are ours and capitalize.',
+        `Leasehold improvements: warehouse build-out at cost, amortized straight-line by day from the in-service date (Certificate of Occupancy, ${mdy(m.lh.inService)}) to the end of the lease (${mdy(m.lh.leaseEnd)}; no renewal option, improvements revert to the landlord). About ${usd(m.lh.monthly)} per month; position as of ${mdy(m.lh.asOf)}.`,
         'Customer advances (open invoices): everything already received on customer invoices not yet concluded (stage other than DONE/LOST) is a liability until the job is concluded; its counterpart in assets is Work in progress, at cost.',
         'Accounts payable includes lines without payment_date that may simply be unfilled.',
         ccNote + '.',
@@ -232,11 +244,11 @@ export default function BalancePage() {
   const Chip = ({ kind, label }: { kind: 'ok' | 'gap' | 'dec'; label: string }) => (
     <span className={`px-2 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${kind === 'ok' ? 'bg-emerald-950 text-emerald-400' : kind === 'gap' ? 'bg-red-950 text-red-400' : 'bg-amber-950 text-amber-300'}`}>{label}</span>
   )
-  const Row = ({ label, value, chip, note, total, href }: { label: string; value: number | null; chip?: React.ReactNode; note?: string; total?: boolean; href?: string }) => (
+  const Row = ({ label, value, chip, note, total, href, muted }: { label: string; value: number | null; chip?: React.ReactNode; note?: string; total?: boolean; href?: string; muted?: boolean }) => (
     <div className={`px-4 py-2.5 flex justify-between items-baseline gap-3 border-t border-gray-800 ${total ? 'bg-gray-900 font-bold' : ''}`}>
       <span className={`flex items-baseline gap-2 flex-wrap ${total ? '' : 'text-gray-300'}`}>{href ? <a href={BASE_PATH + href} className="hover:underline">{label}</a> : label}{chip}
         {note && <span className="block w-full text-xs text-gray-600">{note}</span>}</span>
-      <span className={`tabular-nums whitespace-nowrap ${value === null ? 'text-red-400' : ''} ${total ? 'text-lg' : ''}`}>{value === null ? '?' : usd(value)}</span>
+      <span className={`tabular-nums whitespace-nowrap ${value === null ? 'text-red-400' : muted ? 'text-gray-500' : ''} ${total ? 'text-lg' : ''}`}>{value === null ? '?' : usd(value)}</span>
     </div>
   )
   const ccChip = <Chip kind={m.seal === 'TRUSTED' ? 'ok' : 'gap'} label={cc.state === 'loading' ? 'READING' : m.seal === 'TRUSTED' ? 'TRUSTED' : 'NOT TRUSTED'} />
@@ -306,7 +318,9 @@ export default function BalancePage() {
           <Row label="Parts inventory" value={m.stockPurch} chip={<Chip kind="ok" label="LIVE" />} />
           <Row label="Donated inventory" value={m.stockDon} chip={<Chip kind="dec" label="D6" />} note="value credited to the donor job" />
           <Row label="Deposits" value={m.deposits} chip={<Chip kind="ok" label="LIVE" />} note="security deposit — Space ORL lease (paid by C2B, owed to C2B)" />
-          <Row label="Leasehold improvements" value={m.leasehold} chip={<Chip kind="gap" label="TODO" />} note="Ovation build-out (paid by C2B) — amortization over the lease term is TODO: no lease term recorded in the app" />
+          <Row label="Leasehold improvements — cost" value={m.lh.gross} chip={<Chip kind="ok" label="LIVE" />} note={`Ovation build-out, what was paid: ${m.lh.lines.map(l => usd(l.gross)).join(' + ')} (2025 payments by C2B; the last one, A/C, by the LLC on 03/31/2026) — not added to the total, the net line below is`} muted />
+          <Row label="less accumulated amortization" value={-m.lh.accum} chip={<Chip kind="ok" label="STRAIGHT-LINE" />} note={`by day, from the Certificate of Occupancy (${mdy(m.lh.inService)}) to the end of the lease (${mdy(m.lh.leaseEnd)}, no renewal, improvements revert to the landlord) · about ${usd(m.lh.monthly)} per month · as of ${mdy(m.lh.asOf)}`} muted />
+          <Row label="Leasehold improvements — net" value={m.leasehold} chip={<Chip kind="ok" label="LIVE" />} note="cost − accumulated amortization; this is the number inside TOTAL ASSETS" />
           <Row label="Equipment" value={m.equip} chip={<Chip kind="dec" label="D8" />} note={`GOODS ≥ $${CAP_FLOOR.toLocaleString()}, without deposit and leasehold · no depreciation yet (G4)`} />
           <Row label="Service vehicles (TOOL)" value={m.fleetTool} chip={<Chip kind="ok" label="TOOL" />} note={m.depTool > 0 ? `net of depreciation ${usd(m.depTool)}` : 'all invested in TOOL rides'} />
           <Row label="Marketing & development fleet (OWN)" value={m.fleetOwn} chip={<Chip kind="ok" label="OWN" />} note={m.depOwn > 0 ? `net of depreciation ${usd(m.depOwn)}` : 'all invested in OWN rides'} />

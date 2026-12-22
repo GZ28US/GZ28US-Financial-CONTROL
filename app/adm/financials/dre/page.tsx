@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, fleetSales, partOutSales, todayNY, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
+import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, leaseholdAmortization, fleetSales, partOutSales, todayNY, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf, isWip } from '@/lib/invoiceStage'
@@ -128,6 +128,9 @@ export default function DrePage() {
   // da oficina nas duas visões. COMPLETO = como sempre foi.
   // G4: depreciação viva da frota (null até a migration rodar).
   const dep = useMemo(() => (d ? fleetDepreciation(d) : null), [d])
+  // BENFEITORIA DO GALPÃO (21/12/2026): amortização linear acumulada até hoje, do Certificate of Occupancy (04/03/2026) ao fim do
+  // lease (28/02/2030). Mesma régua do Balanço (lib/finCore leaseholdAmortization) — o que desce do ativo lá é a despesa daqui.
+  const lhAm = useMemo(() => (d ? leaseholdAmortization(d) : null), [d])
   // VENDA DE CARRO DA FROTA (09/12/2026): o que entrou pela venda − o valor de livro. lib/financials fleetSales.
   const sales = useMemo(() => (d ? fleetSales(d) : []), [d])
   const saleGain = sales.reduce((s, x) => s + x.gain, 0)
@@ -149,9 +152,9 @@ export default function DrePage() {
     const liquida = brutaTotal - discount - flTax
     const lucroBruto = liquida - cost - m.bucket   // compras a atribuir descontam aqui (ebitda/resultado seguem)
     const ebitda = lucroBruto - m.opex
-    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) + saleGain + partOut.total
+    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) - (lhAm?.accum || 0) + saleGain + partOut.total
     return { parts, flTax, discount, cost, brutaTotal, liquida, lucroBruto, ebitda, resultado, margemPct: liquida ? (lucroBruto / liquida * 100).toFixed(1) + '%' : '—' }
-  }, [m, scope, dep, saleGain, partOut])
+  }, [m, scope, dep, lhAm, saleGain, partOut])
 
   // DRILL (João, 26/ago): o que compõe cada linha, com valor por somador.
   const comp = useMemo((): Record<string, { label: string; amount: number; href?: string }[]> => {
@@ -213,9 +216,10 @@ export default function DrePage() {
         ...d.goodExpenses.filter((g: any) => (parseFloat(g.amount) || 0) < CAP_FLOOR).map((g: any) => ({ label: g.description || '—', amount: parseFloat(g.amount) || 0, href: '/goods' })),
       ]),
       dep: dep ? [{ label: 'Frota OWN (marketing & desenvolvimento)', amount: dep.own }, { label: 'Veículos TOOL (serviço)', amount: dep.tool }].filter(r => r.amount > 0) : [],
+      lhamort: lhAm ? lhAm.lines.filter(l => l.accum > 0).map(l => ({ label: `${l.description.slice(0, 90)} · custo ${usd(l.gross)} · ${l.elapsedDays} de ${l.totalDays} dias`, amount: l.accum, href: '/goods/' + l.id })) : [],
       juros: cap((d.financingEvents || []).filter((e: any) => e.kind === 'INTEREST').map((e: any) => ({ label: `${e.event_date} · ${e.description || 'juros'}`, amount: parseFloat(e.amount) || 0, href: '/adm/financials/ledgers' }))),
     }
-  }, [d, m, scope, dep])
+  }, [d, m, scope, dep, lhAm])
   const [dreDrill, setDreDrill] = useState<string | null>(null)
 
   // POR PERÍODO (D1/D2 gerencial): reconhecimento na CONCLUSÃO via G1; job
@@ -303,6 +307,7 @@ export default function DrePage() {
       { cells: ['(−) Não classificado', usd(-(m.fixedBy.UNCLASSIFIED || 0))] },
       { cells: ['EBITDA', usd(v.ebitda)], bold: true },
       { cells: ['(−) Depreciação da frota', dep === null ? 'rode MIGRATION_g4_fleet.sql' : usd(-dep.accum)] },
+      { cells: ['(−) Amortização da benfeitoria do galpão', usd(-(lhAm?.accum || 0))] },
       { cells: ['(−) Resultado financeiro (juros)', m.juros === null ? 'sem lançamento (LEDGERS)' : usd(-m.juros)] },
       ...(sales.length ? [{ cells: ['(±) Venda de carro da frota (venda − valor de livro)', usd(saleGain)] }] : []),
       ...(partOut.rows.length ? [{ cells: ['(+) Venda de peças de part-out', usd(partOut.total)] }] : []),
@@ -520,6 +525,8 @@ export default function DrePage() {
           <Row label="EBITDA" value={v.ebitda} />
           <Row label="(−) Depreciação da frota" value={dep === null ? null : -dep.accum} sub k="dep"
             note={dep === null ? 'rode MIGRATION_g4_fleet.sql e classifique a frota' : 'linear por linha de custo, da data de cada gasto · DESENVOLVIMENTO + TRABALHO depreciam · MONUMENTO e RESERVA ao custo (G4 vivo, 25/ago)'} />
+          <Row label="(−) Amortização da benfeitoria do galpão" value={-(lhAm?.accum || 0)} sub k="lhamort"
+            note={lhAm ? `obra da Ovation ${usd(lhAm.gross)} · linear por dia, do Certificate of Occupancy (${lhAm.inService.split('-').reverse().join('/')}) ao fim do lease (${lhAm.leaseEnd.split('-').reverse().join('/')}, sem renovação) · cerca de ${usd(lhAm.monthly)} por mês · saldo a amortizar ${usd(lhAm.net)}` : undefined} />
           <Row label="(−) Resultado financeiro (juros)" value={m.juros === null ? null : -m.juros} sub k="juros" note={m.juros === null ? 'lance os empréstimos no livro LEDGERS' : 'juros pagos, do livro de empréstimos'} />
           {partOut.rows.length > 0 && <Row label="(+) Venda de peças de part-out" value={partOut.total} sub k="partout"
             note={partOut.rows.map(r => `${r.code}${r.car ? ' ' + r.car : ''}: ${r.date.split('-').reverse().join('/')} ${usd(r.amount)}`).join(' · ')} />}

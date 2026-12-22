@@ -395,6 +395,41 @@ export function fleetDepreciation(d: FinData): { own: number; tool: number; accu
   return { own: r2(own), tool: r2(tool), accum: r2(own + tool), soldOwn: r2(soldOwn), soldTool: r2(soldTool) }
 }
 
+// BENFEITORIA EM IMÓVEL DE TERCEIRO (21/12/2026, prontidão do valuation) — amortização linear da obra do galpão pelo prazo que RESTA
+// do contrato de locação. Cálculo puro: sem tabela nova, sem gravação.
+//   · Lease Space ORL (11300 Space Blvd 2A): 01/03/2025 → 28/02/2030, sem opção de renovação; a benfeitoria fica para o locador no
+//     fim — logo a vida útil é o que resta do lease e o valor residual é zero.
+//   · Entrada em serviço = Certificate of Occupancy do Orange County, emitido em 04/03/2026 (permit B25903321, tenant GZ28 V8 Speedshop
+//     USA LLC — ADM/CONTRATO GZ28/GZ28US_Certificate_of_Occupancy_OrangeCounty_2026-03-04.pdf). Antes disso a obra é construção em
+//     andamento e não amortiza.
+//   · Cada linha amortiza da MAIOR entre a entrada em serviço e a própria data (o 19º pagamento, A/C, é de 31/03/2026), por DIA:
+//       acumulada = custo × dias corridos (início..data, as duas pontas contam) ÷ dias totais (início..28/02/2030)
+//     «monthly» = custo ÷ dias totais × 365,25/12 (mês médio). Depois de 28/02/2030 o líquido é zero.
+//   · Os ativos entram POR ID: a tabela assets não tem natureza de benfeitoria (TODO: campo de natureza + tabela de contrato de locação).
+export const LEASE_HQ = { start: '2025-03-01', end: '2030-02-28', inService: '2026-03-04' } as const
+export const LEASEHOLD_ASSET_IDS = new Set([
+  '5f8652eb-9a71-4a03-91b8-f6a51a975b6b',   // Ovation — os 18 pagamentos de 2025, pagos pela C2B (203.355,99)
+  'e6e36619-2c29-4b06-8a16-6b556c97f6a6',   // Ovation nº 19 (A/C) — pago pela LLC, Regions 31/03/2026 (4.456,00; Orlando Magic Services)
+])
+const dayNum = (dt: string) => Math.round(Date.UTC(Number(dt.slice(0, 4)), Number(dt.slice(5, 7)) - 1, Number(dt.slice(8, 10))) / 86400000)
+export type LeaseholdLine = { id: string; description: string; gross: number; start: string; totalDays: number; elapsedDays: number; accum: number; net: number; monthly: number }
+export function leaseholdAmortization(d: FinData, asOf: string = todayNY()): { gross: number; accum: number; net: number; monthly: number; asOf: string; inService: string; leaseEnd: string; lines: LeaseholdLine[] } {
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const lines: LeaseholdLine[] = []
+  for (const g of d.goods) {
+    if (!LEASEHOLD_ASSET_IDS.has(g.id)) continue
+    const gross = qtyLine(g)
+    const own = String(g.purchase_date || g.payment_date || '').slice(0, 10)
+    const start = okDate(own) && own > LEASE_HQ.inService ? own : LEASE_HQ.inService
+    const totalDays = Math.max(1, dayNum(LEASE_HQ.end) - dayNum(start) + 1)
+    const elapsedDays = Math.max(0, Math.min(totalDays, dayNum(asOf) - dayNum(start) + 1))
+    const accum = r2(gross * elapsedDays / totalDays)
+    lines.push({ id: g.id, description: g.description || '', gross: r2(gross), start, totalDays, elapsedDays, accum, net: r2(gross - accum), monthly: elapsedDays >= totalDays ? 0 : r2(gross / totalDays * 365.25 / 12) })
+  }
+  const sum = (f: (l: LeaseholdLine) => number) => r2(lines.reduce((s, l) => s + f(l), 0))
+  return { gross: sum(l => l.gross), accum: sum(l => l.accum), net: sum(l => l.net), monthly: sum(l => l.monthly), asOf, inService: LEASE_HQ.inService, leaseEnd: LEASE_HQ.end, lines }
+}
+
 // VENDA DE CARRO DA FROTA (Márcio, 09/12/2026: «quando compra, aparece no resultado… quando vende, tem que aparecer também» — caso
 // Devil170, entregue em troca no GT500). O carro da casa é ATIVO: a compra vai para o Imobilizado e só chega ao resultado pela
 // depreciação. Na venda ele sai do Imobilizado e o resultado recebe a DIFERENÇA: o que entrou pela venda − o valor de livro
