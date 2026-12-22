@@ -14,6 +14,10 @@
 //   · Depósito de garantia (Space ORL, 26.000) → «Deposits»; obra da Ovation (157.450,78) → «Leasehold improvements» (sem tabela de
 //     contrato de locação ainda: a amortização fica marcada TODO na tela). Os dois saem de «Equipment».
 //   · Motor fora do ar → as linhas mostram «?», ficam FORA dos totais e o selo fica vermelho (NOT TRUSTED). Nunca um número velho.
+// 21/12/2026 — ADIANTAMENTO DE CLIENTE (prontidão do valuation): invoice de cliente ainda ABERTA (etapa ≠ DONE/LOST) não entregou o
+//   trabalho — tudo o que ela já recebeu (incomes com paid_at) é PASSIVO, «Customer advances (open invoices)», e não patrimônio.
+//   O par no ativo já existe: «Work in progress (WIP)», ao custo, sobre as mesmas invoices. A linha antiga «Customer advances»
+//   (recebido > faturado) fica só para as concluídas — nas abertas o excesso já está dentro do recebido (nada somado duas vezes).
 // UI e PDF em inglês (app US); comentários em português.
 import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
@@ -75,7 +79,7 @@ export default function BalancePage() {
 
   const m = useMemo(() => {
     if (!d) return null
-    let ar = 0, advances = 0, wip = 0, wipCars = 0, fleetOwn = 0, fleetTool = 0, donorCost = 0, flPayable = 0, historyN = 0
+    let ar = 0, advances = 0, openAdvances = 0, openAdvN = 0, wip = 0, wipCars = 0, fleetOwn = 0, fleetTool = 0, donorCost = 0, flPayable = 0, historyN = 0
     for (const inv of d.invoices) {
       const t = invoiceTotals(d, inv)
       const scope = rideScope(d, inv)
@@ -83,9 +87,14 @@ export default function BalancePage() {
       const ours = scope === 'OWN' || scope === 'TOOL' || scope === 'PART_OUT'
       if (!ours) {
         const bal = t.grand - t.received
+        const open = stageOf(inv) !== 'DONE' && stageOf(inv) !== 'LOST'
         // Histórico do espelho (006.N / 085.N — lib/intercompanyHistory) não é A/R de cliente: o BR↔US mora na conta GZ28BR.
         if (isIntercompanyHistory(inv)) historyN++
-        else if (bal > 0) ar += bal; else advances += -bal
+        else {
+          if (bal > 0) ar += bal; else if (!open) advances += -bal
+          // ABERTA: o recebido inteiro é adiantamento (o trabalho ainda não foi entregue).
+          if (open && t.received > 0) { openAdvances += t.received; openAdvN++ }
+        }
         if (t.flTax > 0 && !inv.fl_tax_expense_date) flPayable += t.flTax
       }
       // VENDIDO (rides.sold_at): saiu do Imobilizado — o resultado da venda está no DRE.
@@ -146,10 +155,10 @@ export default function BalancePage() {
     const capital = lt ? lt.contributions - lt.capDraws : null
 
     const totalAssets = cash + ar + wip + stockPurch + stockDon + equip + deposits + leasehold + fleetTool + fleetOwn + donorCost + ccAssets
-    const totalLiab = unpaid.total + advances + flPayable + Math.max(thirdLoans, 0) + ccLiab
+    const totalLiab = unpaid.total + advances + openAdvances + flPayable + Math.max(thirdLoans, 0) + ccLiab
     // Residual = ativo − passivo − capital. É o resultado acumulado MAIS o que ainda não foi lançado.
     const residual = lt && ok ? totalAssets - totalLiab - (capital || 0) : null
-    return { ar, advances, wip, wipCars, fleetOwn, fleetTool, depOwn, depTool, donorCost, flPayable, historyN, stockPurch, stockDon, equip, deposits, leasehold, unpaid, lt, thirdLoans, ccLines, seal, capital, totalAssets, totalLiab, residual }
+    return { ar, advances, openAdvances, openAdvN, wip, wipCars, fleetOwn, fleetTool, depOwn, depTool, donorCost, flPayable, historyN, stockPurch, stockDon, equip, deposits, leasehold, unpaid, lt, thirdLoans, ccLines, seal, capital, totalAssets, totalLiab, residual }
   }, [d, cc])
 
   const ccNote = cc.state === 'ok' ? `current accounts from the single engine (/api/conta-corrente) · generated ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'short' }).format(new Date(cc.data.generatedAt))} ET`
@@ -191,7 +200,8 @@ export default function BalancePage() {
         {
           title: 'LIABILITIES', head: ['', 'TODAY'], rows: [
             { cells: ['Accounts payable', usd(m.unpaid.total)] },
-            { cells: ['Customer advances', usd(m.advances)] },
+            { cells: ['Customer advances (open invoices)', usd(m.openAdvances)] },
+            { cells: ['Customer advances (received > billed, concluded)', usd(m.advances)] },
             { cells: ['FL sales tax payable', usd(m.flPayable)] },
             ...m.ccLines.filter(l => l.side === 'LIABILITY').map(l => ({ cells: [l.label, fmt(l.value)] })),
             { cells: ['Loans & financing (third parties)', m.lt ? usd(m.thirdLoans) : `? (${na})`] },
@@ -209,6 +219,7 @@ export default function BalancePage() {
         'Partner payments never become capital by themselves: what a member paid or lent is a current account or a loan, one line per member and nature.',
         'C2B Agency LLC is a related party, not an LLC member: everything it paid and lent is GZ28US debt to C2B.',
         'Customer cars (USA/EXPORT/CLIENT) are never LLC assets, even titled in our name; OWN/TOOL are ours and capitalize.',
+        'Customer advances (open invoices): everything already received on customer invoices not yet concluded (stage other than DONE/LOST) is a liability until the job is concluded; its counterpart in assets is Work in progress, at cost.',
         'Accounts payable includes lines without payment_date that may simply be unfilled.',
         ccNote + '.',
       ],
@@ -276,7 +287,7 @@ export default function BalancePage() {
         <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5">
           <p className="text-sm font-bold text-gray-400 mb-4">WHAT THE KNOWN LIABILITIES ARE MADE OF</p>
           <Composition items={[
-            ['Accounts payable', m.unpaid.total], ['Customer advances', m.advances], ['FL sales tax payable', m.flPayable], ['Loans & financing (third parties)', m.thirdLoans],
+            ['Accounts payable', m.unpaid.total], ['Customer advances (open invoices)', m.openAdvances], ['Customer advances', m.advances], ['FL sales tax payable', m.flPayable], ['Loans & financing (third parties)', m.thirdLoans],
             ...m.ccLines.filter(l => l.side === 'LIABILITY').map(l => [l.label, l.value ?? 0] as [string, number]),
           ]} />
         </div>
@@ -308,7 +319,9 @@ export default function BalancePage() {
             <div className="px-4 py-3 bg-gray-900 font-bold text-lg">LIABILITIES</div>
             <Row label="Accounts payable" value={m.unpaid.total} chip={<Chip kind="dec" label="G6" />}
               note={`projects ${usd(m.unpaid.inv)} · fixed ${usd(m.unpaid.fixed)} · payroll ${usd(m.unpaid.staff)} · purchases ${usd(m.unpaid.purchases)} — partner pay is its own line below`} />
-            <Row label="Customer advances" value={m.advances} chip={<Chip kind="dec" label="D9" />} note="received > billed" />
+            <Row label="Customer advances (open invoices)" value={m.openAdvances} chip={<Chip kind="ok" label="LIVE" />}
+              note={`received (paid_at) on the ${m.openAdvN} customer invoices not concluded yet (stage ≠ DONE/LOST) — owed in work until CONCLUSION DATE; the asset side is WIP, at cost`} />
+            <Row label="Customer advances" value={m.advances} chip={<Chip kind="dec" label="D9" />} note="received > billed, on concluded invoices" />
             <Row label="FL sales tax payable" value={m.flPayable} chip={<Chip kind="ok" label="LIVE" />} note="billed with fl_tax_expense_date empty" />
             {m.ccLines.filter(l => l.side === 'LIABILITY').map(l => <Row key={l.label} label={l.label} value={l.value} chip={ccChip} note={l.note} href={l.href} />)}
             {m.lt
