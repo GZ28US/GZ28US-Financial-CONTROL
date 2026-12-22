@@ -129,6 +129,32 @@ async function negativaJaLancada(db: SupabaseClient, hit: Hit): Promise<{ tabela
   return null
 }
 
+// ── SAÍDA JÁ LANÇADA (22/dez/2026) ─────────────────────────────────────────
+// Caso Revmaster: a despesa de US$ 503,21 foi lançada às 17:35 (balão «EXPENSE PAID») e, um minuto depois, este robô perguntou
+// «me diga o carro/invoice» do MESMO Zelle. O aviso do banco chega depois do lançamento e o conf do Regions não está na linha.
+// Segunda impressão digital: despesa PAGA pelo GZ28US, de mesmo valor ao centavo, a ±3 dias — uma linha, ou as linhas de um
+// mesmo pedido somadas. Bateu → o robô se cala (nada a perguntar, nada a escrever).
+async function saidaJaLancada(db: SupabaseClient, hit: Hit): Promise<boolean> {
+  const dia = (n: number) => { const d = new Date(`${hit.when}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+  const igual = (v: number) => Math.abs(v - hit.amount) < 0.005
+  const { data: pecas } = await db.from('invoice_expenses').select('invoice_id, supplier, order_number, price, quantity, tax, extra, paid_from, cancel_status')
+    .gte('payment_date', dia(-3)).lte('payment_date', dia(3))
+  const porPedido = new Map<string, number>()
+  for (const r of pecas || []) {
+    if (String(r.paid_from || '').toUpperCase() !== 'GZ28US' || r.cancel_status) continue
+    const v = Number(r.price || 0) * Number(r.quantity ?? 1) + Number(r.tax || 0) + Number(r.extra || 0)
+    if (igual(v)) return true
+    if (r.order_number) { const k = `${r.invoice_id}|${r.supplier}|${r.order_number}`; porPedido.set(k, (porPedido.get(k) || 0) + v) }
+  }
+  for (const v of porPedido.values()) if (igual(v)) return true
+  for (const tabela of ['fixed_cost_expenses', 'staff_expenses', 'assets_expenses']) {
+    const { data } = await db.from(tabela).select('amount, paid_from')
+      .gte('amount', hit.amount - 0.005).lte('amount', hit.amount + 0.005).gte('payment_date', dia(-3)).lte('payment_date', dia(3))
+    if ((data || []).some(r => String(r.paid_from || '').toUpperCase() === 'GZ28US')) return true
+  }
+  return false
+}
+
 // ── O DESTINO DE UMA ENTRADA — O VALOR MANDA (Márcio, 08/set/2026) ─────────
 //   "a primeira coisa que o robô tem que fazer é ver se temos um cliente com
 //    este nome, se tiver, ele tem que ver se há alguma invoice dele com um valor
@@ -356,6 +382,7 @@ export async function runZelleWatch(db: SupabaseClient): Promise<{ booked: strin
         await wa(MARCIO_US, `⚠️ *ZELLE RECEBIDO — SEM DESTINO*\n$${hit.amount.toFixed(2)} de ${semMarcacao(hit.party)}\nConf ${hit.conf} · Regions •9336\n\n${alvo && 'recusado' in alvo ? `Não lancei sozinho: ${alvo.recusado}.` : 'Primeiro pagamento deste remetente.'} Me diga a invoice e eu lanço.`)
       }
     } else {
+      if (await saidaJaLancada(db, hit)) { booked.push(`OUT ${hit.party} $${hit.amount} (despesa já lançada)`); continue }
       pending.push(`OUT ${hit.party} $${hit.amount}`)
       await wa(MARCIO_US, `💸 *ZELLE ENVIADO*\n$${hit.amount.toFixed(2)} para ${semMarcacao(hit.party)}${hit.memo ? `\n"${semMarcacao(hit.memo)}"` : ''}\nConf ${hit.conf} · Regions •9336\n\nMe diga o carro/invoice e eu lanço a despesa.`)
     }
