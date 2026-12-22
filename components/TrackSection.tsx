@@ -15,6 +15,23 @@
 // result never appears as an empty row on 1/8 or 1/4 nor enters their best / baseline / gains. position / event_name =
 // the placing in a timed event. A Cronos row: kind 'DRAG', device 'CRONOS', document_url = the public result page
 // (shown as a link, never sent as a file).
+// EVERY CRONOS PASS, EVERY DISTANCE (Márcio, 21/12/2026 — stage 2: «como tem a aba do dyno com as puxadas de dyno, tem que
+// ter isso nas abas de 1/2 milha, 1/4, etc… tudo que tiver de info nesta leitura da Cronos tem que ir pros rides»):
+//   · two more finish distances, each with its own tab: 600 M (t603m_s / v603m_kmh — Cronos «Top Speed 600») and
+//     1000 M (t1000m_s / v1000m_kmh — Cronos «Race 100-200 1000 m», a STANDING-START 1000 m pass: kind 'DRAG', never
+//     the 100→200 km/h interval of the 100-200 tab, which stays kind 'ROLL' / t100_200_s);
+//   · ONE ROW PER PASS. The pass's finish goes in the column of its distance and its intermediate times in the columns
+//     of the shorter distances (a half-mile pass: t201m_s, t402m_s, t804m_s). Each tab lists every row that has a time
+//     at ITS distance, so that pass also shows on 1/8 and 1/4, tagged «split of a 1/2 MILE pass» — never a second row;
+//   · every tab LISTS EVERY PASS of the build (baseline pinned, then oldest → newest, the dyno page's order) with the
+//     event data under the pack: placing, event, category, car number, lane, driver; plus date + time of day, place,
+//     R/T, track time (ET), TOTAL (total_s = reaction + ET, the slip's «Soma» — Cronos «tempo total»), final speed and
+//     the proof link (RESULT);
+//   · valid = false is the switch: the pass is LISTED (greyed, with its status — the literal Cronos word in `status`)
+//     but never wins 🏆, never enters GAINS, the PDF or the board/site. valid null/true counts.
+//   · device: only the loader stamps 'CRONOS'; EDIT never touches it. A result link typed by hand stamps 'CRONOS' only
+//     when the link's host is a Cronos one and the row has no device yet; any other link stays a private RESULT link
+//     (shown here, never on the public site). A scanned slip's file is never replaced by the form.
 
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
@@ -23,7 +40,9 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { fileForScan } from '@/lib/scanFile'
 import { ReportGroupPicker } from '@/components/ReportGroupPicker'
 
-export type TrackMode = 'QUARTER' | 'EIGHTH' | 'HALF' | 'ROLL'
+export type TrackMode = 'QUARTER' | 'EIGHTH' | 'HALF' | 'M600' | 'M1000' | 'ROLL'
+// The tab label on the ride's performance page → the mode of this component (one place, both apps).
+export const TRACK_TAB_MODE: Record<string, TrackMode> = { '1/4 MILE': 'QUARTER', '1/8 MILE': 'EIGHTH', '1/2 MILE': 'HALF', '600 M': 'M600', '1000 M': 'M1000', '100-200': 'ROLL' }
 
 type Split = { to: number; s: number }
 type Run = {
@@ -34,6 +53,9 @@ type Run = {
   t302m_s: number | null; t402m_s: number | null; v402m_kmh: number | null; total_s: number | null
   // 1/2 mile + event placing (21/12/2026). Optional: a bank that has not run the migration yet returns rows without them.
   t804m_s?: number | null; v804m_kmh?: number | null; position?: number | null; event_name?: string | null
+  // 600 m + 1000 m + car number + literal status (21/12/2026, stage 2). Optional for the same reason.
+  t603m_s?: number | null; v603m_kmh?: number | null; t1000m_s?: number | null; v1000m_kmh?: number | null
+  car_number?: string | null; status?: string | null
   t100_200_s: number | null; splits: Split[] | null; distance_m: number | null; slope_pct: number | null
   temp_c: number | null; altitude_m: number | null; density_alt_m: number | null; valid: boolean | null
   document_url: string | null; created_at: string
@@ -52,13 +74,14 @@ const len = (m: number | null) => (m == null ? null : DIALECT === 'US' ? m * FT_
 const temp = (c: number | null) => (c == null ? null : DIALECT === 'US' ? c * 9 / 5 + 32 : c)
 // A tabela track_runs mora no banco US (compartilhada, como a dyno_pulls).
 const db = supabase
-const MODE_TITLE: Record<TrackMode, string> = { QUARTER: '1/4 MILE', EIGHTH: '1/8 MILE', HALF: '1/2 MILE', ROLL: '100-200 km/h' }
+const MODE_TITLE: Record<TrackMode, string> = { QUARTER: '1/4 MILE', EIGHTH: '1/8 MILE', HALF: '1/2 MILE', M600: '600 M', M1000: '1000 M', ROLL: '100-200 km/h' }
 const MONTHS: [string, string][] = [
   ['01', 'January'], ['02', 'February'], ['03', 'March'], ['04', 'April'], ['05', 'May'], ['06', 'June'],
   ['07', 'July'], ['08', 'August'], ['09', 'September'], ['10', 'October'], ['11', 'November'], ['12', 'December'],
 ]
 const DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0'))
-const YEARS = Array.from({ length: new Date().getFullYear() - 2025 + 1 }, (_, i) => String(new Date().getFullYear() - i))
+// from 2008: timed-event results (Cronos) go back many seasons — a year missing here would show an old pass's date as blank on EDIT
+const YEARS = Array.from({ length: new Date().getFullYear() - 2008 + 1 }, (_, i) => String(new Date().getFullYear() - i))
 
 const n = (v: unknown): number | null => (v == null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null)
 const isNumeric = (v: string) => v === '' || /^-?\d*\.?\d*$/.test(v)
@@ -72,17 +95,32 @@ function fmtDate(d: string | null) {
 const isBase = (r: { pack: string | null }) => isBaselineName(r.pack)
 
 // The headline figure of each page and how "better" reads.
-const headline = (mode: TrackMode, r: Run): number | null =>
-  mode === 'QUARTER' ? n(r.t402m_s) : mode === 'EIGHTH' ? n(r.t201m_s) : mode === 'HALF' ? n(r.t804m_s) : n(r.t100_200_s)
+const HEAD_KEY: Record<TrackMode, keyof Run> = { QUARTER: 't402m_s', EIGHTH: 't201m_s', HALF: 't804m_s', M600: 't603m_s', M1000: 't1000m_s', ROLL: 't100_200_s' }
+const SPEED_KEY: Record<TrackMode, keyof Run | null> = { QUARTER: 'v402m_kmh', EIGHTH: 'v201m_kmh', HALF: 'v804m_kmh', M600: 'v603m_kmh', M1000: 'v1000m_kmh', ROLL: null }
+const HEAD_LABEL: Record<TrackMode, string> = { QUARTER: '1/4 ET', EIGHTH: '1/8 ET', HALF: '1/2 ET', M600: '600 M ET', M1000: '1000 M ET', ROLL: '100-200' }
+const headline = (mode: TrackMode, r: Run): number | null => n(r[HEAD_KEY[mode]])
+const speedOf = (mode: TrackMode, r: Run): number | null => { const k = SPEED_KEY[mode]; return k ? n(r[k]) : null }
+// The drag distances, shortest → longest (metres · mode · short name). A pass's FINISH is the longest one it has a
+// time for; on the tab of a shorter distance the same row is an intermediate split of that pass.
+const DRAG_MARKS: Array<[number, TrackMode, string]> = [[201, 'EIGHTH', '1/8'], [402, 'QUARTER', '1/4'], [603, 'M600', '600 m'], [804, 'HALF', '1/2'], [1000, 'M1000', '1000 m']]
+const finishMode = (r: Run): TrackMode | null => { for (let i = DRAG_MARKS.length - 1; i >= 0; i--) if (headline(DRAG_MARKS[i][1], r) != null) return DRAG_MARKS[i][1]; return null }
+// valid = false is the switch that keeps a pass out of best / gains / PDF (it stays listed, greyed). null counts.
+const counts = (r: Run) => r.valid !== false
+// A Cronos result page (the only kind of link that makes a hand-typed row a device 'CRONOS' row).
+const isCronosUrl = (u: string) => { try { return /(^|\.)cronos[a-z0-9-]*\./i.test(new URL(u).hostname) } catch { return false } }
 // document_url is either a FILE we stored (the scanned slip / report) or a LINK to a public result page (Cronos).
 const isFileUrl = (u: string | null | undefined): u is string =>
   !!u && (/\/storage\/v1\/object\//.test(u) || /\.(pdf|jpe?g|png|webp|heic|heif|gif|bmp|tiff?)$/i.test(u.split('#')[0].split('?')[0]))
 // A row that carries an event placing (position / event name) shows it, with its category and driver, under the pack.
-const hasEvent = (r: Run) => r.position != null || !!r.event_name
+const hasEvent = (r: Run) => r.position != null || !!r.event_name || !!r.car_number || String(r.device || '').toUpperCase() === 'CRONOS'
 const belongs = (mode: TrackMode, r: Run) => (mode === 'ROLL' ? r.kind === 'ROLL' : r.kind === 'DRAG' && headline(mode, r) != null)
 
 // Columns per page. `better` drives the GAINS colour (time: lower is better; speed: higher).
 type Col = { label: string; get: (r: Run) => number | null; fmt: (v: number | null) => string; better?: 'lower' | 'higher'; unit?: string }
+// TOTAL = total_s: reaction + ET, the «Soma»/«Total» line of a slip and Cronos' «tempo total» (with reaction). No gain.
+// It is the total of the WHOLE pass, so it shows only on the tab of the pass's finish distance — on a shorter tab the
+// row is a split and that number next to the split's ET would read as «reaction + this ET», which it is not.
+const totalCol = (m: TrackMode): Col => ({ label: 'TOTAL', get: (r) => (finishMode(r) === m ? n(r.total_s) : null), fmt: f3, unit: 's' })
 const COLS: Record<TrackMode, Col[]> = {
   QUARTER: [
     { label: 'R/T', get: (r) => n(r.reaction_s), fmt: f3, unit: 's' },
@@ -93,6 +131,7 @@ const COLS: Record<TrackMode, Col[]> = {
     { label: DIALECT === 'US' ? '1000 FT' : '302 M', get: (r) => n(r.t302m_s), fmt: f3, better: 'lower', unit: 's' },
     { label: '1/4 ET', get: (r) => n(r.t402m_s), fmt: f3, better: 'lower', unit: 's' },
     { label: `1/4 ${SPD}`, get: (r) => spd(n(r.v402m_kmh)), fmt: f1, better: 'higher' },
+    totalCol('QUARTER'),
   ],
   EIGHTH: [
     { label: 'R/T', get: (r) => n(r.reaction_s), fmt: f3, unit: 's' },
@@ -100,6 +139,7 @@ const COLS: Record<TrackMode, Col[]> = {
     { label: DIALECT === 'US' ? '330 FT' : '100 M', get: (r) => n(r.t100m_s), fmt: f3, better: 'lower', unit: 's' },
     { label: '1/8 ET', get: (r) => n(r.t201m_s), fmt: f3, better: 'lower', unit: 's' },
     { label: `1/8 ${SPD}`, get: (r) => spd(n(r.v201m_kmh)), fmt: f1, better: 'higher' },
+    totalCol('EIGHTH'),
   ],
   HALF: [
     { label: 'R/T', get: (r) => n(r.reaction_s), fmt: f3, unit: 's' },
@@ -109,6 +149,24 @@ const COLS: Record<TrackMode, Col[]> = {
     { label: `1/4 ${SPD}`, get: (r) => spd(n(r.v402m_kmh)), fmt: f1, better: 'higher' },
     { label: '1/2 ET', get: (r) => n(r.t804m_s), fmt: f3, better: 'lower', unit: 's' },
     { label: `1/2 ${SPD}`, get: (r) => spd(n(r.v804m_kmh ?? null)), fmt: f1, better: 'higher' },
+    totalCol('HALF'),
+  ],
+  M600: [
+    { label: 'R/T', get: (r) => n(r.reaction_s), fmt: f3, unit: 's' },
+    { label: '1/8 ET', get: (r) => n(r.t201m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: '1/4 ET', get: (r) => n(r.t402m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: '600 M ET', get: (r) => n(r.t603m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: `600 M ${SPD}`, get: (r) => spd(n(r.v603m_kmh ?? null)), fmt: f1, better: 'higher' },
+    totalCol('M600'),
+  ],
+  M1000: [
+    { label: 'R/T', get: (r) => n(r.reaction_s), fmt: f3, unit: 's' },
+    { label: '1/8 ET', get: (r) => n(r.t201m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: '1/4 ET', get: (r) => n(r.t402m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: '1/2 ET', get: (r) => n(r.t804m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: '1000 M ET', get: (r) => n(r.t1000m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: `1000 M ${SPD}`, get: (r) => spd(n(r.v1000m_kmh ?? null)), fmt: f1, better: 'higher' },
+    totalCol('M1000'),
   ],
   ROLL: [
     { label: '100-200', get: (r) => n(r.t100_200_s), fmt: f2, better: 'lower', unit: 's' },
@@ -125,31 +183,50 @@ const FIELDS: Record<TrackMode, FField[]> = {
   QUARTER: [
     { key: 'reaction_s', label: 'R/T' }, { key: 't60ft_s', label: '60 FT' }, { key: 't100m_s', label: DIALECT === 'US' ? '330 FT' : '100 M' },
     { key: 't201m_s', label: '1/8 ET' }, { key: 'v201m_kmh', label: `1/8 ${SPD}`, speed: true }, { key: 't302m_s', label: DIALECT === 'US' ? '1000 FT' : '302 M' },
-    { key: 't402m_s', label: '1/4 ET' }, { key: 'v402m_kmh', label: `1/4 ${SPD}`, speed: true },
+    { key: 't402m_s', label: '1/4 ET' }, { key: 'v402m_kmh', label: `1/4 ${SPD}`, speed: true }, { key: 'total_s', label: 'TOTAL' },
   ],
   EIGHTH: [
     { key: 'reaction_s', label: 'R/T' }, { key: 't60ft_s', label: '60 FT' }, { key: 't100m_s', label: DIALECT === 'US' ? '330 FT' : '100 M' },
-    { key: 't201m_s', label: '1/8 ET' }, { key: 'v201m_kmh', label: `1/8 ${SPD}`, speed: true },
+    { key: 't201m_s', label: '1/8 ET' }, { key: 'v201m_kmh', label: `1/8 ${SPD}`, speed: true }, { key: 'total_s', label: 'TOTAL' },
   ],
   HALF: [
     { key: 'reaction_s', label: 'R/T' }, { key: 't60ft_s', label: '60 FT' }, { key: 't201m_s', label: '1/8 ET' },
     { key: 't402m_s', label: '1/4 ET' }, { key: 'v402m_kmh', label: `1/4 ${SPD}`, speed: true },
-    { key: 't804m_s', label: '1/2 ET' }, { key: 'v804m_kmh', label: `1/2 ${SPD}`, speed: true },
+    { key: 't804m_s', label: '1/2 ET' }, { key: 'v804m_kmh', label: `1/2 ${SPD}`, speed: true }, { key: 'total_s', label: 'TOTAL' },
+  ],
+  M600: [
+    { key: 'reaction_s', label: 'R/T' }, { key: 't201m_s', label: '1/8 ET' }, { key: 't402m_s', label: '1/4 ET' },
+    { key: 't603m_s', label: '600 M ET' }, { key: 'v603m_kmh', label: `600 M ${SPD}`, speed: true }, { key: 'total_s', label: 'TOTAL' },
+  ],
+  M1000: [
+    { key: 'reaction_s', label: 'R/T' }, { key: 't201m_s', label: '1/8 ET' }, { key: 't402m_s', label: '1/4 ET' }, { key: 't804m_s', label: '1/2 ET' },
+    { key: 't1000m_s', label: '1000 M ET' }, { key: 'v1000m_kmh', label: `1000 M ${SPD}`, speed: true }, { key: 'total_s', label: 'TOTAL' },
   ],
   ROLL: [{ key: 't100_200_s', label: '100-200 (s)' }, { key: 'distance_m', label: 'DIST (m)' }],
 }
-// Text fields of the form, per page. The 1/2 MILE page is where a timed-event result (Cronos) is typed or corrected:
-// placing, event, category and the link to the public result page. The other pages do not touch these columns.
-type XField = { key: 'position' | 'event_name' | 'category' | 'document_url'; label: string; kind: 'int' | 'text' | 'url'; hint: string }
-const XFIELDS: Record<TrackMode, XField[]> = {
-  QUARTER: [], EIGHTH: [], ROLL: [],
-  HALF: [
-    { key: 'position', label: 'POSITION', kind: 'int', hint: 'e.g. 1' },
-    { key: 'event_name', label: 'EVENT', kind: 'text', hint: 'e.g. Half Mile Brasil' },
-    { key: 'category', label: 'CATEGORY', kind: 'text', hint: 'class' },
-    { key: 'document_url', label: 'RESULT LINK', kind: 'url', hint: 'https://…' },
-  ],
+// Columns born in stage 2 (MIGRATION_track_runs_cronos_distancias_2112.sql). Until a bank has run it, an empty value
+// of one of these is simply not sent (see formRow) — the form keeps saving the old columns.
+const STAGE2_COLS = ['t603m_s', 'v603m_kmh', 't1000m_s', 'v1000m_kmh', 'car_number', 'status']
+// The event fields of the form — the same on every drag page (a timed-event result exists at every distance): placing,
+// car number, event, category, driver, lane, time of day, VALID switch, literal status and the link to the public
+// result page. The 100-200 page does not touch these columns.
+type XField = {
+  key: 'position' | 'car_number' | 'event_name' | 'category' | 'driver' | 'lane' | 'run_time' | 'valid' | 'status' | 'document_url'
+  label: string; kind: 'int' | 'text' | 'url' | 'time' | 'lane' | 'valid'; hint: string
 }
+const EVENT_FIELDS: XField[] = [
+  { key: 'position', label: 'POSITION', kind: 'int', hint: 'e.g. 1' },
+  { key: 'car_number', label: 'CAR Nº', kind: 'text', hint: 'e.g. 128' },
+  { key: 'event_name', label: 'EVENT', kind: 'text', hint: 'e.g. Half Mile Brasil' },
+  { key: 'category', label: 'CATEGORY', kind: 'text', hint: 'class' },
+  { key: 'driver', label: 'DRIVER / ENTRY', kind: 'text', hint: 'as entered' },
+  { key: 'lane', label: 'LANE', kind: 'lane', hint: '' },
+  { key: 'run_time', label: 'TIME OF DAY', kind: 'time', hint: 'HH:MM:SS' },
+  { key: 'valid', label: 'VALID?', kind: 'valid', hint: '' },
+  { key: 'status', label: 'STATUS', kind: 'text', hint: 'empty = plain valid pass' },
+  { key: 'document_url', label: 'RESULT LINK', kind: 'url', hint: 'https://…' },
+]
+const XFIELDS: Record<TrackMode, XField[]> = { QUARTER: EVENT_FIELDS, EIGHTH: EVENT_FIELDS, HALF: EVENT_FIELDS, M600: EVENT_FIELDS, M1000: EVENT_FIELDS, ROLL: [] }
 
 type Client = { name: string | null; email: string | null; phone: string | null; country: string | null; preferred_message_method: string | null; instagram: string | null; facebook: string | null }
 
@@ -167,6 +244,7 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
   const [saving, setSaving] = useState(false)
   const [scanning, setScanning] = useState(false)
   const scanRef = useRef<HTMLInputElement>(null)
+  const colsSeen = useRef<Set<string> | null>(null) // the columns this bank's track_runs really has (from a loaded row)
   const [reportRun, setReportRun] = useState<Run | null>(null)
   const [reportToClient, setReportToClient] = useState(false)
   const [reportGroup, setReportGroup] = useState('')
@@ -197,7 +275,13 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
   async function load() {
     const { data } = await db.from('track_runs').select('*').eq('ride_code', rideCode).eq('build_no', buildNo)
       .order('run_date', { ascending: true, nullsFirst: true }).order('created_at', { ascending: true })
-    setRuns(((data || []) as Run[]).filter((r) => belongs(mode, r)))
+    if (data?.length) colsSeen.current = new Set(Object.keys(data[0] as Record<string, unknown>))
+    // same day → by the time of the pass (a Cronos event has many passes a day); the sort is stable, so rows without a
+    // time keep the bank's order (created_at)
+    // (a real, transitive order: date — none first, as the bank returns — then time of day — none first — then the
+    // bank's order; a comparator that only answered for some pairs could leave two timed passes of a day swapped)
+    setRuns(((data || []) as Run[]).filter((r) => belongs(mode, r)).sort((a, b) =>
+      (a.run_date || '').localeCompare(b.run_date || '') || (a.run_time || '').localeCompare(b.run_time || '')))
     setLoading(false)
   }
 
@@ -206,9 +290,10 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
     const base = runs.find(isBase)
     return [...(base ? [base] : []), ...runs.filter((r) => r !== base)]
   })()
-  const nonBase = ordered.filter((r) => !isBase(r))
+  // Only passes that COUNT (valid !== false) can be best, baseline of the gains or «latest».
+  const nonBase = ordered.filter((r) => !isBase(r) && counts(r))
   const latest = nonBase[nonBase.length - 1] ?? null
-  const reference = runs.find(isBase) ?? (nonBase.length > 1 ? nonBase[0] : null)
+  const reference = runs.find((r) => isBase(r) && counts(r)) ?? (nonBase.length > 1 ? nonBase[0] : null)
   const best = nonBase.reduce<Run | null>((b, r) => {
     const v = headline(mode, r)
     if (v == null) return b
@@ -276,13 +361,20 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
 
   function formRow(): Record<string, unknown> | null {
     const out: Record<string, unknown> = {}
+    const editing = editingId ? runs.find((r) => r.id === editingId) ?? null : null
     for (const fld of FIELDS[mode]) {
       const v = (form.vals[fld.key] || '').trim()
+      // a speed the user did not touch keeps the stored figure: the form shows it rounded to 1 decimal (and in mph in the
+      // US app), and writing that back would quietly change an official result on any unrelated EDIT
+      if (fld.speed && editing) {
+        const cur = n((editing as unknown as Record<string, unknown>)[fld.key])
+        if (cur != null && v === spd(cur)!.toFixed(1)) { out[fld.key] = cur; continue }
+      }
       const num = v === '' ? null : parseFloat(v)
       out[fld.key] = num == null || !Number.isFinite(num) ? null : fld.speed && DIALECT === 'US' ? Math.round(num / MPH_PER_KMH * 100) / 100 : num
     }
-    const head = mode === 'QUARTER' ? out.t402m_s : mode === 'EIGHTH' ? out.t201m_s : mode === 'HALF' ? out.t804m_s : out.t100_200_s
-    if (head == null) { alert(`Enter the ${mode === 'ROLL' ? '100-200 time' : mode === 'QUARTER' ? '1/4 ET' : mode === 'EIGHTH' ? '1/8 ET' : '1/2 ET'}.`); return null }
+    const head = out[HEAD_KEY[mode] as string]
+    if (head == null) { alert(`Enter the ${mode === 'ROLL' ? '100-200 time' : HEAD_LABEL[mode]}.`); return null }
     for (const x of XFIELDS[mode]) {
       const v = (form.text[x.key] || '').trim()
       if (x.kind === 'int') {
@@ -290,10 +382,23 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
         if (p != null && !(Number.isInteger(p) && p > 0)) { alert(`${x.label} must be a whole number (1, 2, 3…).`); return null }
         out[x.key] = p
       } else if (x.kind === 'url') {
+        // a scanned slip (a FILE in our storage) is the proof of that row: the form never replaces it
+        if (isFileUrl(editing?.document_url)) continue
         if (v && !/^https?:\/\/\S+$/i.test(v)) { alert(`${x.label} must be a full link (https://…).`); return null }
         out[x.key] = v || null
+        // device 'CRONOS' is what lets a result link reach the public site: stamped by hand only for a Cronos page,
+        // and only on a row that has no device yet. A row that already is CRONOS keeps it (device is never sent).
+        if (v && !editing?.device && isCronosUrl(v)) out.device = 'CRONOS'
+      } else if (x.kind === 'time') {
+        if (v && !/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d([.,]\d{1,3})?)?$/.test(v)) { alert(`${x.label} must be HH:MM or HH:MM:SS.`); return null }
+        out[x.key] = v || null
+      } else if (x.kind === 'valid') {
+        out.valid = v === 'yes' ? true : v === 'no' ? false : null
       } else out[x.key] = v || null
     }
+    // a status typed with VALID? left open = a pass that does not count (the status exists to say why)
+    if (out.status && out.valid == null) out.valid = false
+    for (const k of STAGE2_COLS) if (k in out && out[k] == null && !colsSeen.current?.has(k)) delete out[k]
     return {
       ...out,
       pack: form.pack.trim() || null,
@@ -326,7 +431,9 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
     const text: Record<string, string> = {}
     for (const x of XFIELDS[mode]) {
       const v = (r as unknown as Record<string, unknown>)[x.key]
-      text[x.key] = v == null ? '' : String(v)
+      text[x.key] = x.kind === 'valid' ? (v === true ? 'yes' : v === false ? 'no' : '')
+        : x.kind === 'url' && isFileUrl(r.document_url) ? ''
+        : v == null ? '' : String(v)
     }
     setForm({ pack: r.pack || '', track: (mode === 'ROLL' ? r.device : r.track) || '', dmonth: m ? m[2] : '', dday: m ? m[3] : '', dyear: m ? m[1] : '', vals, text })
     setEditingId(r.id)
@@ -350,7 +457,7 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
 
   async function removeRun(r: Run) {
     // One timeslip feeds every drag tab it has a time for — say so before it disappears from the other ones too.
-    const tabs = r.kind === 'DRAG' ? [r.t201m_s != null ? '1/8 MILE' : null, r.t402m_s != null ? '1/4 MILE' : null, r.t804m_s != null ? '1/2 MILE' : null].filter(Boolean) : []
+    const tabs = r.kind === 'DRAG' ? DRAG_MARKS.filter(([, m]) => headline(m, r) != null).map(([, m]) => MODE_TITLE[m]) : []
     if (!window.confirm(tabs.length > 1 ? `Remove this run? It is the same timeslip on the ${tabs.join(' and the ')} tabs — it leaves ${tabs.length === 2 ? 'both' : 'all of them'}.` : 'Remove this run?')) return
     const { error } = await db.from('track_runs').delete().eq('id', r.id)
     if (error) { alert(error.message); return }
@@ -361,12 +468,20 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
   function runReport(r: Run): string {
     // A drag row reports as its longest classic distance (1/4, else 1/8); as 1/2 MILE when sent from that tab or when
     // the half mile is all it has.
-    const m = r.kind === 'ROLL' ? 'ROLL'
-      : (mode === 'HALF' && r.t804m_s != null) || (r.t402m_s == null && r.t201m_s == null) ? 'HALF'
-      : r.t402m_s != null ? 'QUARTER' : 'EIGHTH'
+    // The long distances (1/2, 600 m, 1000 m) report as themselves from their own tab.
+    const m: TrackMode = r.kind === 'ROLL' ? 'ROLL'
+      : (mode === 'HALF' || mode === 'M600' || mode === 'M1000') && headline(mode, r) != null ? mode
+      : r.t402m_s != null ? 'QUARTER' : r.t201m_s != null ? 'EIGHTH' : finishMode(r) ?? 'HALF'
+    // every other mark of the same pass, in track order
+    const marks: Array<[number, string]> = []
     const link = r.document_url && !isFileUrl(r.document_url) ? r.document_url : null
     const when = [r.run_date ? fmtDate(r.run_date) : null, r.run_time ? r.run_time.slice(0, 5) : null].filter(Boolean).join(' · ')
     const at = (t: number | null, v: number | null) => `${f3(t)} s${v != null ? ` @ ${f1(spd(v))} ${SPD.toLowerCase()}` : ''}`
+    if (r.kind === 'DRAG') {
+      if (r.t302m_s != null) marks.push([302, `*${DIALECT === 'US' ? '1000 ft' : '302 m'}:* ${f3(n(r.t302m_s))} s`])
+      for (const [d, mm, label] of DRAG_MARKS) if (mm !== m && headline(mm, r) != null) marks.push([d, `*${label}:* ${at(headline(mm, r), speedOf(mm, r))}`])
+      marks.sort((a, b) => a[0] - b[0])
+    }
     const lines: Array<string | null> = m === 'ROLL'
       ? [
           '🏁 *100-200 km/h*',
@@ -383,20 +498,20 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
           r.device ? `*Device:* ${r.device}` : null,
         ]
       : [
-          `🏁 *${m === 'QUARTER' ? '1/4' : m === 'EIGHTH' ? '1/8' : '1/2'} MILE PASS*`,
+          `🏁 *${MODE_TITLE[m]} PASS*`,
           rideTitle ? `*Ride:* ${rideTitle}` : null,
           r.pack ? `*Pack:* ${r.pack}` : null,
-          m === 'QUARTER' ? `*ET:* ${at(n(r.t402m_s), n(r.v402m_kmh))}` : m === 'EIGHTH' ? `*ET:* ${at(n(r.t201m_s), n(r.v201m_kmh))}` : `*ET:* ${at(n(r.t804m_s), n(r.v804m_kmh))}`,
+          `*ET:* ${at(headline(m, r), speedOf(m, r))}`,
+          !counts(r) || r.status ? `*Status:* ${r.status || 'not valid'}${counts(r) ? '' : ' ❌'}` : null,
           r.position != null ? `*Position:* ${r.position}` : null,
           r.t60ft_s != null ? `*60 ft:* ${f3(n(r.t60ft_s))} s` : null,
           r.t100m_s != null ? `*${DIALECT === 'US' ? '330 ft' : '100 m'}:* ${f3(n(r.t100m_s))} s` : null,
-          m !== 'EIGHTH' && r.t201m_s != null ? `*1/8:* ${at(n(r.t201m_s), n(r.v201m_kmh))}` : null,
-          m !== 'EIGHTH' && r.t302m_s != null ? `*${DIALECT === 'US' ? '1000 ft' : '302 m'}:* ${f3(n(r.t302m_s))} s` : null,
-          m === 'HALF' && r.t402m_s != null ? `*1/4:* ${at(n(r.t402m_s), n(r.v402m_kmh))}` : null,
-          m !== 'HALF' && r.t804m_s != null ? `*1/2:* ${at(n(r.t804m_s), n(r.v804m_kmh))}` : null,
+          ...marks.map((x) => x[1]),
           r.reaction_s != null ? `*R/T:* ${f3(n(r.reaction_s))} s` : null,
+          r.total_s != null ? `*Total (R/T + ET):* ${f3(n(r.total_s))} s` : null,
           r.event_name ? `*Event:* ${r.event_name}` : null,
-          r.category && (m === 'HALF' || hasEvent(r)) ? `*Category:* ${r.category}` : null,
+          r.category && (m === 'HALF' || m === 'M600' || m === 'M1000' || hasEvent(r)) ? `*Category:* ${r.category}` : null,
+          r.car_number ? `*Car nº:* ${r.car_number}` : null,
           when ? `*Date:* ${when}` : null,
           r.track ? `*Track:* ${r.track}` : null,
           link ? `*Result:* ${link}` : null,
@@ -498,7 +613,7 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
     doc.text(`${title} — TIMES IN SECONDS, SPEEDS IN ${SPD}`, pageW - 8, 20, { align: 'right' })
     const WHITE: [number, number, number] = [255, 255, 255]
     const BLUE: [number, number, number] = [36, 51, 194]
-    const body = ordered.map((r) => [
+    const body = ordered.filter(counts).map((r) => [
       { content: isBase(r) ? (r.pack || 'BoneStock') : (r.pack || '—'), styles: { fontStyle: 'bold', fillColor: WHITE, textColor: [40, 40, 40] } },
       { content: fmtDate(r.run_date), styles: { fillColor: WHITE, textColor: [80, 80, 80] } },
       ...cols.map((c) => ({ content: c.fmt(c.get(r)), styles: { fillColor: r === best ? [0, 140, 70] : BLUE, textColor: WHITE, fontStyle: 'bold' } })),
@@ -553,11 +668,11 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
         const b64: string = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.onerror = reject; r.readAsDataURL(blob) })
         await fetch(`${BASE_PATH}/api/ride-folder`, { method: 'POST', headers: await sessionHeaders(), body: JSON.stringify({ action: 'upload', zone: DIALECT, code: rideCode, name: rideName, filename, subfolder: 'Performance', contentBase64: b64 }) })
       } catch { /* non-fatal */ }
-      const head = (mode === 'HALF' ? cols.find((c) => c.label === '1/2 ET') : undefined) ?? cols.find((c) => c.better === 'lower')!
+      const head = cols.find((c) => c.label === HEAD_LABEL[mode]) ?? cols.find((c) => c.better === 'lower')!
       const lines = [
         `🏁 *GZ28${DIALECT} · ${title} RECEIPT:*`,
         sheetTitle() ? `*${sheetTitle()}*` : null,
-        best ? `BEST: *${head.fmt(headline(mode, best))} s*${mode !== 'ROLL' ? (() => { const v = mode === 'QUARTER' ? best.v402m_kmh : mode === 'HALF' ? best.v804m_kmh : best.v201m_kmh; return v != null ? ` @ ${f1(spd(n(v)))} ${SPD.toLowerCase()}` : '' })() : ''}${best.run_date ? ` (${fmtDate(best.run_date)})` : ''}` : null,
+        best ? `BEST: *${head.fmt(headline(mode, best))} s*${mode !== 'ROLL' ? (() => { const v = speedOf(mode, best); return v != null ? ` @ ${f1(spd(v))} ${SPD.toLowerCase()}` : '' })() : ''}${best.run_date ? ` (${fmtDate(best.run_date)})` : ''}` : null,
         reference && latest && reference !== latest
           ? `${head.label}: FROM ${head.fmt(head.get(reference))} TO *${head.fmt(head.get(latest))}* - GAIN: *${(() => { const g = gainOf(head, latest, reference); return g == null ? '—' : (g > 0 ? '+' : '') + head.fmt(g) + ' s' })()}*`
           : null,
@@ -610,12 +725,32 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
             <input value={form.vals[fld.key] || ''} inputMode="decimal" onChange={(e) => { if (isNumeric(e.target.value)) setForm({ ...form, vals: { ...form.vals, [fld.key]: e.target.value } }) }} className={inputClass} placeholder="0" />
           </div>
         ))}
-        {XFIELDS[mode].map((x) => (
-          <div key={x.key} className={x.kind === 'int' ? 'w-28' : 'min-w-[160px] flex-1'}>
-            <label className="block mb-1 text-sm text-gray-400 font-bold">{x.label}</label>
-            <input value={form.text[x.key] || ''} inputMode={x.kind === 'int' ? 'numeric' : undefined} onChange={(e) => { if (x.kind !== 'int' || /^\d{0,4}$/.test(e.target.value)) setForm({ ...form, text: { ...form.text, [x.key]: e.target.value } }) }} className={inputClass} placeholder={x.hint} />
-          </div>
-        ))}
+        {XFIELDS[mode].map((x) => {
+          const setText = (v: string) => setForm({ ...form, text: { ...form.text, [x.key]: v } })
+          // the scanned slip of the row being edited is its proof: the link field is locked on it
+          const slipOnFile = x.kind === 'url' && !!editingId && isFileUrl(runs.find((r) => r.id === editingId)?.document_url)
+          return (
+            <div key={x.key} className={x.kind === 'int' || x.kind === 'lane' || x.kind === 'valid' ? 'w-28' : x.kind === 'time' || x.key === 'car_number' ? 'w-36' : 'min-w-[160px] flex-1'}>
+              <label className="block mb-1 text-sm text-gray-400 font-bold">{x.label}</label>
+              {x.kind === 'lane' ? (
+                <select value={form.text[x.key] || ''} onChange={(e) => setText(e.target.value)} className={inputClass}>
+                  <option value="">—</option>
+                  <option value="Left">Left</option>
+                  <option value="Right">Right</option>
+                  {form.text[x.key] && !['Left', 'Right'].includes(form.text[x.key]) ? <option value={form.text[x.key]}>{form.text[x.key]}</option> : null}
+                </select>
+              ) : x.kind === 'valid' ? (
+                <select value={form.text[x.key] || ''} onChange={(e) => setText(e.target.value)} className={inputClass}>
+                  <option value="">—</option>
+                  <option value="yes">YES</option>
+                  <option value="no">NO</option>
+                </select>
+              ) : (
+                <input value={form.text[x.key] || ''} disabled={slipOnFile} inputMode={x.kind === 'int' ? 'numeric' : undefined} onChange={(e) => { if (x.kind !== 'int' || /^\d{0,4}$/.test(e.target.value)) setText(e.target.value) }} className={`${inputClass} disabled:opacity-50`} placeholder={slipOnFile ? 'scanned slip on file' : x.hint} />
+              )}
+            </div>
+          )
+        })}
         <div className="min-w-[300px] flex-1">
           <label className="block mb-1 text-sm text-gray-400 font-bold">DATE</label>
           <div className="flex gap-2">
@@ -686,14 +821,16 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
               </thead>
               <tbody>
                 {ordered.map((r) => (
-                  <tr key={r.id} className={`border-b border-gray-800 align-top ${isBase(r) ? 'bg-gray-800/40' : r === best ? 'bg-green-900/20' : ''}`}>
+                  <tr key={r.id} className={`border-b border-gray-800 align-top ${isBase(r) ? 'bg-gray-800/40' : r === best ? 'bg-green-900/20' : ''} ${counts(r) ? '' : 'text-gray-500'}`}>
                     <td className={`py-3 pr-4 font-bold ${isBase(r) ? 'text-amber-300' : ''}`}>
                       {r.pack || '—'}{r === best ? <span className="ml-2 text-xs font-normal text-green-400">🏆 best</span> : null}
-                      {mode !== 'ROLL' && (hasEvent(r) || (mode === 'HALF' && (r.category || r.driver))) ? (
+                      {mode !== 'ROLL' && (hasEvent(r) || ((mode === 'HALF' || mode === 'M600' || mode === 'M1000') && (r.category || r.driver || r.lane))) ? (
                         <div className="text-xs font-normal text-gray-400 mt-1">
-                          {[r.position != null ? `P${r.position}` : null, r.event_name, r.category, r.driver].filter(Boolean).join(' · ')}
+                          {[r.position != null ? `P${r.position}` : null, r.event_name, r.category, r.car_number ? `car #${r.car_number}` : null, r.lane ? `lane ${r.lane}` : null, r.driver].filter(Boolean).join(' · ')}
                         </div>
                       ) : null}
+                      {mode !== 'ROLL' && finishMode(r) && finishMode(r) !== mode ? <div className="text-xs font-normal text-gray-500 mt-1">split of a {MODE_TITLE[finishMode(r)!]} pass</div> : null}
+                      {mode !== 'ROLL' && (!counts(r) || r.status) ? <div className={`text-xs font-bold mt-1 ${counts(r) ? 'text-gray-400' : 'text-red-400'}`}>{counts(r) ? '' : '❌ '}{r.status || 'not valid'}{counts(r) ? '' : ' — listed, does not count'}</div> : null}
                       {mode === 'ROLL' && r.splits?.length ? <div className="text-xs font-normal text-gray-500 mt-1">{r.splits.map((s) => `100-${s.to} ${f2(s.s)}`).join(' · ')}</div> : null}
                       {mode === 'ROLL' && r.valid != null ? <div className={`text-xs font-normal mt-1 ${r.valid ? 'text-green-400' : 'text-red-400'}`}>{r.valid ? '✅ valid' : '❌ invalid'}</div> : null}
                     </td>
