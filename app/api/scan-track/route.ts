@@ -4,7 +4,8 @@ import { cronOk, readKeyOk, requireUser } from '@/lib/apiAuth.server'
 // TRACK RECEIPT SCAN (Márcio, 10/10/2026 — the 1/8, 1/4 and 100-200 pages, «same standards of the dyno page»).
 // Two kinds of paper:
 //   DRAG — a drag-strip TIMESLIP (Produpark, CompuLink, Portatree…): reaction, 60 ft, 330 ft/100 m, 1/8 (660 ft/201 m)
-//          + trap, 1000 ft/302 m, 1/4 (1320 ft/402 m) + trap.
+//          + trap, 1000 ft/302 m, 1/4 (1320 ft/402 m) + trap, and — when the slip goes that far — 1/2 mile
+//          (2640 ft/804 m) + trap (21/12/2026; table columns t804m_s / v804m_kmh).
 //   ROLL — a 100-200 km/h PERFORMANCE REPORT (Dragy and the like): the 100-200 time, the 100-110 … 100-200 splits,
 //          distance, slope, temperature, altitude, density altitude, VALID stamp.
 // Same law as scan-dyno: the model reads the paper AS PRINTED (value + unit); every conversion happens HERE, in code.
@@ -40,6 +41,8 @@ Read EVERYTHING EXACTLY AS PRINTED — never convert units — and return ONLY o
   "t1000": "DRAG: 1000 ft or 302 m time. If the digits are smudged or unreadable, return empty string — never guess.",
   "t1320": "DRAG: 1320 ft / 402 m / 1/4 mile elapsed time",
   "v1320": "DRAG: the trap speed at 1320 ft / 402 m / 1/4",
+  "t2640": "DRAG: 2640 ft / 804 m / 1/2 mile (half mile) elapsed time, only if printed, else empty",
+  "v2640": "DRAG: the trap speed at 2640 ft / 804 m / 1/2 mile, only if printed, else empty",
   "total": "DRAG: the 'Soma'/'Total' line (reaction + ET) if printed",
   "range_from": "ROLL: the start speed of the measured range (e.g. 100)",
   "range_to": "ROLL: the end speed of the measured range (e.g. 200)",
@@ -104,7 +107,7 @@ Rules:
     if (kind === 'DRAG') {
       // Incremental times must grow with distance. A value that breaks the order is a misread (a smudged slip) —
       // it becomes empty instead of a wrong number in the bank.
-      const seq: Array<[string, number | null]> = [['t60', num(p.t60)], ['t330', num(p.t330)], ['t660', num(p.t660)], ['t1000', num(p.t1000)], ['t1320', num(p.t1320)]]
+      const seq: Array<[string, number | null]> = [['t60', num(p.t60)], ['t330', num(p.t330)], ['t660', num(p.t660)], ['t1000', num(p.t1000)], ['t1320', num(p.t1320)], ['t2640', num(p.t2640)]]
       const dropped: string[] = []
       let last = 0
       for (const s of seq) {
@@ -113,13 +116,14 @@ Rules:
         last = s[1]
       }
       const t = Object.fromEntries(seq) as Record<string, number | null>
-      if (t.t660 == null && t.t1320 == null) return NextResponse.json({ error: 'No 1/8 or 1/4 elapsed time was found on this slip.' }, { status: 422 })
+      if (t.t660 == null && t.t1320 == null && t.t2640 == null) return NextResponse.json({ error: 'No 1/8, 1/4 or 1/2 mile elapsed time was found on this slip.' }, { status: 422 })
       return NextResponse.json({
         kind: 'DRAG',
         date, time: str(p.time), track: str(p.track), driver: str(p.driver), lane: str(p.lane), category: str(p.category),
         reaction_s: r3(num(p.reaction)),
         t60ft_s: r3(t.t60), t100m_s: r3(t.t330), t201m_s: r3(t.t660), t302m_s: r3(t.t1000), t402m_s: r3(t.t1320),
         v201m_kmh: r2(toKmh(num(p.v660))), v402m_kmh: r2(toKmh(num(p.v1320))),
+        t804m_s: r3(t.t2640), v804m_kmh: t.t2640 == null ? null : r2(toKmh(num(p.v2640))),
         total_s: r3(num(p.total)),
         note: dropped.length ? `out-of-order value(s) dropped: ${dropped.join(', ')}` : '',
       })

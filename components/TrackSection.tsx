@@ -10,6 +10,11 @@
 // the car's Dropbox Performance folder and sends it to the reports group (+ client).
 // Data: table track_runs (US bank, shared). One DRAG timeslip feeds BOTH the 1/8 tab (its 201 m split) and the 1/4 tab
 // (its 402 m finish) — never duplicated. Stored metric (km/h, m); this app shows mph / ft.
+// 1/2 MILE (Márcio, 21/12/2026 — Cronos Brasil timing): the same DRAG row also carries the 804 m finish (t804m_s,
+// v804m_kmh) and feeds the 1/2 MILE tab. A row shows on a tab only when it has THAT distance's time, so a half-mile
+// result never appears as an empty row on 1/8 or 1/4 nor enters their best / baseline / gains. position / event_name =
+// the placing in a timed event. A Cronos row: kind 'DRAG', device 'CRONOS', document_url = the public result page
+// (shown as a link, never sent as a file).
 
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
@@ -18,7 +23,7 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { fileForScan } from '@/lib/scanFile'
 import { ReportGroupPicker } from '@/components/ReportGroupPicker'
 
-export type TrackMode = 'QUARTER' | 'EIGHTH' | 'ROLL'
+export type TrackMode = 'QUARTER' | 'EIGHTH' | 'HALF' | 'ROLL'
 
 type Split = { to: number; s: number }
 type Run = {
@@ -27,6 +32,8 @@ type Run = {
   driver: string | null; lane: string | null; category: string | null
   reaction_s: number | null; t60ft_s: number | null; t100m_s: number | null; t201m_s: number | null; v201m_kmh: number | null
   t302m_s: number | null; t402m_s: number | null; v402m_kmh: number | null; total_s: number | null
+  // 1/2 mile + event placing (21/12/2026). Optional: a bank that has not run the migration yet returns rows without them.
+  t804m_s?: number | null; v804m_kmh?: number | null; position?: number | null; event_name?: string | null
   t100_200_s: number | null; splits: Split[] | null; distance_m: number | null; slope_pct: number | null
   temp_c: number | null; altitude_m: number | null; density_alt_m: number | null; valid: boolean | null
   document_url: string | null; created_at: string
@@ -45,7 +52,7 @@ const len = (m: number | null) => (m == null ? null : DIALECT === 'US' ? m * FT_
 const temp = (c: number | null) => (c == null ? null : DIALECT === 'US' ? c * 9 / 5 + 32 : c)
 // A tabela track_runs mora no banco US (compartilhada, como a dyno_pulls).
 const db = supabase
-const MODE_TITLE: Record<TrackMode, string> = { QUARTER: '1/4 MILE', EIGHTH: '1/8 MILE', ROLL: '100-200 km/h' }
+const MODE_TITLE: Record<TrackMode, string> = { QUARTER: '1/4 MILE', EIGHTH: '1/8 MILE', HALF: '1/2 MILE', ROLL: '100-200 km/h' }
 const MONTHS: [string, string][] = [
   ['01', 'January'], ['02', 'February'], ['03', 'March'], ['04', 'April'], ['05', 'May'], ['06', 'June'],
   ['07', 'July'], ['08', 'August'], ['09', 'September'], ['10', 'October'], ['11', 'November'], ['12', 'December'],
@@ -66,7 +73,12 @@ const isBase = (r: { pack: string | null }) => isBaselineName(r.pack)
 
 // The headline figure of each page and how "better" reads.
 const headline = (mode: TrackMode, r: Run): number | null =>
-  mode === 'QUARTER' ? n(r.t402m_s) : mode === 'EIGHTH' ? n(r.t201m_s) : n(r.t100_200_s)
+  mode === 'QUARTER' ? n(r.t402m_s) : mode === 'EIGHTH' ? n(r.t201m_s) : mode === 'HALF' ? n(r.t804m_s) : n(r.t100_200_s)
+// document_url is either a FILE we stored (the scanned slip / report) or a LINK to a public result page (Cronos).
+const isFileUrl = (u: string | null | undefined): u is string =>
+  !!u && (/\/storage\/v1\/object\//.test(u) || /\.(pdf|jpe?g|png|webp|heic|heif|gif|bmp|tiff?)$/i.test(u.split('#')[0].split('?')[0]))
+// A row that carries an event placing (position / event name) shows it, with its category and driver, under the pack.
+const hasEvent = (r: Run) => r.position != null || !!r.event_name
 const belongs = (mode: TrackMode, r: Run) => (mode === 'ROLL' ? r.kind === 'ROLL' : r.kind === 'DRAG' && headline(mode, r) != null)
 
 // Columns per page. `better` drives the GAINS colour (time: lower is better; speed: higher).
@@ -89,6 +101,15 @@ const COLS: Record<TrackMode, Col[]> = {
     { label: '1/8 ET', get: (r) => n(r.t201m_s), fmt: f3, better: 'lower', unit: 's' },
     { label: `1/8 ${SPD}`, get: (r) => spd(n(r.v201m_kmh)), fmt: f1, better: 'higher' },
   ],
+  HALF: [
+    { label: 'R/T', get: (r) => n(r.reaction_s), fmt: f3, unit: 's' },
+    { label: '60 FT', get: (r) => n(r.t60ft_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: '1/8 ET', get: (r) => n(r.t201m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: '1/4 ET', get: (r) => n(r.t402m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: `1/4 ${SPD}`, get: (r) => spd(n(r.v402m_kmh)), fmt: f1, better: 'higher' },
+    { label: '1/2 ET', get: (r) => n(r.t804m_s), fmt: f3, better: 'lower', unit: 's' },
+    { label: `1/2 ${SPD}`, get: (r) => spd(n(r.v804m_kmh ?? null)), fmt: f1, better: 'higher' },
+  ],
   ROLL: [
     { label: '100-200', get: (r) => n(r.t100_200_s), fmt: f2, better: 'lower', unit: 's' },
     { label: `DIST (${LEN})`, get: (r) => len(n(r.distance_m)), fmt: f1, better: 'lower' },
@@ -110,7 +131,24 @@ const FIELDS: Record<TrackMode, FField[]> = {
     { key: 'reaction_s', label: 'R/T' }, { key: 't60ft_s', label: '60 FT' }, { key: 't100m_s', label: DIALECT === 'US' ? '330 FT' : '100 M' },
     { key: 't201m_s', label: '1/8 ET' }, { key: 'v201m_kmh', label: `1/8 ${SPD}`, speed: true },
   ],
+  HALF: [
+    { key: 'reaction_s', label: 'R/T' }, { key: 't60ft_s', label: '60 FT' }, { key: 't201m_s', label: '1/8 ET' },
+    { key: 't402m_s', label: '1/4 ET' }, { key: 'v402m_kmh', label: `1/4 ${SPD}`, speed: true },
+    { key: 't804m_s', label: '1/2 ET' }, { key: 'v804m_kmh', label: `1/2 ${SPD}`, speed: true },
+  ],
   ROLL: [{ key: 't100_200_s', label: '100-200 (s)' }, { key: 'distance_m', label: 'DIST (m)' }],
+}
+// Text fields of the form, per page. The 1/2 MILE page is where a timed-event result (Cronos) is typed or corrected:
+// placing, event, category and the link to the public result page. The other pages do not touch these columns.
+type XField = { key: 'position' | 'event_name' | 'category' | 'document_url'; label: string; kind: 'int' | 'text' | 'url'; hint: string }
+const XFIELDS: Record<TrackMode, XField[]> = {
+  QUARTER: [], EIGHTH: [], ROLL: [],
+  HALF: [
+    { key: 'position', label: 'POSITION', kind: 'int', hint: 'e.g. 1' },
+    { key: 'event_name', label: 'EVENT', kind: 'text', hint: 'e.g. Half Mile Brasil' },
+    { key: 'category', label: 'CATEGORY', kind: 'text', hint: 'class' },
+    { key: 'document_url', label: 'RESULT LINK', kind: 'url', hint: 'https://…' },
+  ],
 }
 
 type Client = { name: string | null; email: string | null; phone: string | null; country: string | null; preferred_message_method: string | null; instagram: string | null; facebook: string | null }
@@ -123,7 +161,7 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
   const [loading, setLoading] = useState(true)
   const [car, setCar] = useState<{ brand: string | null; model: string | null; version: string | null; year: number | null } | null>(null)
   const [client, setClient] = useState<Client | null>(null)
-  const emptyForm = () => ({ pack: packName || '', track: '', dmonth: '', dday: '', dyear: '', vals: {} as Record<string, string> })
+  const emptyForm = () => ({ pack: packName || '', track: '', dmonth: '', dday: '', dyear: '', vals: {} as Record<string, string>, text: {} as Record<string, string> })
   const [form, setForm] = useState(emptyForm())
   const [editingId, setEditingId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -215,14 +253,16 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
       const row = d.kind === 'DRAG'
         ? { ...common, kind: 'DRAG', track: d.track || null, driver: d.driver || null, lane: d.lane || null, category: d.category || null,
             reaction_s: d.reaction_s, t60ft_s: d.t60ft_s, t100m_s: d.t100m_s, t201m_s: d.t201m_s, v201m_kmh: d.v201m_kmh,
-            t302m_s: d.t302m_s, t402m_s: d.t402m_s, v402m_kmh: d.v402m_kmh, total_s: d.total_s }
+            t302m_s: d.t302m_s, t402m_s: d.t402m_s, v402m_kmh: d.v402m_kmh, total_s: d.total_s,
+            // the 1/2-mile columns go only when the slip has them — an ordinary slip never names them
+            ...(d.t804m_s != null ? { t804m_s: d.t804m_s, v804m_kmh: d.v804m_kmh ?? null } : {}) }
         : { ...common, kind: 'ROLL', device: d.device || null, t100_200_s: d.t100_200_s, splits: d.splits || [], distance_m: d.distance_m,
             slope_pct: d.slope_pct, temp_c: d.temp_c, altitude_m: d.altitude_m, density_alt_m: d.density_alt_m, valid: d.valid }
       const saved = await insertRun(row)
       if (!saved) return
       await load()
       if (!belongs(mode, saved)) {
-        alert(saved.kind === 'ROLL' ? 'Saved — it is a 100-200 report: see the 100-200 tab.' : `Saved — it is a timeslip: see the ${saved.t402m_s != null ? '1/4 MILE' : '1/8 MILE'} tab.`)
+        alert(saved.kind === 'ROLL' ? 'Saved — it is a 100-200 report: see the 100-200 tab.' : `Saved — it is a timeslip: see the ${saved.t402m_s != null ? '1/4 MILE' : saved.t201m_s != null ? '1/8 MILE' : '1/2 MILE'} tab.`)
       }
       if (d.note) alert(`Saved. Note from the scan: ${d.note}`)
       setReportToClient(false)
@@ -241,8 +281,19 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
       const num = v === '' ? null : parseFloat(v)
       out[fld.key] = num == null || !Number.isFinite(num) ? null : fld.speed && DIALECT === 'US' ? Math.round(num / MPH_PER_KMH * 100) / 100 : num
     }
-    const head = mode === 'QUARTER' ? out.t402m_s : mode === 'EIGHTH' ? out.t201m_s : out.t100_200_s
-    if (head == null) { alert(`Enter the ${mode === 'ROLL' ? '100-200 time' : mode === 'QUARTER' ? '1/4 ET' : '1/8 ET'}.`); return null }
+    const head = mode === 'QUARTER' ? out.t402m_s : mode === 'EIGHTH' ? out.t201m_s : mode === 'HALF' ? out.t804m_s : out.t100_200_s
+    if (head == null) { alert(`Enter the ${mode === 'ROLL' ? '100-200 time' : mode === 'QUARTER' ? '1/4 ET' : mode === 'EIGHTH' ? '1/8 ET' : '1/2 ET'}.`); return null }
+    for (const x of XFIELDS[mode]) {
+      const v = (form.text[x.key] || '').trim()
+      if (x.kind === 'int') {
+        const p = v === '' ? null : parseInt(v, 10)
+        if (p != null && !(Number.isInteger(p) && p > 0)) { alert(`${x.label} must be a whole number (1, 2, 3…).`); return null }
+        out[x.key] = p
+      } else if (x.kind === 'url') {
+        if (v && !/^https?:\/\/\S+$/i.test(v)) { alert(`${x.label} must be a full link (https://…).`); return null }
+        out[x.key] = v || null
+      } else out[x.key] = v || null
+    }
     return {
       ...out,
       pack: form.pack.trim() || null,
@@ -272,7 +323,12 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
       const v = n((r as unknown as Record<string, unknown>)[fld.key])
       vals[fld.key] = v == null ? '' : fld.speed ? spd(v)!.toFixed(1) : String(v)
     }
-    setForm({ pack: r.pack || '', track: (mode === 'ROLL' ? r.device : r.track) || '', dmonth: m ? m[2] : '', dday: m ? m[3] : '', dyear: m ? m[1] : '', vals })
+    const text: Record<string, string> = {}
+    for (const x of XFIELDS[mode]) {
+      const v = (r as unknown as Record<string, unknown>)[x.key]
+      text[x.key] = v == null ? '' : String(v)
+    }
+    setForm({ pack: r.pack || '', track: (mode === 'ROLL' ? r.device : r.track) || '', dmonth: m ? m[2] : '', dday: m ? m[3] : '', dyear: m ? m[1] : '', vals, text })
     setEditingId(r.id)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -293,9 +349,9 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
   }
 
   async function removeRun(r: Run) {
-    // One timeslip feeds both drag tabs — say so before it disappears from the other one too.
-    const both = r.kind === 'DRAG' && r.t201m_s != null && r.t402m_s != null
-    if (!window.confirm(both ? 'Remove this run? It is the same timeslip on the 1/8 MILE and the 1/4 MILE tabs — it leaves both.' : 'Remove this run?')) return
+    // One timeslip feeds every drag tab it has a time for — say so before it disappears from the other ones too.
+    const tabs = r.kind === 'DRAG' ? [r.t201m_s != null ? '1/8 MILE' : null, r.t402m_s != null ? '1/4 MILE' : null, r.t804m_s != null ? '1/2 MILE' : null].filter(Boolean) : []
+    if (!window.confirm(tabs.length > 1 ? `Remove this run? It is the same timeslip on the ${tabs.join(' and the ')} tabs — it leaves ${tabs.length === 2 ? 'both' : 'all of them'}.` : 'Remove this run?')) return
     const { error } = await db.from('track_runs').delete().eq('id', r.id)
     if (error) { alert(error.message); return }
     setRuns((prev) => prev.filter((x) => x.id !== r.id))
@@ -303,7 +359,12 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
 
   // ---- REPORTS -----------------------------------------------------------------------------------------------------
   function runReport(r: Run): string {
-    const m = r.kind === 'ROLL' ? 'ROLL' : r.t402m_s != null ? 'QUARTER' : 'EIGHTH'
+    // A drag row reports as its longest classic distance (1/4, else 1/8); as 1/2 MILE when sent from that tab or when
+    // the half mile is all it has.
+    const m = r.kind === 'ROLL' ? 'ROLL'
+      : (mode === 'HALF' && r.t804m_s != null) || (r.t402m_s == null && r.t201m_s == null) ? 'HALF'
+      : r.t402m_s != null ? 'QUARTER' : 'EIGHTH'
+    const link = r.document_url && !isFileUrl(r.document_url) ? r.document_url : null
     const when = [r.run_date ? fmtDate(r.run_date) : null, r.run_time ? r.run_time.slice(0, 5) : null].filter(Boolean).join(' · ')
     const at = (t: number | null, v: number | null) => `${f3(t)} s${v != null ? ` @ ${f1(spd(v))} ${SPD.toLowerCase()}` : ''}`
     const lines: Array<string | null> = m === 'ROLL'
@@ -322,17 +383,23 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
           r.device ? `*Device:* ${r.device}` : null,
         ]
       : [
-          `🏁 *${m === 'QUARTER' ? '1/4' : '1/8'} MILE PASS*`,
+          `🏁 *${m === 'QUARTER' ? '1/4' : m === 'EIGHTH' ? '1/8' : '1/2'} MILE PASS*`,
           rideTitle ? `*Ride:* ${rideTitle}` : null,
           r.pack ? `*Pack:* ${r.pack}` : null,
-          m === 'QUARTER' ? `*ET:* ${at(n(r.t402m_s), n(r.v402m_kmh))}` : `*ET:* ${at(n(r.t201m_s), n(r.v201m_kmh))}`,
+          m === 'QUARTER' ? `*ET:* ${at(n(r.t402m_s), n(r.v402m_kmh))}` : m === 'EIGHTH' ? `*ET:* ${at(n(r.t201m_s), n(r.v201m_kmh))}` : `*ET:* ${at(n(r.t804m_s), n(r.v804m_kmh))}`,
+          r.position != null ? `*Position:* ${r.position}` : null,
           r.t60ft_s != null ? `*60 ft:* ${f3(n(r.t60ft_s))} s` : null,
           r.t100m_s != null ? `*${DIALECT === 'US' ? '330 ft' : '100 m'}:* ${f3(n(r.t100m_s))} s` : null,
-          m === 'QUARTER' && r.t201m_s != null ? `*1/8:* ${at(n(r.t201m_s), n(r.v201m_kmh))}` : null,
-          m === 'QUARTER' && r.t302m_s != null ? `*${DIALECT === 'US' ? '1000 ft' : '302 m'}:* ${f3(n(r.t302m_s))} s` : null,
+          m !== 'EIGHTH' && r.t201m_s != null ? `*1/8:* ${at(n(r.t201m_s), n(r.v201m_kmh))}` : null,
+          m !== 'EIGHTH' && r.t302m_s != null ? `*${DIALECT === 'US' ? '1000 ft' : '302 m'}:* ${f3(n(r.t302m_s))} s` : null,
+          m === 'HALF' && r.t402m_s != null ? `*1/4:* ${at(n(r.t402m_s), n(r.v402m_kmh))}` : null,
+          m !== 'HALF' && r.t804m_s != null ? `*1/2:* ${at(n(r.t804m_s), n(r.v804m_kmh))}` : null,
           r.reaction_s != null ? `*R/T:* ${f3(n(r.reaction_s))} s` : null,
+          r.event_name ? `*Event:* ${r.event_name}` : null,
+          r.category && (m === 'HALF' || hasEvent(r)) ? `*Category:* ${r.category}` : null,
           when ? `*Date:* ${when}` : null,
           r.track ? `*Track:* ${r.track}` : null,
+          link ? `*Result:* ${link}` : null,
         ]
     return lines.filter(Boolean).join('\n') + '\n\nSent by GZ28 Control App'
   }
@@ -352,9 +419,11 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
     setReporting(true)
     try {
       const body = runReport(reportRun)
-      const doc = reportRun.document_url ? { documentUrl: reportRun.document_url, filename: docName(reportRun) } : {}
+      // only a stored FILE travels as an attachment; a result-page link is already a line of the text
+      const file = isFileUrl(reportRun.document_url) ? reportRun.document_url : null
+      const doc = file ? { documentUrl: file, filename: docName(reportRun) } : {}
       const ok = await sendWa({ toGroupName: reportGroup, body, ...doc })
-      if (ok && reportToClient) await sendToClientChannel(body, reportRun.document_url, doc, `${title} run`)
+      if (ok && reportToClient) await sendToClientChannel(body, file, doc, `${title} run`)
     } finally {
       setReporting(false)
       setReportRun(null)
@@ -484,11 +553,11 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
         const b64: string = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.onerror = reject; r.readAsDataURL(blob) })
         await fetch(`${BASE_PATH}/api/ride-folder`, { method: 'POST', headers: await sessionHeaders(), body: JSON.stringify({ action: 'upload', zone: DIALECT, code: rideCode, name: rideName, filename, subfolder: 'Performance', contentBase64: b64 }) })
       } catch { /* non-fatal */ }
-      const head = cols.find((c) => c.better === 'lower')!
+      const head = (mode === 'HALF' ? cols.find((c) => c.label === '1/2 ET') : undefined) ?? cols.find((c) => c.better === 'lower')!
       const lines = [
         `🏁 *GZ28${DIALECT} · ${title} RECEIPT:*`,
         sheetTitle() ? `*${sheetTitle()}*` : null,
-        best ? `BEST: *${head.fmt(headline(mode, best))} s*${mode !== 'ROLL' ? (() => { const v = mode === 'QUARTER' ? best.v402m_kmh : best.v201m_kmh; return v != null ? ` @ ${f1(spd(n(v)))} ${SPD.toLowerCase()}` : '' })() : ''}${best.run_date ? ` (${fmtDate(best.run_date)})` : ''}` : null,
+        best ? `BEST: *${head.fmt(headline(mode, best))} s*${mode !== 'ROLL' ? (() => { const v = mode === 'QUARTER' ? best.v402m_kmh : mode === 'HALF' ? best.v804m_kmh : best.v201m_kmh; return v != null ? ` @ ${f1(spd(n(v)))} ${SPD.toLowerCase()}` : '' })() : ''}${best.run_date ? ` (${fmtDate(best.run_date)})` : ''}` : null,
         reference && latest && reference !== latest
           ? `${head.label}: FROM ${head.fmt(head.get(reference))} TO *${head.fmt(head.get(latest))}* - GAIN: *${(() => { const g = gainOf(head, latest, reference); return g == null ? '—' : (g > 0 ? '+' : '') + head.fmt(g) + ' s' })()}*`
           : null,
@@ -541,6 +610,12 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
             <input value={form.vals[fld.key] || ''} inputMode="decimal" onChange={(e) => { if (isNumeric(e.target.value)) setForm({ ...form, vals: { ...form.vals, [fld.key]: e.target.value } }) }} className={inputClass} placeholder="0" />
           </div>
         ))}
+        {XFIELDS[mode].map((x) => (
+          <div key={x.key} className={x.kind === 'int' ? 'w-28' : 'min-w-[160px] flex-1'}>
+            <label className="block mb-1 text-sm text-gray-400 font-bold">{x.label}</label>
+            <input value={form.text[x.key] || ''} inputMode={x.kind === 'int' ? 'numeric' : undefined} onChange={(e) => { if (x.kind !== 'int' || /^\d{0,4}$/.test(e.target.value)) setForm({ ...form, text: { ...form.text, [x.key]: e.target.value } }) }} className={inputClass} placeholder={x.hint} />
+          </div>
+        ))}
         <div className="min-w-[300px] flex-1">
           <label className="block mb-1 text-sm text-gray-400 font-bold">DATE</label>
           <div className="flex gap-2">
@@ -588,7 +663,7 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
       <p className="text-sm text-purple-300 -mt-3 mb-6">
         {mode === 'ROLL'
           ? '📷 SCAN REPORT reads the 100-200 km/h report (Dragy and the like) — time, splits, distance, slope and conditions — and saves the run by itself.'
-          : '📷 SCAN TIMESLIP reads the slip and saves the run by itself. One slip feeds both drag tabs: its 1/8 split shows on 1/8 MILE, its finish on 1/4 MILE.'}
+          : '📷 SCAN TIMESLIP reads the slip and saves the run by itself. One slip feeds every drag tab it has a time for: its 1/8 split shows on 1/8 MILE, its 1/4 on 1/4 MILE, its 1/2 on 1/2 MILE.'}
       </p>
 
       {loading ? (
@@ -614,13 +689,18 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
                   <tr key={r.id} className={`border-b border-gray-800 align-top ${isBase(r) ? 'bg-gray-800/40' : r === best ? 'bg-green-900/20' : ''}`}>
                     <td className={`py-3 pr-4 font-bold ${isBase(r) ? 'text-amber-300' : ''}`}>
                       {r.pack || '—'}{r === best ? <span className="ml-2 text-xs font-normal text-green-400">🏆 best</span> : null}
+                      {mode !== 'ROLL' && (hasEvent(r) || (mode === 'HALF' && (r.category || r.driver))) ? (
+                        <div className="text-xs font-normal text-gray-400 mt-1">
+                          {[r.position != null ? `P${r.position}` : null, r.event_name, r.category, r.driver].filter(Boolean).join(' · ')}
+                        </div>
+                      ) : null}
                       {mode === 'ROLL' && r.splits?.length ? <div className="text-xs font-normal text-gray-500 mt-1">{r.splits.map((s) => `100-${s.to} ${f2(s.s)}`).join(' · ')}</div> : null}
                       {mode === 'ROLL' && r.valid != null ? <div className={`text-xs font-normal mt-1 ${r.valid ? 'text-green-400' : 'text-red-400'}`}>{r.valid ? '✅ valid' : '❌ invalid'}</div> : null}
                     </td>
                     {cols.map((c) => <td key={c.label} className="py-3 pr-4 whitespace-nowrap">{c.fmt(c.get(r))}</td>)}
                     <td className="py-3 pr-4 text-gray-400 whitespace-nowrap">{fmtDate(r.run_date)}{r.run_time ? <span className="block text-xs">{r.run_time.slice(0, 5)}</span> : null}</td>
                     <td className="py-3 pr-4 text-sm">{(mode === 'ROLL' ? r.device : r.track) || '—'}</td>
-                    <td className="py-3 pr-4">{r.document_url ? <a href={r.document_url} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline font-bold">VIEW</a> : '—'}</td>
+                    <td className="py-3 pr-4">{r.document_url ? <a href={r.document_url} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline font-bold">{isFileUrl(r.document_url) ? 'VIEW' : 'RESULT'}</a> : '—'}</td>
                     <td className="py-3 text-right">
                       <div className="flex gap-2 justify-end">
                         <button onClick={() => startEdit(r)} className="bg-blue-700 hover:bg-blue-600 px-3 py-1 rounded-xl font-bold text-sm">EDIT</button>

@@ -13,7 +13,7 @@ import { ReportGroupPicker } from '@/components/ReportGroupPicker'
 
 // DYNO primeiro e por padrão (ordem do usuário, 17/ago/2026): dentro de um pack é a
 // página principal — é ela que diz onde o carro está e quanto falta pra meta.
-const TABS = ['DYNO', 'BUILD SHEET', '1/4 MILE', '1/8 MILE', '100-200'] as const
+const TABS = ['DYNO', 'BUILD SHEET', '1/4 MILE', '1/8 MILE', '1/2 MILE', '100-200'] as const
 type Tab = typeof TABS[number]
 
 const DYNO_OPTIONS = ['DynoSolutions DynoJet', 'GZ28US DynoJet', 'GZ28BR ServiTec', 'ArteCarros ServiTec', 'Absoluto']
@@ -2207,7 +2207,7 @@ export default function RidePerformancePage() {
         <BuildSheetSection rideCode={ride.project_code || ''} rideName={ride.project_name || ''} rideTitle={title} carLine={carLine} tuneBase={tuneBase} buildNo={buildNo} client={client} tuneOnly={isBaselineName(buildName)} />
       ) : (
         // 1/4 MILE · 1/8 MILE · 100-200 (Márcio, 10/10/2026): «same standards of the dyno page» — components/TrackSection.
-        <TrackSection key={tab} mode={tab === '1/4 MILE' ? 'QUARTER' : tab === '1/8 MILE' ? 'EIGHTH' : 'ROLL'} rideId={rideId} rideCode={ride.project_code || ''} rideName={ride.project_name || ''} rideTitle={title} buildNo={buildNo} packName={buildName} />
+        <TrackSection key={tab} mode={tab === '1/4 MILE' ? 'QUARTER' : tab === '1/8 MILE' ? 'EIGHTH' : tab === '1/2 MILE' ? 'HALF' : 'ROLL'} rideId={rideId} rideCode={ride.project_code || ''} rideName={ride.project_name || ''} rideTitle={title} buildNo={buildNo} packName={buildName} />
       )}
     </main>
   )
