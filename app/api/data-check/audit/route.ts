@@ -6,6 +6,7 @@ import { auditBucketOrders } from '@/lib/auditBucketOrders.server'
 import { auditPayer } from '@/lib/auditPayer.server'
 import { auditDiscount } from '@/lib/auditDiscount.server'
 import { closeScore } from '@/lib/closeScore.server'
+import { auditStripeIgnored } from '@/lib/auditStripeIgnored.server'
 
 // AUDITORIA DO DATA CHECKER (DC 1.51.0 — João, 10/set/2026, depois do Márcio: todo lançamento é do AUTO-BOOK; o AUTO-LINK só casa
 // e audita; o Data Checker mostra a prova e pergunta). SÓ LEITURA: cinco módulos leem as tabelas e devolvem { items, summary };
@@ -42,7 +43,8 @@ export async function GET(req: NextRequest) {
       for (const r of data || []) { const k = r.check_key + '|' + r.row_id; if (seen.has(k)) continue; seen.add(k); if (r.new_value !== 'UNDISMISS' && r.new_value !== 'DESFEITO') hidden.add(k) }
       return hidden.size
     })
-    const [wires, bucketOrders, payer, discount] = await Promise.all([part(() => auditWires(db)), part(() => auditBucketOrders(db)), part(() => auditPayer(db)), part(() => auditDiscount(db))])
+    // stripeIgnored (21/12/2026): checkout PAGA que o webhook IGNOROU — card próprio, FORA do placar do fechamento (não é linha do banco nem do app).
+    const [wires, bucketOrders, payer, discount, stripeIgnored] = await Promise.all([part(() => auditWires(db)), part(() => auditBucketOrders(db)), part(() => auditPayer(db)), part(() => auditDiscount(db)), part(() => auditStripeIgnored(db))])
     const visible = (card: string, x: unknown) => (hasItems(x) ? x.items.filter((it: any) => !hidden.has(card + '|' + String(it.key).slice(0, 150))) : [])
     const findings = [...visible(CARD.wires, wires), ...visible(CARD.bucketOrders, bucketOrders), ...visible(CARD.payer, payer), ...visible(CARD.discount, discount)]
     const noBankSeen = new Set([...hidden].filter(k => k.startsWith(CARD.noBank + '|')).map(k => k.slice(CARD.noBank.length + 1)))
@@ -77,7 +79,7 @@ export async function GET(req: NextRequest) {
         for (const r of data || []) open_bank_ids.push(String(r.id))
       }
     } catch { open_bank_ids = null }   // sem essa leitura o card não sabe o que já conta na Conciliação: os itens com linha do banco aparecem sem contar e o card diz SINAL
-    return NextResponse.json({ ok: true, wires, bucketOrders, payer, discount, noBank, close, open_bank_ids, live_proof_until: liveProofUntil, dismissals_read: typeof dis === 'number' })
+    return NextResponse.json({ ok: true, wires, bucketOrders, payer, discount, noBank, stripeIgnored, close, open_bank_ids, live_proof_until: liveProofUntil, dismissals_read: typeof dis === 'number' })
   } catch (e) {
     return NextResponse.json({ error: msgOf(e) }, { status: 500 })
   }

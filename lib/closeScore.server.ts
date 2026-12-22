@@ -28,6 +28,7 @@ import { foraDoDinheiro } from './estorno'
 import { isBR } from '@/lib/books'
 import { PARTNER_CODES } from '@/lib/partners'
 import { isQuote } from '@/lib/invoiceStage'
+import { noMoneyMoved } from '@/lib/noMoneyMoved'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -389,8 +390,10 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
     const who = whoPaidCopy(p.r)
     const inWindow = p.date >= R.REGIONS_OPENED && !!judgeUntil && p.date <= judgeUntil
     if (who !== 'GZ28US') {
+      // Onde nenhum dinheiro andou não há pagador a dizer (lib/noMoneyMoved.ts, 21/12/2026 — a mesma régua de blindPayers): valor zero, estoque
+      // DOADO e despesa de invoice de valor zero alimentada pelo estoque (stock_source_type STOCK/DONATED) não travam o mês.
       // Sem pagador nenhum e sem linha: o DFC assume Regions. A pergunta é do card «Quem pagou esta conta?»; aqui trava o mês (blind_no_bank).
-      if (!who && p.amount > 0.005 && inWindow && !lineFor(p.table, p.r)) { const a = acc.get(p.date.slice(0, 7)); if (a) { a.blind += p.amount; a.blindN++ } }
+      if (!who && p.amount > 0.005 && !noMoneyMoved(p.r, p.amount) && inWindow && !lineFor(p.table, p.r)) { const a = acc.get(p.date.slice(0, 7)); if (a) { a.blind += p.amount; a.blindN++ } }
       continue
     }
     if (p.amount <= 0.005) { if (p.amount < -0.005) skip('refund_paid', -p.amount); continue }
@@ -598,7 +601,7 @@ export async function closeScore(db: any, opts: CloseOpts = {}): Promise<CloseSc
   const [bank, accounts, invoiceExpenses, fixedExpenses, expenses, goods, goodExpenses, inputs, inventory, payments, invoices, fixedSuppliers, cashBalances, financingEvents, capitalEvents] = await Promise.all([
     fetchBankLines(db, 'id, item_id, date, amount, name, merchant, pending, plaid_id, match_status, match_engine, matched_table, matched_id'),
     fetchAll(db, 'bank_accounts', 'id, institution, display_name, status'),   // NUNCA o token
-    fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status'),
+    fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status, stock_source_type'),
     fetchAll(db, 'fixed_cost_expenses', 'id, supplier_id, description, amount, expense_date, payment_date, paid_from, paid_to, source, payment_method, bank_transaction_id'),
     expensesRows(db, 'id, description, type, amount, expense_date, payment_date, origin, paid_from, paid_to, source, payment_method, payment_reference, order_number, cancel_status'),   // + bank_transaction_id quando a migration rodou
     fetchAll(db, 'assets', 'id, description, supplier, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status'),

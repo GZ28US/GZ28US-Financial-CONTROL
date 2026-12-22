@@ -14,6 +14,7 @@ import { foraDoDinheiro } from '@/lib/estorno'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { isBR } from '@/lib/books'
 import { isHired, stageOf } from '@/lib/invoiceStage'
+import { noMoneyMoved, type NoMoneyReason } from '@/lib/noMoneyMoved'
 import { PARTNERS, PARTNER_CODES, isOwnerPosition, isPartnerCode, partnerOf, relationOf } from '@/lib/partners'
 
 const num = (v: unknown) => parseFloat(String(v)) || 0
@@ -133,7 +134,7 @@ export async function assembleFinData(f: FinFetch, opts: { withFixes?: boolean }
     // a derruba no banco. Está preenchida em 0 de 220 linhas (medido) — o corte
     // abaixo continua de pé só pra nenhuma linha teimosa virar caixa.
     fetchAll('invoice_incomes', 'id, invoice_id, amount, payment_date, paid_at, source, paid_to, description, mirror_expense_id, receipt_url'),
-    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status, trade_income_id'),
+    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status, trade_income_id, stock_source_type, stock_donor'),
     // base_tributavel é a base do imposto e do desconto (coluna GERADA, o Postgres
     // calcula). O paid_from do ITEM sai do select: ele só existia pra zerar a linha
     // do cliente, e sem CLIENT no app US a coluna é vazia nas 804 linhas (medido) —
@@ -266,19 +267,36 @@ export function whoPaid(r: { paid_from?: string | null; source?: string | null }
 // lido pelo motor único (lib/contaCorrente.server.ts). O GOT/PAID/net que brAccount devolvia era uma quarta fórmula que ninguém
 // mostrava como saldo — saiu. Fica o CEGO do Data Checker: linha PAGA (payment_date) sem pagador nenhum (nem paid_from nem um
 // SOURCE do vocabulário), que o DFC assume Regions até alguém dizer. TODAS as tabelas, inclusive PESSOAL e estoque doado.
-export function blindPayers(d: FinData) {
-  let blind = 0, blindN = 0
-  const scan = (rows: any[], amt: (r: any) => number) => {
+// ONDE NENHUM DINHEIRO ANDOU NÃO HÁ PAGADOR A DIZER (FIN 0.22.3, 21/12/2026 — lib/noMoneyMoved.ts): linha de valor zero, estoque
+// DOADO e despesa de invoice de valor zero alimentada pelo estoque (stock_source_type STOCK/DONATED) saem do CEGO. O fornecedor 'STOCK' sozinho
+// não tira ninguém. Para a linha paga de valor zero não sumir calada, blindScan devolve também `zeroPaid` (card próprio no Data
+// Checker: «Linha paga com valor zero») — TODA linha paga de valor zero, com ou sem pagador, menos a que é zero de propósito
+// (doada / alimentada por estoque doado).
+export type BlindRow = { tabela: string; linha: any; valor: number }
+export function blindScan(d: FinData) {
+  const blind: BlindRow[] = [], zeroPaid: (BlindRow & { semPagador: boolean })[] = [], skipped: (BlindRow & { motivo: NoMoneyReason })[] = []
+  // `moved` = o valor que decide se dinheiro andou. No estoque é o da COMPRA (qtyLine): stockLine zera a peça baixada para um carro,
+  // e quantidade zero não apaga a compra.
+  const scan = (tabela: string, rows: any[], amt: (r: any) => number, moved: (r: any) => number = amt) => {
     for (const r of rows) {
-      if (!r.payment_date || whoPaid(r)) continue
-      blind += amt(r); blindN++
+      if (!r.payment_date) continue
+      const semPagador = !whoPaid(r)
+      const motivo = noMoneyMoved(r, moved(r))
+      if (motivo === 'ZERO') zeroPaid.push({ tabela, linha: r, valor: moved(r), semPagador })
+      if (!semPagador) continue
+      if (motivo) { skipped.push({ tabela, linha: r, valor: amt(r), motivo }); continue }
+      blind.push({ tabela, linha: r, valor: amt(r) })
     }
   }
-  scan(d.invExpenses, expLine); scan(d.goods, qtyLine); scan(d.goodExpenses, r => num(r.amount))
-  scan(d.inputs, qtyLine); scan(d.inventory, stockLine)
-  scan(d.fixedExpenses, r => num(r.amount)); scan(d.expenses, r => num(r.amount))
-  scan(d.partnerCharges.map(c => ({ ...c.linha, __v: c.valor })), r => r.__v)
-  return { blind, blindN }
+  scan('invoice_expenses', d.invExpenses, expLine); scan('assets', d.goods, qtyLine); scan('assets_expenses', d.goodExpenses, r => num(r.amount))
+  scan('inputs', d.inputs, qtyLine); scan('inventory', d.inventory, stockLine, qtyLine)
+  scan('fixed_cost_expenses', d.fixedExpenses, r => num(r.amount)); scan('staff_expenses', d.expenses, r => num(r.amount))
+  for (const c of d.partnerCharges) scan(c.tabela, [c.linha], () => c.valor)
+  return { blind, zeroPaid, skipped }
+}
+export function blindPayers(d: FinData) {
+  const { blind } = blindScan(d)
+  return { blind: blind.reduce((s, x) => s + x.valor, 0), blindN: blind.length }
 }
 
 // ── Totais por invoice (mesmas fórmulas da tela de invoices) ────────────────

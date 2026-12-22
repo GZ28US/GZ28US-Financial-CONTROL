@@ -30,7 +30,8 @@ import { loadFinancials, invoiceTotals, invoiceMeta, ledgerTotals, expLine, qtyL
 import { DC_CHANGELOG } from '@/lib/dcVersion'
 import { NATURES, NATURE_LABEL, NATURE_HINT, type Nature } from '@/lib/itemNature'
 import { classifyInput } from '@/lib/inputsCategory'
-import { blindPayers, whoPaid, loadContasCorrentes } from '@/lib/financials'
+import { blindScan, whoPaid, loadContasCorrentes } from '@/lib/financials'
+import { noMoneyMoved } from '@/lib/noMoneyMoved'
 import type { EnginesAudit } from '@/lib/enginesAudit.server'   // só o tipo: o sinal vem pela rota
 import type { AuditItem as AuditItemT } from '@/lib/auditWires.server'   // só os tipos (DC 1.51.0): o sinal vem por /api/data-check/audit
 import type { CloseScore, CloseMonth } from '@/lib/closeScore.server'
@@ -132,7 +133,7 @@ type EnginesSignal = { state: 'loading' | 'error' | 'ok'; needsMigration: boolea
 // AUDITORIA SÓ LEITURA (DC 1.51.0): cinco módulos por /api/data-check/audit — cada um { items, summary } ou { error } (falha isolada).
 type AuditPart = { items: AuditItemT[]; summary: Record<string, number | string> } | { error: string }
 type ClosePart = (Omit<CloseScore, 'items'> & { items_n?: number }) | { error: string }
-type AuditPayload = { wires: AuditPart; bucketOrders: AuditPart; payer: AuditPart; discount: AuditPart; noBank: AuditPart; close: ClosePart; open_bank_ids: string[] | null; live_proof_until: string | null }
+type AuditPayload = { wires: AuditPart; bucketOrders: AuditPart; payer: AuditPart; discount: AuditPart; noBank: AuditPart; stripeIgnored?: AuditPart; close: ClosePart; open_bank_ids: string[] | null; live_proof_until: string | null }
 type AuditSignal = { state: 'loading' | 'error' | 'ok'; data: AuditPayload | null; error?: string }
 // CONTA CORRENTE BRASIL = FLOW CALCULADO (30/11/2026; era o saldo das shopping invoices até 23/10): o mesmo saldo do GZ-FLOW e do Balanço, pela rota /api/crossing/balance.
 type CrossingSignal = { state: 'loading' | 'error' | 'ok'; data: CrossingBalance | null; error?: string }
@@ -248,7 +249,7 @@ const NATURE_TAG: Record<Nature, string> = {
 // O resto conta e aceita VISTO com memória, pela chave estável do módulo. Sinal que não veio é SINAL, nunca verde.
 const AUDIT_TAG: Record<string, string> = { bank_transactions: 'BANCO', invoice_expenses: 'LINHA', fixed_cost_expenses: 'FIXO', inputs: 'SUPPLY', inventory: 'ESTOQUE', assets: 'GOODS', assets_expenses: 'GOODS', staff_expenses: 'FOLHA', invoice_incomes: 'INCOME', cash_balances: 'EXTRATO', invoices: 'INVOICE', parts_database: 'PEÇA' }
 const AUDIT_HREF: Record<string, string> = { bank_transactions: '/adm/bank', invoice_expenses: '/invoices', fixed_cost_expenses: '/costs/fixed', inputs: '/supplies', inventory: '/inventory', assets: '/goods', assets_expenses: '/goods', staff_expenses: '/staff', invoice_incomes: '/invoices', cash_balances: '/adm/financials/ledgers', parts_database: '/parts' }
-function auditItems(sig: AuditSignal, mod: 'wires' | 'bucketOrders' | 'payer' | 'discount' | 'noBank', cardKey: string, codes: Record<string, string>): Item[] {
+function auditItems(sig: AuditSignal, mod: 'wires' | 'bucketOrders' | 'payer' | 'discount' | 'noBank' | 'stripeIgnored', cardKey: string, codes: Record<string, string>): Item[] {
   if (sig.state === 'loading') return [{ href: '/adm/check', code: 'SINAL', label: 'lendo a auditoria… esta conferência ainda não rodou', extra: 'se persistir, o sinal de /api/data-check/audit não chegou — recarregue' }]
   const part = sig.data ? sig.data[mod] : null
   if (sig.state === 'error' || !sig.data || !part || 'error' in part) return [{ href: '/adm/check', code: 'SINAL', label: 'sinal da auditoria indisponível — esta conferência NÃO rodou', extra: String((part && 'error' in part ? part.error : sig.error) || 'recarregue').slice(0, 160) }]
@@ -682,22 +683,22 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
   // PAGOU, NÓS) somavam paid_from/paid_to SOLTOS (brAccount) e davam outro saldo — saíram em 14/set. Fica o CEGO, que não é saldo:
   // linha paga sem pagador nenhum, que o DFC assume Regions até alguém dizer.
   {
-    const acc = blindPayers(d)   // só para o CEGO (a régua que era do brAccount, que saiu em 19/12/2026)
+    // UMA RÉGUA (FIN 0.22.3, 21/12/2026 — lib/noMoneyMoved.ts, a mesma de blindPayers e do placar do fechamento): onde nenhum dinheiro
+    // andou não há pagador a dizer. Saem do CEGO a linha de valor zero, o estoque DOADO e a despesa de invoice alimentada pelo estoque
+    // (stock_source_type STOCK/DONATED; o fornecedor 'STOCK' sozinho não tira ninguém). Aparecem contadas ao lado, e a de valor zero
+    // tem card próprio («Linha paga com valor zero») para não sumir calada.
+    const scan = blindScan(d)
+    const acc = { blind: scan.blind.reduce((s, x) => s + x.valor, 0), blindN: scan.blind.length }
     // CEGO nas tabelas SEM escolha (12/set/2026): SUPPLIES, ESTOQUE e CUSTO FIXO saíram do
     // «Quem pagou esta conta?» — lá os pagadores são GZ28US pela régua. As linhas pagas sem
-    // pagador desses três continuam no CEGO (brAccount não mudou), então o item separa: as
-    // compradas se gravam no card «PAID FROM de SUPPLIES, ESTOQUE e CUSTO FIXO»; o estoque
-    // DOADO não tem pagador e só aparece contado, para o CEGO não parecer pendência de alguém.
-    // A mesma régua do brAccount: linha com payment_date e whoPaid vazio, de qualquer valor.
-    const blindOf = (rows: any[], amt: (r: any) => number) => rows.filter((r: any) => r.payment_date && !whoPaid(r)).map(amt)
-    const houseBlind = [
-      ...blindOf(d.inputs, qtyLine),
-      ...blindOf(d.inventory.filter((r: any) => r.source_type !== 'DONATED'), qtyLine),
-      ...blindOf(d.fixedExpenses, (r: any) => parseFloat(r.amount) || 0),
-    ]
-    const donatedBlind = blindOf(d.inventory.filter((r: any) => r.source_type === 'DONATED'), qtyLine)
+    // pagador desses três continuam no CEGO, então o item separa: as compradas se gravam no
+    // card «PAID FROM de SUPPLIES, ESTOQUE e CUSTO FIXO».
+    const HOUSE_TABLES = new Set(['inputs', 'inventory', 'fixed_cost_expenses'])
+    const houseBlind = scan.blind.filter(x => HOUSE_TABLES.has(x.tabela)).map(x => x.tabela === 'inventory' ? qtyLine(x.linha) : x.valor)   // estoque pelo valor da COMPRA, como no card que grava a régua
+    const outN = (m: string) => scan.skipped.filter(x => x.motivo === m).length
+    const outDonated = scan.skipped.filter(x => x.motivo === 'DONATED')
     const sumV = (v: number[]) => v.reduce((s, x) => s + x, 0)
-    const otherBlind = acc.blindN - houseBlind.length - donatedBlind.length
+    const otherBlind = acc.blindN - houseBlind.length
     const cx = crossing.state === 'ok' ? crossing.data : null
     const saldo: Item[] = cx
       ? [
@@ -711,7 +712,7 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
           : { href: '/adm/check', code: 'SINAL', label: 'flow calculado indisponível — saldo NÃO calculado', extra: String(crossing.error || 'recarregue').slice(0, 160) }]
     const items: Item[] = [
       ...saldo,
-      { href: '/adm/check', code: 'CEGO', label: acc.blindN + ' linha(s) paga(s) sem pagador nenhum: ' + usd(acc.blind), extra: 'nem paid_from nem SOURCE: o DFC assume Regions (linha sem pagador não entra no flow até alguém dizer quem pagou)' + (otherBlind > 0 ? ` — as ${otherBlind} de invoice, asset e staff se decidem no card «Quem pagou esta conta?»` : '') + (houseBlind.length ? ` — ${houseBlind.length} (${usd(sumV(houseBlind))}) são de SUPPLIES, ESTOQUE comprado ou CUSTO FIXO, onde não há escolha: o card «PAID FROM de SUPPLIES, ESTOQUE e CUSTO FIXO» grava a régua (GZ28US)` : '') + (donatedBlind.length ? ` — ${donatedBlind.length} (${usd(sumV(donatedBlind))}) são estoque DOADO, que não tem pagador: não há o que decidir` : ''), link: { href: BASE_PATH + '/adm/check', label: 'QUEM PAGOU ↗' } },
+      { href: '/adm/check', code: 'CEGO', label: acc.blindN + ' linha(s) paga(s) sem pagador nenhum: ' + usd(acc.blind), extra: 'nem paid_from nem SOURCE: o DFC assume Regions (linha sem pagador não entra no flow até alguém dizer quem pagou)' + (otherBlind > 0 ? ` — as ${otherBlind} de invoice, asset e staff se decidem no card «Quem pagou esta conta?»` : '') + (houseBlind.length ? ` — ${houseBlind.length} (${usd(sumV(houseBlind))}) são de SUPPLIES, ESTOQUE comprado ou CUSTO FIXO, onde não há escolha: o card «PAID FROM de SUPPLIES, ESTOQUE e CUSTO FIXO» grava a régua (GZ28US)` : '') + (scan.skipped.length ? ` — FORA desta conta, porque nenhum dinheiro andou: ${[outDonated.length ? `${outDonated.length} de estoque DOADO (${usd(sumV(outDonated.map(x => qtyLine(x.linha))))})` : '', outN('FROM_STOCK') ? `${outN('FROM_STOCK')} despesa(s) de invoice de valor zero alimentada(s) pelo estoque` : '', outN('ZERO') ? `${outN('ZERO')} de valor zero (card «Linha paga com valor zero»)` : ''].filter(Boolean).join(' · ')}` : ''), link: { href: BASE_PATH + '/adm/check', label: 'QUEM PAGOU ↗' } },
     ]
     checks.push({ group: 'FINANCIAL', key: 'br-account', good: true, title: 'Conta corrente GZ28LEGACY/GZ28BR', blocks: (cx ? (cx.brOwesUs >= 0 ? 'a BR nos deve ' : 'nós devemos à BR ') + usd(Math.abs(cx.brOwesUs)) : crossing.state === 'loading' ? 'lendo o saldo…' : 'saldo NÃO calculado') + ' — pelo flow calculado; notícia, não pendência', why: 'A conta corrente com o Brasil é CALCULADA (23/10/2026; Márcio 30/11/2026: «tudo pelo flow calculado»): cada fato mora uma vez, no app dele — despesa com PAID BY e renda com PAID FOR da outra empresa, nos dois apps — mais as transferências. GZ28LEGACY e GZ28BR somam do mesmo lado. É o mesmo número do GZ-FLOW e do Balanço. As shopping invoices 006.N / 085.N são histórico de um espelho encerrado e não entram na conta. O CEGO continua: linha paga sem pagador nenhum, que o DFC conta como Regions.', items })
   }
@@ -743,6 +744,15 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
       group: 'FINANCIAL', key: 'audit-payer', title: 'Quem pagou de verdade? (a conta corrente GZ28LEGACY/GZ28BR lê isto)', blocks: 'a conta corrente GZ28LEGACY/GZ28BR lança o contrário do que houve e o DRE soma a mesma compra duas vezes',
       why: 'A conta corrente com a GZ28LEGACY/GZ28BR (o Balanço e o card «Conta corrente GZ28LEGACY/GZ28BR») lê QUEM PAGOU cada linha, e o DRE soma cada custo uma vez por linha. PAGOU US: a linha diz que a GZ28LEGACY/GZ28BR (ou um sócio) pagou, mas a Regions tem a saída ao centavo a até 3 dias, com o nome ou um valor distinto — o motor tira do pool quem pagou por fora, a linha do banco fica sem dono e a conta corrente lança o contrário do que houve (esse item mostra a prova e conta uma vez só, na Conciliação). COBRADO 2×: a mesma compra em duas invoices do cliente intercompany (US.006), mesmo PayPal ou mesmo texto a até 3 dias, custos iguais ou pela convenção antiga (+10% + FL Tax). FORN. GZ28: linha cujo fornecedor é a própria GZ28US esconde o vendedor real — defeito de cadastro: o dinheiro do DRE e do DFC não muda, por isso vale $0 no impacto e no placar (o valor fica no título). Só leitura: quem corrige é gente, no editor; VISTO quando estiver certo.',
       items, impact: items.filter(i => !i.info).reduce((s, i) => s + (i.amount || 0), 0),
+    })
+  }
+  // STRIPE: PAGO E IGNORADO (DC 1.60.0, 21/12/2026 — lib/auditStripeIgnored.server.ts; só leitura, não muda como pagamento é lançado).
+  {
+    const items = auditItems(audit, 'stripeIgnored', 'audit-stripe-ignored', { IGNORED_PAID: 'PAGO·IGNORADO', IGNORED_BOOKED: 'JÁ LANÇADA' })
+    checks.push({
+      group: 'FINANCIAL', key: 'audit-stripe-ignored', title: 'Stripe: cliente pagou e o app ignorou o evento', blocks: 'o dinheiro entrou na Stripe e nenhuma invoice recebeu a renda: o cliente segue devendo no app, o A/R e a receita ficam errados',
+      why: 'O webhook da Stripe grava todo evento e decide DONE, IGNORED ou ERROR. Checkout que chega PAGA (payment_status paid, livemode) e termina IGNORED não lançava nada e não avisava ninguém. O motivo de sempre é «session not from the Control App»: Payment Link criado direto no painel da Stripe, que o app não tem como casar com uma invoice. Cada item traz o valor, a data (Orlando), quem pagou e o MOTIVO, mais a procura da renda em três lugares (renda de invoice do US, venda de estoque e renda do app BR): quando o id da Stripe (pi_/cs_/plink_) está escrito numa linha já paga, o item vem como JÁ LANÇADA e não soma — o lançamento à mão é pelo líquido, então valor igual não serve de prova. Conserto de gente: lance a renda na invoice certa (ou dê a baixa na renda a receber) e dê VISTO. Link gerado pelo app (botão de cobrança da invoice) não cai aqui — esse o app lança sozinho.',
+      items, impact: items.filter(i => !i.info && i.code !== 'SINAL').reduce((s, i) => s + (i.amount || 0), 0),
     })
   }
   {
@@ -1047,10 +1057,10 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
     const items: Item[] = [
       // Auditoria do João (25/ago): 310 das 937 eram linhas NÃO PAGAS — quem pagou?
       // ninguém ainda. O paid_from nasce na hora do pagamento; só linha PAGA entra.
-      ...d.invExpenses.filter((e: any) => !e.paid_from && e.payment_date).map((e: any) => { const m = invoiceMeta(d, e.invoice_id); return mk('invoice_expenses', e, 'PROJ', m.href, [m.code, m.car, e.item, e.supplier].filter(Boolean).join(' · '), expLine(e)) }),
-      ...d.expenses.filter((e: any) => !e.paid_from && e.payment_date).map((e: any) => mk('staff_expenses', e, e.origin === 'PERSONAL' ? 'PESSOAL' : 'FOLHA', '/staff', e.description || e.type || '', parseFloat(e.amount) || 0)),
-      ...d.goods.filter((g: any) => !g.paid_from && g.payment_date).map((g: any) => mk('assets', g, 'GOODS', '/goods', [g.description, g.supplier].filter(Boolean).join(' · '), qtyLine(g))),
-      ...d.goodExpenses.filter((g: any) => !g.paid_from && g.payment_date).map((g: any) => mk('assets_expenses', g, 'GOODS', '/goods', g.description || '', parseFloat(g.amount) || 0)),
+      ...d.invExpenses.filter((e: any) => !e.paid_from && e.payment_date && !noMoneyMoved(e, expLine(e))).map((e: any) => { const m = invoiceMeta(d, e.invoice_id); return mk('invoice_expenses', e, 'PROJ', m.href, [m.code, m.car, e.item, e.supplier].filter(Boolean).join(' · '), expLine(e)) }),
+      ...d.expenses.filter((e: any) => !e.paid_from && e.payment_date && !noMoneyMoved(e, parseFloat(e.amount) || 0)).map((e: any) => mk('staff_expenses', e, e.origin === 'PERSONAL' ? 'PESSOAL' : 'FOLHA', '/staff', e.description || e.type || '', parseFloat(e.amount) || 0)),
+      ...d.goods.filter((g: any) => !g.paid_from && g.payment_date && !noMoneyMoved(g, qtyLine(g))).map((g: any) => mk('assets', g, 'GOODS', '/goods', [g.description, g.supplier].filter(Boolean).join(' · '), qtyLine(g))),
+      ...d.goodExpenses.filter((g: any) => !g.paid_from && g.payment_date && !noMoneyMoved(g, parseFloat(g.amount) || 0)).map((g: any) => mk('assets_expenses', g, 'GOODS', '/goods', g.description || '', parseFloat(g.amount) || 0)),
     ].sort((a, b) => Number(!!b.certain) - Number(!!a.certain) || (b.amount || 0) - (a.amount || 0))
     checks.push({
       group: 'FINANCIAL', key: 'paid-from', title: 'Quem pagou esta conta?', blocks: 'o caixa por banco sai errado e a conciliação não fecha',
@@ -1080,15 +1090,37 @@ function buildChecks(d: FinData, bank: BankSignal, tax: TaxSignal, duty: DutySig
       return { ...it, fix, suggest: HOUSE_PAYER, certain: !!it.certain && it.suggest === HOUSE_PAYER, extra: [it.extra, 'régua: GZ28US'].filter(Boolean).join(' · ') }
     }
     const houseItems: Item[] = [
-      ...d.inputs.filter((x: any) => !x.paid_from && x.payment_date).map((x: any) => house(mk('inputs', x, 'INPUT', '/supplies', [x.description, x.category].filter(Boolean).join(' · '), qtyLine(x)), 'SUPPLIES')),
-      ...d.inventory.filter((x: any) => x.source_type !== 'DONATED' && !x.paid_from && x.payment_date).map((x: any) => house(mk('inventory', x, 'STOCK', '/inventory', x.description || '', qtyLine(x)), 'ESTOQUE')),
-      ...d.fixedExpenses.filter((e: any) => !e.paid_from && e.payment_date).map((e: any) => house(mk('fixed_cost_expenses', e, 'FIXO', e.supplier_id ? '/costs/fixed/' + e.supplier_id : '/costs/fixed', [d.fixedSuppliers.get(e.supplier_id)?.company, e.description].filter(Boolean).join(' · '), parseFloat(e.amount) || 0), 'CUSTO FIXO')),
+      ...d.inputs.filter((x: any) => !x.paid_from && x.payment_date && !noMoneyMoved(x, qtyLine(x))).map((x: any) => house(mk('inputs', x, 'INPUT', '/supplies', [x.description, x.category].filter(Boolean).join(' · '), qtyLine(x)), 'SUPPLIES')),
+      ...d.inventory.filter((x: any) => !x.paid_from && x.payment_date && !noMoneyMoved(x, qtyLine(x))).map((x: any) => house(mk('inventory', x, 'STOCK', '/inventory', x.description || '', qtyLine(x)), 'ESTOQUE')),
+      ...d.fixedExpenses.filter((e: any) => !e.paid_from && e.payment_date && !noMoneyMoved(e, parseFloat(e.amount) || 0)).map((e: any) => house(mk('fixed_cost_expenses', e, 'FIXO', e.supplier_id ? '/costs/fixed/' + e.supplier_id : '/costs/fixed', [d.fixedSuppliers.get(e.supplier_id)?.company, e.description].filter(Boolean).join(' · '), parseFloat(e.amount) || 0), 'CUSTO FIXO')),
     ].sort((a, b) => Number(!!b.certain) - Number(!!a.certain) || (b.amount || 0) - (a.amount || 0))
     checks.push({
       group: 'FINANCIAL', key: 'house-payer', title: 'PAID BY de SUPPLIES, ESTOQUE e CUSTO FIXO: gravar a régua', blocks: 'sem PAID FROM gravado, a linha paga depende do SOURCE antigo ou fica CEGA na conta corrente GZ28LEGACY/GZ28BR (o DFC a lê como Regions sem ninguém ter dito)',
       why: 'SUPPLIES, ESTOQUE e CUSTO FIXO não têm escolha de pagador (Márcio, 11/set/2026: PAID FROM e PAID TO sempre GZ28US, escondidos). A tela grava os dois quando a linha nasce e quando o pagamento nasce com o campo vazio — mas a linha que JÁ estava paga sem PAID FROM não passa por nenhum desses momentos, e editar não inventa pagador. Este card é o caminho dela: o FIX grava GZ28US (a única opção), com trilha. Entram sozinhas (AUTO-RUN, com DESFAZER no card verde «O app preencheu sozinho») só as que têm prova da própria linha — casada com a Regions, a irmã do mesmo pedido já diz GZ28US, ou o SOURCE antigo limpo dizendo GZ28US; o resto espera um clique. Prova apontando GZ28LEGACY/GZ28BR aparece como CONFLITO e não tem certo: pagador fora da régua é conversa com o Márcio. Estoque DOADO não entra — peça doada não foi comprada e não tem pagador.',
       items: houseItems, impact: houseItems.reduce((s, i) => s + (i.amount || 0), 0),
     })
+
+    // LINHA PAGA COM VALOR ZERO (DC 1.60.0 / FIN 0.22.3, 21/12/2026). A régua do pagador (lib/noMoneyMoved.ts) deixou de perguntar
+    // «quem pagou?» à linha de valor zero — nada saiu de caixa nenhum. Para ela não sumir calada, mora aqui: TODA linha com
+    // payment_date e valor zero, com ou sem pagador (menos a que é zero de propósito: doada ou alimentada pelo estoque).
+    {
+      const TAG: Record<string, string> = { invoice_expenses: 'PROJ', staff_expenses: 'STAFF', assets: 'GOODS', assets_expenses: 'GOODS', inputs: 'INPUT', inventory: 'STOCK', fixed_cost_expenses: 'FIXO' }
+      const zeroItems: Item[] = blindScan(d).zeroPaid.map(x => {
+        const r = x.linha
+        const m = x.tabela === 'invoice_expenses' ? invoiceMeta(d, r.invoice_id) : null
+        const href = m ? m.href : x.tabela === 'staff_expenses' ? '/staff' : x.tabela === 'inputs' ? '/supplies' : x.tabela === 'inventory' ? '/inventory' : x.tabela === 'fixed_cost_expenses' ? (r.supplier_id ? '/costs/fixed/' + r.supplier_id : '/costs/fixed') : '/goods'
+        const texto = [m ? m.code : '', m ? m.car : '', x.tabela === 'fixed_cost_expenses' ? d.fixedSuppliers.get(r.supplier_id)?.company : '', r.item || r.description || r.type, r.supplier].filter(Boolean).join(' · ').replace(/\s+/g, ' ').slice(0, 110)
+        const who = whoPaid(r)
+        return { href, code: TAG[x.tabela] || x.tabela.toUpperCase().slice(0, 8), label: texto || '(sem descrição)', when: String(r.payment_date || '').slice(0, 10) || undefined,
+          extra: 'paga em ' + String(r.payment_date || '').slice(0, 10) + ' · valor $0.00 · ' + (who ? 'PAID BY ' + who : 'sem pagador (não entra mais no «Quem pagou esta conta?»)'),
+          fix: { kind: 'dismiss' as const, table: 'data_check', rowId: (x.tabela + '|' + r.id).slice(0, 150), field: 'DISMISSED', checkKey: 'paid-zero', confirmText: `Marcar «visto, está certo» na linha de valor zero «${(texto || x.tabela).slice(0, 90)}»? O card para de perguntar isto (fica na trilha; dá pra voltar).` } }
+      })
+      checks.push({
+        group: 'FINANCIAL', key: 'paid-zero', title: 'Linha paga com valor zero', blocks: 'se o valor ficou por digitar, o custo do job, o DRE e o DFC estão menores do que o banco pagou — e ninguém pergunta, porque linha de zero não pede pagador',
+        why: 'Linha com data de pagamento e valor zero: nenhum dinheiro andou, então ela saiu da conta do pagador CEGO e do «Quem pagou esta conta?» (21/12/2026). Pode estar certa (brinde, item de cortesia, linha de controle) ou ser valor que faltou digitar. Certa = VISTO; faltou o valor = abra a linha e preencha (ela volta para as réguas de dinheiro sozinha). Ficam fora daqui as que são zero de propósito: estoque DOADO e despesa de invoice alimentada pelo estoque.',
+        items: zeroItems, impact: 0,
+      })
+    }
   }
 
   // ESTORNADO FORA DA CONTA (DC 1.58.0, 14/set/2026). lib/estorno.ts tira do dinheiro a linha REFUNDED cujo estorno não foi lançado
