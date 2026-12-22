@@ -821,8 +821,9 @@ export default function TrackSection({ mode, rideId, rideCode, rideName, rideTit
               </thead>
               <tbody>
                 {ordered.map((r) => (
-                  <tr key={r.id} className={`border-b border-gray-800 align-top ${isBase(r) ? 'bg-gray-800/40' : r === best ? 'bg-green-900/20' : ''} ${counts(r) ? '' : 'text-gray-500'}`}>
-                    <td className={`py-3 pr-4 font-bold ${isBase(r) ? 'text-amber-300' : ''}`}>
+                  <tr key={r.id} className={`border-b border-gray-800 align-top ${isBase(r) ? 'bg-gray-800/40' : r === best ? 'bg-green-900/40' : ''} ${counts(r) ? '' : 'text-gray-500'}`}>
+                    {/* HIGHLIGHT of the best pass (Márcio, 21/12/2026): the 🏆 row also gets a green tint + a left accent bar. */}
+                    <td className={`py-3 pr-4 font-bold ${isBase(r) ? 'text-amber-300' : ''} ${r === best ? 'shadow-[inset_4px_0_0_0_#4ade80] pl-3' : ''}`}>
                       {r.pack || '—'}{r === best ? <span className="ml-2 text-xs font-normal text-green-400">🏆 best</span> : null}
                       {mode !== 'ROLL' && (hasEvent(r) || ((mode === 'HALF' || mode === 'M600' || mode === 'M1000') && (r.category || r.driver || r.lane))) ? (
                         <div className="text-xs font-normal text-gray-400 mt-1">

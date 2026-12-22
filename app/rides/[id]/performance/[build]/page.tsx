@@ -223,6 +223,9 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
   // partida — contá-la como "best pull" faz um carro sem puxada nenhuma parecer que já
   // rodou (era o que o PDF do GoldenEye mostrava: baseline e best iguais).
   const bestWhp = pulls.reduce((max, p) => (isBoneStock(p) ? max : Math.max(max, Number(p.whp) || 0)), 0)
+  // 🏆 HIGHLIGHT (Márcio, 21/12/2026): the row of the best measurement — the real pull (never the baseline) with the highest
+  // corrected WHP, the same pull bestWhp reads. A tie keeps the newest. One row per table.
+  const bestPull = pulls.reduce<DynoPull | null>((b, p) => (isBoneStock(p) || !(Number(p.whp) > 0) || (b && Number(b.whp) >= Number(p.whp)) ? b : p), null)
   const baseWhp = pulls.reduce((max, p) => (isBoneStock(p) ? Math.max(max, Number(p.whp) || 0) : max), 0)
   // Mas o QUE FALTA se mede de onde o carro ESTÁ: sem puxada, ele está na linha de base.
   const fromWhp = Math.max(bestWhp, baseWhp)
@@ -929,7 +932,7 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
     const WHITE: [number, number, number] = [255, 255, 255]
     const body: Cell[][] = ordered.map((p) => {
       const stock = isBoneStock(p)
-      const nameCell: Cell = { content: stock ? 'BoneStock' : (p.pack || '—'), styles: { halign: 'center', fontStyle: 'bold', textColor: (stock ? lighten([40, 40, 40]) : [40, 40, 40]), fillColor: WHITE } }
+      const nameCell: Cell = { content: stock ? 'BoneStock' : (p.pack || '—'), styles: { halign: 'center', fontStyle: 'bold', textColor: (stock ? lighten([40, 40, 40]) : [40, 40, 40]), fillColor: p === bestPull ? [200, 240, 215] : WHITE } }
       const cells: Cell[] = cols.map((col) => ({ content: col.f(p), styles: { textColor: WHITE, fontStyle: 'bold', fillColor: col.fill } }))
       return [nameCell, ...cells]
     })
@@ -1355,8 +1358,8 @@ function DynoSection({ rideId, rideCode, rideName, rideTitle, buildNo, defaultLo
                   </td>
                 </tr>
               ) : (
-                <tr key={p.id} className={`border-b border-gray-800 ${isBoneStock(p) ? 'bg-gray-800/40' : ''}`}>
-                  <td className={`py-3 pr-4 font-bold ${isBoneStock(p) ? (p.borrowed ? 'text-purple-300' : 'text-amber-300') : ''}`}>{p.pack || '—'}{p.borrowed ? <span className="ml-2 text-xs font-normal text-purple-400" title="A BoneStock do carro, gravada em outro build — só leitura aqui">🔒</span> : null}{p.linked ? <span className="ml-2 text-xs font-normal text-cyan-300" title={`BoneStock LIVE from ${p.linked}${p.linkedName ? ` - ${p.linkedName}` : ''} — read at the origin car; change it there`}>🔗 {p.linked}{p.linkedName ? ` - ${p.linkedName}` : ''}</span> : null}{isPredictedBaseline(p.pack) ? <span className="ml-2 text-xs font-normal text-fuchsia-300" title="PREVISÃO: derivada da potência de fábrica com a perda estimada — não é folha medida">📐 predicted</span> : null}{p.foreign ? <span className="ml-2 text-xs font-normal text-green-400" title="Recorded in the BR app — converted to STD / lb·ft">🇧🇷 BR</span> : null}</td>
+                <tr key={p.id} className={`border-b border-gray-800 ${isBoneStock(p) ? 'bg-gray-800/40' : p === bestPull ? 'bg-green-900/40' : ''}`}>
+                  <td className={`py-3 pr-4 font-bold ${isBoneStock(p) ? (p.borrowed ? 'text-purple-300' : 'text-amber-300') : ''} ${p === bestPull ? 'shadow-[inset_4px_0_0_0_#4ade80] pl-3' : ''}`}>{p.pack || '—'}{p === bestPull ? <span className="ml-2 text-xs font-normal text-green-400">🏆 best</span> : null}{p.borrowed ? <span className="ml-2 text-xs font-normal text-purple-400" title="A BoneStock do carro, gravada em outro build — só leitura aqui">🔒</span> : null}{p.linked ? <span className="ml-2 text-xs font-normal text-cyan-300" title={`BoneStock LIVE from ${p.linked}${p.linkedName ? ` - ${p.linkedName}` : ''} — read at the origin car; change it there`}>🔗 {p.linked}{p.linkedName ? ` - ${p.linkedName}` : ''}</span> : null}{isPredictedBaseline(p.pack) ? <span className="ml-2 text-xs font-normal text-fuchsia-300" title="PREVISÃO: derivada da potência de fábrica com a perda estimada — não é folha medida">📐 predicted</span> : null}{p.foreign ? <span className="ml-2 text-xs font-normal text-green-400" title="Recorded in the BR app — converted to STD / lb·ft">🇧🇷 BR</span> : null}</td>
                   <td className="py-3 pr-4">{p.whp != null ? `${p.whp.toFixed(2)} whp` : '—'}</td>
                   <td className="py-3 pr-4">{p.wnm != null ? `${p.wnm.toFixed(2)} lb·ft` : '—'}</td>
                   <td className="py-3 pr-4">{p.bhp != null ? `${p.bhp.toFixed(2)} bhp` : '—'}</td>
