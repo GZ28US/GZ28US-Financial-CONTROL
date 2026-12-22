@@ -1994,6 +1994,7 @@ export function getAvailableColors(year: number, brand: string, model: string, v
   // confirmado — recortar por ano exigiria precisão que não se tem. Sem este if o carro
   // cairia no fallback final e ofereceria tinta Mopar (Go Mango num S63).
   if (model === 'S63 AMG') return mercedesS63W222Colors
+  if (model === 'AMG GT') return []   // C190/R190: sem paleta conferida — não herda a tinta Mopar do fallback
   if (model === 'CAMARO' && camaroGen1ColorsByYear[year]) return camaroGen1ColorsByYear[year]
   if (model === 'CAMARO' && camaroGen3ColorsByYear[year]) return camaroGen3ColorsByYear[year]
   if (model === 'CAMARO' && fbodyGen4ColorsByYear[year]) return fbodyGen4ColorsByYear[year]
@@ -2225,14 +2226,25 @@ years.sort((a, b) => a - b)
 // Cores: 911 2024 e Ford GT têm paleta (acima, junto do getAvailableColors); Huracán STO
 // e M3 E46 ficam SEM lista de propósito — a paleta por ano não está conferida.
 // Câmbios em lib/transmissions.ts.
+// 22/dez/2026 — mais dois rides do BR (BR.786 e BR.788) sem entrada no catálogo:
+//   Porsche 911 Turbo (992.1)  3.8 TT H6, 572 hp, só PDK — Coupe e Cabriolet; anos-modelo
+//                              2021–2025 (o 992.2 Turbo S é 2026). Sem paleta, salvo 2024.
+//   Mercedes-AMG GT (C190)     4.0 TT V8 M178 (cárter seco), transaxle DCT de 7 — anos-modelo
+//                              2015–2021. Uma versão só para a linha (GT, GT S, GT C, GT R:
+//                              mesmo motor). Coupe (C190) sempre; Roadster (R190) de 2017 em
+//                              diante. Sem lista de cores de propósito: paleta não conferida.
 addCatalogCar('PORSCHE', 'PORSCHE', '911', 'Turbo S 3.8 TT H6', [2024])
 addCatalogCar('PORSCHE', 'PORSCHE', '911', 'Carrera 4 GTS 3.0 TT H6', [2024])
 addCatalogCar('LAMBORGHINI', 'LAMBORGHINI', 'HURACAN', 'STO 5.2 V10', yr(2021, 2024))
 addCatalogCar('BMW', 'BMW', 'M3', 'E46 3.2 I6', yr(2001, 2006))
 addCatalogCar('FORD', 'FORD', 'GT', '5.4 V8 SC', [2005, 2006])
+addCatalogCar('PORSCHE', 'PORSCHE', '911', 'Turbo 3.8 TT H6', yr(2021, 2025))
+addCatalogCar('MERCEDES-BENZ', 'MERCEDES-BENZ', 'AMG GT', 'AMG GT 4.0 TT V8 (M178)', yr(2015, 2021))
 bodyStyles['2024-911-Turbo S 3.8 TT H6'] = ['Coupe', 'Cabriolet']
 bodyStyles['2024-911-Carrera 4 GTS 3.0 TT H6'] = ['Coupe', 'Cabriolet', 'Targa']
 for (let y = 2021; y <= 2024; y++) bodyStyles[`${y}-HURACAN-STO 5.2 V10`] = ['Coupe']
 for (let y = 2001; y <= 2006; y++) bodyStyles[`${y}-M3-E46 3.2 I6`] = ['Coupe', 'Convertible']
 for (const y of [2005, 2006]) bodyStyles[`${y}-GT-5.4 V8 SC`] = ['Coupe']
+for (let y = 2021; y <= 2025; y++) bodyStyles[`${y}-911-Turbo 3.8 TT H6`] = ['Coupe', 'Cabriolet']
+for (let y = 2015; y <= 2021; y++) bodyStyles[`${y}-AMG GT-AMG GT 4.0 TT V8 (M178)`] = y >= 2017 ? ['Coupe', 'Roadster'] : ['Coupe']
 years.sort((a, b) => a - b)

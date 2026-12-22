@@ -14,7 +14,8 @@ import { ReportGroupPicker } from '@/components/ReportGroupPicker'
 // DYNO primeiro e por padrão (ordem do usuário, 17/ago/2026): dentro de um pack é a
 // página principal — é ela que diz onde o carro está e quanto falta pra meta.
 // 600 M and 1000 M (21/12/2026, stage 2 — Cronos «Top Speed 600» and «Race 100-200 1000 m»): always shown, like the others.
-const TABS = ['DYNO', 'BUILD SHEET', '1/4 MILE', '1/8 MILE', '1/2 MILE', '600 M', '1000 M', '100-200'] as const
+// MILE (22/12/2026 — the standing mile, 1,609 m, ranked by final speed): always shown too.
+const TABS = ['DYNO', 'BUILD SHEET', '1/4 MILE', '1/8 MILE', '1/2 MILE', '600 M', '1000 M', 'MILE', '100-200'] as const
 type Tab = typeof TABS[number]
 
 const DYNO_OPTIONS = ['DynoSolutions DynoJet', 'GZ28US DynoJet', 'GZ28BR ServiTec', 'ArteCarros ServiTec', 'Absoluto']

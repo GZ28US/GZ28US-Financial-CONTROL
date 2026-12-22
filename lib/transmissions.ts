@@ -171,6 +171,8 @@ export function transmissionOptionsFor(
   if (b === 'PORSCHE' && m === '911' && has('TURBO') && y >= 2006 && y <= 2009) return ['G97 (Manual6)', 'Tiptronic S (Auto5)']
   // 992 (21/dez/2026): o Turbo S só saiu com a PDK de 8; a linha GTS teve PDK de 8 ou manual de 7.
   if (b === 'PORSCHE' && m === '911' && y >= 2019 && has('TURBO S')) return ['PDK (DCT8)']
+  // 992.1 Turbo (22/dez/2026): como o Turbo S, só PDK de 8. Fica DEPOIS da linha do Turbo S por clareza — o resultado é o mesmo.
+  if (b === 'PORSCHE' && m === '911' && y >= 2019 && has('TURBO')) return ['PDK (DCT8)']
   if (b === 'PORSCHE' && m === '911' && y >= 2019 && has('GTS')) return ['PDK (DCT8)', 'Manual7']
   // Huracán: LDF (Lamborghini Doppia Frizione) de 7, a única caixa da linha.
   if (b === 'LAMBORGHINI' && m === 'HURACAN') return ['LDF (DCT7)']
@@ -181,6 +183,8 @@ export function transmissionOptionsFor(
   if (b === 'LAND ROVER' && m === 'DEFENDER') return y >= 2012 ? ['MT82 (Manual6)'] : ['R380 (Manual5)']
   if (b === 'MITSUBISHI' && m === 'ECLIPSE') return ['F5M33 (Manual5)', 'INVECS-II (Auto4)']
   if (b === 'MERCEDES-BENZ' && m === '300 SEL') return ['W3A 040 K4A 050 (Auto4)']
+  // AMG GT C190/R190 (2015–2021): transaxle de dupla embreagem de 7 (Getrag 7DCL750), a única caixa da linha.
+  if (b === 'MERCEDES-BENZ' && m === 'AMG GT') return ['AMG SPEEDSHIFT DCT 7G (DCT7)']
   // S63 W222/C217/A217: uma caixa por fase, sem manual e sem alternativa em nenhum ano —
   // a MCT (Multi-Clutch Technology) da AMG é derivada da 7G-TRONIC mas usa embreagem
   // úmida de partida no lugar do conversor; no catálogo roda como automática. O corte é
