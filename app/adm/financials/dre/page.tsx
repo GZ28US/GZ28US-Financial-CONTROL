@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, leaseholdAmortization, fleetSales, partOutSales, todayNY, CAP_FLOOR, bucketTotal, FinData } from '@/lib/financials'
+import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, leaseholdAmortization, fleetSales, partOutSales, todayNY, CAP_FLOOR, DEPOSIT_ASSET_IDS, bucketTotal, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf, isWip } from '@/lib/invoiceStage'
@@ -103,7 +103,7 @@ export default function DrePage() {
     const teamIn = d.inputs.filter(x => x.category === 'TEAM').reduce((s, x) => s + qtyLine(x), 0)
     const consum = d.inputs.filter(x => x.category !== 'APARTMENT' && x.category !== 'CATS' && x.category !== 'TEAM').reduce((s, x) => s + qtyLine(x), 0)
     const aptCats = d.inputs.filter(x => x.category === 'APARTMENT' || x.category === 'CATS').reduce((s, x) => s + qtyLine(x), 0)
-    const smallTools = d.goods.filter(g => qtyLine(g) < CAP_FLOOR).reduce((s, g) => s + qtyLine(g), 0)
+    const smallTools = d.goods.filter(g => !DEPOSIT_ASSET_IDS.has(g.id) && qtyLine(g) < CAP_FLOOR).reduce((s, g) => s + qtyLine(g), 0)
       + d.goodExpenses.filter(g => (parseFloat(g.amount) || 0) < CAP_FLOOR).reduce((s, g) => s + (parseFloat(g.amount) || 0), 0)
     const opex = payroll + (fixedBy.FIXED || 0) + (fixedBy.MARKETING || 0) + (fixedBy.APP || 0)
       + (fixedBy.ASSET || 0) + (fixedBy.BANK || 0) + (fixedBy.VARIABLE || 0) + (fixedBy.STAFF || 0) + (fixedBy.FLEET || 0) + consum + teamIn + aptCats + smallTools + (fixedBy.UNCLASSIFIED || 0)
@@ -212,7 +212,7 @@ export default function DrePage() {
       fixed: cap(bySupplier('FIXED')), marketing: cap(bySupplier('MARKETING')), apps: cap(bySupplier('APP')), bank: cap(bySupplier('BANK')), fleetcost: cap(bySupplier('FLEET')), assets: cap(bySupplier('ASSET')), unclass: cap(bySupplier('UNCLASSIFIED')),
       apt: cap(d.inputs.filter((x: any) => x.category === 'APARTMENT' || x.category === 'CATS').map((x: any) => ({ label: `${x.category} · ${x.description || ''}`, amount: qtyLine(x), href: '/supplies' }))),
       tools: cap([
-        ...d.goods.filter((g: any) => qtyLine(g) < CAP_FLOOR).map((g: any) => ({ label: g.description || '—', amount: qtyLine(g), href: '/goods' })),
+        ...d.goods.filter((g: any) => !DEPOSIT_ASSET_IDS.has(g.id) && qtyLine(g) < CAP_FLOOR).map((g: any) => ({ label: g.description || '—', amount: qtyLine(g), href: '/goods' })),
         ...d.goodExpenses.filter((g: any) => (parseFloat(g.amount) || 0) < CAP_FLOOR).map((g: any) => ({ label: g.description || '—', amount: parseFloat(g.amount) || 0, href: '/goods' })),
       ]),
       dep: dep ? [{ label: 'Frota OWN (marketing & desenvolvimento)', amount: dep.own }, { label: 'Veículos TOOL (serviço)', amount: dep.tool }].filter(r => r.amount > 0) : [],
@@ -268,7 +268,7 @@ export default function DrePage() {
     }
     // Compras a atribuir: datadas pelo BANCO (payment_date) — sem dono, sem conclusão.
     for (const e of d.bucket) add('BUCKET', e.payment_date, expLine(e))
-    for (const g of d.goods) if (qtyLine(g) < CAP_FLOOR) add('TOOLS', g.purchase_date || g.payment_date, qtyLine(g))
+    for (const g of d.goods) if (!DEPOSIT_ASSET_IDS.has(g.id) && qtyLine(g) < CAP_FLOOR) add('TOOLS', g.purchase_date || g.payment_date, qtyLine(g))
     for (const g of d.goodExpenses) if ((parseFloat(g.amount) || 0) < CAP_FLOOR) add('TOOLS', g.expense_date || g.payment_date, parseFloat(g.amount) || 0)
     for (const e of (d.financingEvents || [])) if (e.kind === 'INTEREST') add('JUROS', e.event_date, parseFloat(e.amount) || 0)
     // Venda de carro da frota, no período da venda. Esta visão é EX-depreciação: aqui entra venda − CUSTO.

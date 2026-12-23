@@ -56,6 +56,12 @@ export const bucketTotal = (d: FinData) => d.bucket.reduce((s, e) => s + expLine
 // GOODS >= piso é imobilizado; abaixo é ferramental/consumo do ano.
 export const CAP_FLOOR = 2500
 
+// DEPÓSITOS REEMBOLSÁVEIS (por id — a tabela assets não tem natureza para depósito): não são equipamento nem ferramental;
+// ficam no Balanço em «deposits» e FORA do DRE, qualquer que seja o valor.
+//  · 2ed7833d = caução do lease do galpão (Space ORL), US$ 26.000, paga pela C2B
+//  · d0ce0820 = depósito de garantia da Duke Energy (luz do galpão, conta final 6932), US$ 820, pago pela C2B em 15/07/2025
+export const DEPOSIT_ASSET_IDS = new Set(["2ed7833d-6645-488c-9474-e8b53d595760", "d0ce0820-0715-4025-8d0e-000000000820"])
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type FinData = {
   invoices: any[]           // só reais (contratadas: com hiring_date)

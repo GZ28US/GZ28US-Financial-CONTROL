@@ -27,7 +27,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, expLine, unpaidTotals, isCarLine, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
+import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, expLine, unpaidTotals, isCarLine, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, DEPOSIT_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf } from '@/lib/invoiceStage'
@@ -40,7 +40,7 @@ const mdy = (s: string) => `${s.slice(5, 7)}/${s.slice(8, 10)}/${s.slice(0, 4)}`
 // A caução da locação do galpão (Space ORL), paga pela C2B — por id: a tabela assets não tem natureza para depósito
 // nem benfeitoria (CHECK category = FLEET/MACHINERY/ELECTRONICS/GOODS). TODO: campo de natureza do ativo + tabela de contrato de locação.
 // As linhas da obra (LEASEHOLD_ASSET_IDS) e o prazo do lease moram em lib/finCore.ts, junto da régua da amortização.
-const DEPOSIT_ASSET_IDS = new Set(['2ed7833d-6645-488c-9474-e8b53d595760'])
+// (DEPOSIT_ASSET_IDS: lib/finCore.ts)
 // (LEASEHOLD_ASSET_IDS: lib/finCore.ts)
 const MEMBER_NAME: Record<string, string> = { C2B: 'C2B Agency LLC', DEMA: 'Dema', BETO: 'Beto', CHEFE: 'Heraldo (Chefe)' }
 
