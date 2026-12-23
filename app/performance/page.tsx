@@ -3,15 +3,17 @@
 import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
 import TuningConsole from '@/components/TuningConsole'
+import TrackBoard from '@/components/TrackBoard'
+import { TRACK_TAB_MODE } from '@/components/TrackSection'
 import { supabase } from '@/lib/supabase'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { BASE_PATH, isBaselineName } from '@/lib/utils'
 
 // O placar da casa: quem é o carro mais forte que já passou por aqui, US e BR na
-// mesma tabela. As outras provas (arrancada, retomada) ainda não têm registro
-// nenhum no app — as abas existem para não parecer que a página está incompleta.
+// mesma tabela. As abas de pista (1/4, 1/8, 1/2, 600 m, 1000 m, milha, 100-200) leem a track_runs dos DOIS bancos
+// (22/12/2026, components/TrackBoard.tsx), do mesmo jeito que o dyno.
 // TUNING CONSOLE é a 1ª aba e a que abre (Márcio, 15/12/2026): a lista de calibrações do Heraldo.
-const TABS = ['TUNING CONSOLE', 'DYNO', '1/4 MILE', '1/8 MILE', '100-200'] as const
+const TABS = ['TUNING CONSOLE', 'DYNO', '1/4 MILE', '1/8 MILE', '1/2 MILE', '600 M', '1000 M', 'MILE', '100-200'] as const
 type Tab = typeof TABS[number]
 
 // FILTRO PELO DONO DO CARRO, NÃO PELO DINAMÔMETRO. `dyno_pulls.origin` diz onde a
@@ -304,8 +306,7 @@ export default function PerformancePage() {
           <button
             key={t}
             onClick={() => setTab(t)}
-            title={t === 'DYNO' || t === 'TUNING CONSOLE' ? undefined : 'No runs recorded in the app yet'}
-            className={`px-5 py-3 rounded-2xl font-bold ${tab === t ? 'bg-white text-black' : `bg-gray-800 hover:bg-gray-700 text-gray-200${t === 'DYNO' || t === 'TUNING CONSOLE' ? '' : ' opacity-50'}`}`}
+            className={`px-5 py-3 rounded-2xl font-bold ${tab === t ? 'bg-white text-black' : 'bg-gray-800 hover:bg-gray-700 text-gray-200'}`}
           >
             {t}
           </button>
@@ -496,13 +497,8 @@ export default function PerformancePage() {
           )}
         </>
       ) : (
-        // Prova sem registro nenhum: nem tabela, nem coluna, nem estimativa. Dizer isso
-        // é mais honesto do que uma tabela vazia, que parece bug.
-        <div className="bg-gray-900 border border-gray-800 rounded-3xl p-6">
-          <p className="text-2xl text-gray-400">
-            {tab} runs aren&apos;t recorded in the app yet — there is no data to rank. Only dyno pulls are on file so far.
-          </p>
-        </div>
+        // PISTA (22/12/2026): o placar de cada prova lê os DOIS bancos, igual ao dyno — components/TrackBoard.tsx.
+        <TrackBoard key={tab} mode={TRACK_TAB_MODE[tab] ?? 'ROLL'} scope={scope} setScope={setScope} />
       )}
     </main>
   )
