@@ -199,7 +199,17 @@ export async function runMailWatch(db: SupabaseClient): Promise<{ alerts: string
   avisados.clear()
 
   const { data: rows } = await db.from('mail_watches').select('*').eq('active', true)
-  const watches = (rows || []) as MailWatch[]
+  // VIGIA TEM VALIDADE (22/12/2026): o do reembolso do Temu ficou 4 meses ligado e avisou 244 vezes. Vencido o `expires_at`
+  // (default do banco: 45 dias depois de criado; NULL = permanente, de propósito), o vigia é desligado aqui e não avisa mais.
+  const agora = new Date().toISOString()
+  const vencidos = ((rows || []) as (MailWatch & { expires_at?: string | null })[]).filter(w => w.expires_at && w.expires_at <= agora)
+  if (vencidos.length) {
+    const { error } = await db.from('mail_watches').update({ active: false }).in('id', vencidos.map(w => w.id))
+    if (error) console.error('[mail-watch] não desligou os vencidos', error.message)
+    else console.log('[mail-watch] vencidos desligados:', vencidos.map(w => w.label).join(' | '))
+  }
+  const fora = new Set(vencidos.map(w => w.id))
+  const watches = ((rows || []) as MailWatch[]).filter(w => !fora.has(w.id))
   if (!watches.length) return { alerts }
 
   // Graph primeiro: são as caixas que já funcionavam. A perna nova não pode
