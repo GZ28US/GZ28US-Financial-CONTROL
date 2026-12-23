@@ -1,3 +1,4 @@
+import { dutyCarLabel } from '@/lib/utils'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { cronOk, readKeyOk } from '@/lib/apiAuth.server'
@@ -24,7 +25,7 @@ const FOOTER = '⚠️ *LEMBRETES DA EQUIPE*\n' +
 const fmtDur = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m` }
 const localDay = (iso: string) => new Date(new Date(iso).getTime() - TZ_OFFSET_MS).toISOString().slice(0, 10)
 
-type Ev = { action: string; at: string; seconds_banked: number | null; description: string | null; car_label: string | null; staff_name: string | null; _delta?: number }
+type Ev = { action: string; at: string; seconds_banked: number | null; description: string | null; car_label: string | null; invoice_code?: string | null; staff_name: string | null; _delta?: number }
 
 // Tempo por tarefa no dia = delta do seconds_banked (acumulado) a cada
 // PAUSED/DONE — por isso os eventos anteriores ao dia também entram no cálculo.
@@ -51,7 +52,7 @@ export function buildDayReport(events: Ev[], day: string, header: string): strin
   for (const e of events) {
     if (localDay(e.at) !== day) continue
     const st = e.staff_name || '?'
-    const car = (e.car_label || '—').split(' — ').pop() as string
+    const car = dutyCarLabel(e.invoice_code, e.car_label) || '—'
     out[st] = out[st] || {}
     out[st][car] = out[st][car] || {}
     const t = out[st][car][e.description || '?'] = out[st][car][e.description || '?'] || { secs: 0, done: false }
@@ -97,7 +98,7 @@ export async function GET(req: NextRequest) {
   // "Ontem" no relógio de Orlando.
   const day = new Date(Date.now() - TZ_OFFSET_MS - 24 * 3600 * 1000).toISOString().slice(0, 10)
   const { data: events, error } = await db.from('duty_events')
-    .select('action, at, seconds_banked, description, car_label, staff_name')
+    .select('action, at, seconds_banked, description, car_label, invoice_code, staff_name')
     .lt('at', new Date(new Date(day + 'T00:00:00Z').getTime() + TZ_OFFSET_MS + 24 * 3600 * 1000).toISOString())
     .order('at')
     .limit(5000)

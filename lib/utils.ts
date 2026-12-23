@@ -415,6 +415,14 @@ export function dutyOrder(a: { priority: string; carLabel: string; description: 
   if (car !== 0) return car
   return (a.description || '').localeCompare(b.description || '')
 }
+// O CARRO DA DUTY, um formato só em tela e relatório (Márcio, 23/12/2026): «US.037.3 — HellMonster» = código da INVOICE — nome do carro.
+// car_label guarda «US.037 — HellMonster» (código do ride); daqui sai só o nome. Sem invoice (duty genérica) fica o rótulo como veio.
+export function dutyCarLabel(invoiceCode: string | null | undefined, carLabel: string | null | undefined): string {
+  const inv = String(invoiceCode || '').trim(), car = String(carLabel || '').trim()
+  const nome = car && car !== '—' ? (car.split(' — ').pop() || '').trim() : ''
+  if (!inv || inv === '—') return car === '—' ? '' : car
+  return nome && nome !== inv ? `${inv} — ${nome}` : inv
+}
 export const dutyPriorityBadge = (p: string) => (
   p === 'STANDBY' ? { label: 'STANDBY', cls: 'bg-gray-700 text-gray-300' }
   : p === '4' ? { label: 'P4', cls: 'bg-blue-900 text-blue-300' }

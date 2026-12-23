@@ -11,6 +11,7 @@
 // Trilha em data_fixes (check_key 'duties-done-report', row_id <staff>:<dia>), gravada ANTES do envio: uma por pessoa por dia;
 // envio que falha fica FALHOU e não repete. O cron bate às 00:00 e 01:00 UTC (20h no horário de verão e no de inverno); só a
 // batida que cai nas 20h de Orlando manda.
+import { dutyCarLabel } from './utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadInputs } from './staffHourly.server'
 import { intervalsFrom, unionByDuty, todayET, etMidnightMs, fmtHours } from './staffHours'
@@ -56,7 +57,7 @@ export async function runDutiesDoneReport(db: SupabaseClient, opts: { nowMs?: nu
         if (t >= from && t <= nowMs) doneKeys.set(e.duty_id || `desc:${e.staff_id || ''}:${e.description || ''}`, { at: t, label: e.description })
       }
       const u = unionByDuty(intervalsFrom(events, running, nowMs, staffId), from, nowMs)
-      const lines: DoneLine[] = u.duties.filter(d => doneKeys.has(d.key) && !d.running).sort((a, b) => doneKeys.get(a.key)!.at - doneKeys.get(b.key)!.at).map(d => ({ car: d.car_label && d.car_label.trim() && d.car_label.trim() !== '—' ? d.car_label.trim() : null, label: doneKeys.get(d.key)!.label || d.label, seconds: d.seconds }))
+      const lines: DoneLine[] = u.duties.filter(d => doneKeys.has(d.key) && !d.running).sort((a, b) => doneKeys.get(a.key)!.at - doneKeys.get(b.key)!.at).map(d => ({ car: dutyCarLabel(d.invoice_code, d.car_label) || null, label: doneKeys.get(d.key)!.label || d.label, seconds: d.seconds }))
       if (!lines.length) { out.skipped.push(`${name}: nothing with time today`); continue }
       const first = name.split(/\s+/)[0]
       const text = doneText(day, chat ? '@' + chat.replace(/\D/g, '') : `*${name}*`, first, lines)

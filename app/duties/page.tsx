@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
-import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder, fmtDutyEst } from '@/lib/utils'
+import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder, fmtDutyEst, dutyCarLabel } from '@/lib/utils'
 import { isHeraldoDuty, HERALDO_DUTY_TEXT, logOf, type TEntry } from '@/lib/tuningStatus'
 import TuningStatusField from '@/components/TuningStatusField'
 import { sessionHeaders } from '@/lib/sessionHeaders'
@@ -266,7 +266,7 @@ export default function StaffDutiesPage() {
       .sort(dutyOrder)
     if (!rows.length) return null
     const lines = rows.map((d, i) =>
-      `${i + 1}. [${dutyPriorityBadge(d.priority).label}] ${d.description}${d.invoiceCode !== '—' ? ` (${d.invoiceCode}${d.carLabel ? ' · ' + d.carLabel : ''})` : ''}${d.promised ? ` — 🗓 PROMISED TO ${fmtPromised(d.promised)}` : ''}`)
+      `${i + 1}. [${dutyPriorityBadge(d.priority).label}] ${d.description}${d.invoiceCode !== '—' ? ` (${dutyCarLabel(d.invoiceCode, d.carLabel)})` : ''}${d.promised ? ` — 🗓 PROMISED TO ${fmtPromised(d.promised)}` : ''}`)
     return `📋 DUTIES — ${name} ${staffMark(staffId)}\n${rows.length} open, by priority${maxPriority === 'STANDBY' ? '' : ` (up to P${maxPriority})`}:\n\n${lines.join('\n')}`
   }
 
@@ -521,8 +521,7 @@ export default function StaffDutiesPage() {
                         {!d.done && d.releaseIssue && <p className="text-xs text-amber-400 truncate" title={d.releaseIssue}>⚠ {d.releaseIssue}</p>}
                         {isHeraldoDuty(d.staff_id, d.description) && <p className="text-sm text-gray-400 truncate" title={d.description}>{d.description}</p>}
                         <p className="text-sm text-gray-400">
-                          <a href={`${BASE_PATH}${d.href}`} className="text-gray-500 hover:text-blue-400 hover:underline">{d.invoiceCode}</a>
-                          {d.carLabel ? ` · ${d.carLabel}` : ''}
+                          <a href={`${BASE_PATH}${d.href}`} className="text-gray-500 hover:text-blue-400 hover:underline">{dutyCarLabel(d.invoiceCode, d.carLabel) || d.invoiceCode}</a>
                         </p>
                         {!d.work_started_at && d.shared_staff_ids.length > 0 && (
                           <p className="text-sm text-sky-300">👥 Compartilhada: {[d.staff_id, ...d.shared_staff_ids].filter(Boolean).map(x => staffNameOf(x)).join(' · ')} — quem der START primeiro fica com ela</p>

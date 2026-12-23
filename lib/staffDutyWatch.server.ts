@@ -12,6 +12,7 @@
 // mostra o incidente sempre, aviso ou não). Fonte: invoice_duties
 // (time_started_at ≠ null e done = false ⇒ rodando agora).
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { dutyCarLabel } from './utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { waSafeTarget } from '@/lib/waSelfGuard.server'
 import { enviaUltra } from '@/lib/waSend.server'
@@ -106,7 +107,7 @@ export type SilentComp = { key: string; staff_name: string; after: string; days:
 export async function evaluateHistory(db: SupabaseClient): Promise<{ absurd: AbsurdSegment[]; comps: SilentComp[] }> {
   const ev: any[] = []
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await db.from('duty_events').select('duty_id, staff_id, staff_name, action, at, seconds_banked, description, car_label').order('at').range(from, from + 999)
+    const { data, error } = await db.from('duty_events').select('duty_id, staff_id, staff_name, action, at, seconds_banked, description, car_label, invoice_code').order('at').range(from, from + 999)
     if (error) throw new Error('duty_events: ' + error.message)
     ev.push(...(data || []))
     if (!data || data.length < 1000) break
@@ -123,7 +124,7 @@ export async function evaluateHistory(db: SupabaseClient): Promise<{ absurd: Abs
         if (wall > MAX_HOURS) segs.push({
           key: e.duty_id + ':' + s.at, duty_id: e.duty_id, staff_id: s.staff_id || e.staff_id || null,
           staff_name: s.staff_name || e.staff_name || 'sem responsável', label: String(s.description || e.description || 'duty').slice(0, 120),
-          car: s.car_label || e.car_label || '', start: s.at, end: e.at, wall_h: Math.round(wall * 10) / 10,
+          car: dutyCarLabel(s.invoice_code || e.invoice_code, s.car_label || e.car_label), start: s.at, end: e.at, wall_h: Math.round(wall * 10) / 10,
           banked_start: Number.isFinite(Number(s.seconds_banked)) ? Number(s.seconds_banked) : null,
           banked_end: Number.isFinite(Number(e.seconds_banked)) ? Number(e.seconds_banked) : null,
         })

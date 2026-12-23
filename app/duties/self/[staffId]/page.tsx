@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder } from '@/lib/utils'
+import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder, dutyCarLabel } from '@/lib/utils'
 import { GENERIC_DUTIES, isGenericId, genericDesc, type GenericId } from '@/lib/genericDuties'
 
 // ── DUTIES GENÉRICAS — the permanent cards (lib/genericDuties) ───────────────
@@ -415,7 +415,7 @@ export default function StaffDutySelfPage() {
                   <span className={`px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${dutyPriorityBadge(d.priority).cls}`}>{dutyPriorityBadge(d.priority).label}</span>
                   <p className="font-bold text-base leading-tight">{d.description}</p>
                 </div>
-                <p className="text-sm text-gray-400 mt-1">{d.invoiceCode}{d.carLabel ? ` · ${d.carLabel}` : ''}</p>
+                <p className="text-sm text-gray-400 mt-1">{dutyCarLabel(d.invoiceCode, d.carLabel) || d.invoiceCode}</p>
                 {d.sharedWith.length > 0 && <p className="text-sm text-sky-300 mt-1">👥 Também com {d.sharedWith.join(', ')} — quem der START primeiro fica com ela.</p>}
                 {(running || d.time_seconds > 0) && (
                   <p className={`text-sm mt-1 font-bold ${running ? 'text-amber-400' : 'text-gray-400'}`}>⏱ {fmtDur(secsNow)}{running ? ' · running' : ' · paused'}</p>

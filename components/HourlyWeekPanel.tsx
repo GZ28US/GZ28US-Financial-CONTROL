@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { BASE_PATH, formatUSD } from '@/lib/utils'
+import { BASE_PATH, formatUSD, dutyCarLabel } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { fmtHours, dm, todayET, type WeekCalc, type Adjustment } from '@/lib/staffHours'
 
@@ -17,7 +17,7 @@ function Statement({ w, onVoid }: { w: { duties: any[]; adjustments: Adjustment[
       {w.duties.length === 0 && <p className="text-gray-500">No timer time this week.</p>}
       {w.duties.map((d: any) => (
         <div key={d.key} className="flex justify-between gap-3 border-b border-gray-800 py-0.5">
-          <span className="min-w-0 truncate">{d.invoice_code && d.invoice_code !== '—' ? <span className="text-gray-400">{d.invoice_code} · </span> : null}{d.label}{d.car_label ? <span className="text-gray-500"> · {d.car_label}</span> : null}
+          <span className="min-w-0 truncate">{dutyCarLabel(d.invoice_code, d.car_label) ? <span className="text-gray-400">{dutyCarLabel(d.invoice_code, d.car_label)} · </span> : null}{d.label}
             {d.running && <span className="ml-2 text-amber-400 font-bold">● running</span>}{d.review && <span className="ml-2 px-1.5 rounded bg-red-800 text-white text-xs font-bold">REVIEW TIME</span>}</span>
           <span className="font-mono shrink-0">{fmtHours(d.seconds)}</span>
         </div>
