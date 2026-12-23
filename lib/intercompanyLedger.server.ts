@@ -329,9 +329,11 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
   // ── 3. despesas do BR pagas pelo US (débito do BR) ──
   // O US$ da linha do BR: amount_usd é POR UNIDADE; tax/extra são R$ totais e voltam a US$ pelo fator da própria linha (price/amount_usd).
   const usdBR = (r: Row): number | null => {
-    const au = num(r.amount_usd); if (!(au > 0)) return null
+    // ESTORNO (23/12/2026, BR.459.1 Texas Speed −148,53): amount_usd NEGATIVO é dólar gravado de verdade (devolução ao cartão do US) e
+    // abate a dívida do BR; só o zero/ausente é «sem câmbio». O fator sai de price/amount_usd quando os dois têm o mesmo sinal.
+    const au = num(r.amount_usd); if (!au) return null
     const q = num(r.quantity) || 1, price = num(r.price)
-    const fator = price > 0 ? price / au : 0
+    const fator = price / au > 0 ? price / au : 0
     const extras = num(r.tax) + num(r.extra)
     return r2(au * q + (fator > 0 ? extras / fator : 0))
   }
@@ -407,7 +409,7 @@ export async function intercompanyLedger(dbs: CrossingDbs = crossingDbs()): Prom
       if (Math.abs(brl) < 0.005 && !(num(r.amount_usd) > 0)) { out('valor zero'); continue }
       const rec = src.usdRec(r)
       if (rec == null) diasFx.add(dia)
-      entries.push({ key, app: 'BR', table: src.table, id: r.id, kind: 'EXPENSE', side: 'BR_OWES', book: rowBook(r), date: dia, month: dia.slice(0, 7), usd: rec ?? 0, brl, rate: rec != null && rec > 0 ? r4(brl / rec) : null, rateSource: rec != null ? 'recorded' : 'fx_daily', code, label, href, external: true, payer, receiver, receipts: receiptsOf(r.receipt_url), flags: [] })
+      entries.push({ key, app: 'BR', table: src.table, id: r.id, kind: 'EXPENSE', side: 'BR_OWES', book: rowBook(r), date: dia, month: dia.slice(0, 7), usd: rec ?? 0, brl, rate: rec != null && rec !== 0 && brl / rec > 0 ? r4(brl / rec) : null, rateSource: rec != null ? 'recorded' : 'fx_daily', code, label, href, external: true, payer, receiver, receipts: receiptsOf(r.receipt_url), flags: [] })
     }
   }
 
