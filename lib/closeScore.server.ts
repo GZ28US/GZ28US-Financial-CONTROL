@@ -26,10 +26,11 @@
 import { fetchAll, fetchBankLines, pointerKeys, mixedMembers, MIXED_GROUP, num, expensesRows, BUCKET_ORIGIN, BUCKET_CODE } from './bankReconcile.server'
 import { foraDoDinheiro } from './estorno'
 import { isBR } from '@/lib/books'
-import { PARTNER_CODES } from '@/lib/partners'
+import { PARTNER_CODES, isPartnerCode } from '@/lib/partners'
 import { isQuote } from '@/lib/invoiceStage'
 import { noMoneyMoved } from '@/lib/noMoneyMoved'
-import { isNonCashIncome } from './trade'
+import { isNonCashIncome, isTradeExpense } from './trade'
+import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -51,7 +52,17 @@ export const CLOSE_RULES = {
 } as const
 // Métodos que por definição não passam na Regions (crédito de loja, meio brasileiro). CASH NÃO entra: é o padrão do
 // formulário (components/PaymentFields.tsx defaultPayment / paymentFromRow) e há wire de carro gravado como CASH.
-const NON_BANK_METHODS = new Set(['TEMU CREDIT', 'PIX'])
+const NON_BANK_METHODS = new Set(['TEMU CREDIT', 'PIX', 'ENCONTRO DE CONTAS', 'OFFSET'])   // + encontro de contas / OFFSET (valuation, 24/12/2026): acerto entre partes, nenhum dinheiro passou na Regions
+// RENDA que por definição não entra na Regions: acerto por encontro de contas e o câmbio que ficou com o doleiro (o recebível mudou de dono).
+const NON_BANK_SOURCES = new Set(['ENCONTRO DE CONTAS', 'OFFSET', 'CAMBIO_ALLAN'])
+// DINHEIRO VIVO (valuation, 24/12/2026 — o dono aprovou lançar o caixa em espécie do «$ Control» em 23/12): payment_method / source que
+// COMEÇA com CASH («CASH», «Cash (dinheiro)», «Cash USD (planilha…)»). CASH continua sendo o padrão do formulário, por isso a linha em CASH
+// só sai do placar DEPOIS do pareamento: se uma linha ABERTA da Regions explica o valor, continua «falta casar». A linha da Regions que
+// ficar sem dono trava o mês pelo lado do banco — rótulo CASH errado não esconde dinheiro do banco.
+const isCashLabel = (v: unknown) => /^\s*CASH\b/i.test(String(v ?? ''))
+// Despesa de invoice ALIMENTADA PELO ESTOQUE com valor (stock_source_type PURCHASED/STOCK): o dinheiro saiu na COMPRA do estoque — a linha
+// da Regions está casada com a linha do inventory (que segue sendo julgada aqui pelo valor da compra, qtyLine). Pedir outra linha é pedir duas vezes.
+const FED_FROM_STOCK_PAID = new Set(['PURCHASED', 'STOCK'])
 const BR_PAID = new Set(['GZ28LEGACY', 'GZ28BR', ...PARTNER_CODES])   // a régua brPaid do candidatePool: nunca passa na Regions — sócio e cliente saíram do vocabulário em 11/set
 const OWNED = new Set(['MATCHED', 'TRANSFER', 'IGNORED'])
 
@@ -273,6 +284,7 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
   const invHref = (invoiceId: unknown) => { const i = invById.get(String(invoiceId)); if (i && i.origin === BUCKET_ORIGIN) return '/adm/bank#a-atribuir'; return i && i.ride_id ? `/rides/${i.ride_id}/invoices/${invoiceId}` : '/adm/reports' }   // a régua do candidatePool
   const invCode = (invoiceId: unknown) => String(invById.get(String(invoiceId))?.invoice_code || '—')
   const realInv = (invoiceId: unknown) => { const i = invById.get(String(invoiceId)); return !!i && !isQuote(i) && i.origin !== BUCKET_ORIGIN }
+  const histInv = new Set(d.invoices.filter(i => isIntercompanyHistory(i)).map(i => String(i.id)))   // precisa de client_id e ride_id no select de invoices
 
   // ── elos: quem aponta pra quem, e o elo morto (casada com registro que não existe mais) ──
   const idSet = (rows: any[] | null) => rows ? new Set(rows.map(r => String(r.id))) : null
@@ -391,6 +403,8 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
   const paidOpen: Paid[] = []
   for (const p of paidRows) {
     if (!okDay(p.date)) continue
+    // TROCA NÃO É CAIXA (lib/trade.ts isTradeExpense — a régua do DFC, da fila do Bank Link e do «pago sem linha»): paga com carro, nunca passa na Regions.
+    if (p.table === 'invoice_expenses' && isTradeExpense(p.r)) { skip('trade_paid', Math.abs(p.amount)); continue }
     const who = whoPaidCopy(p.r)
     const inWindow = p.date >= R.REGIONS_OPENED && !!judgeUntil && p.date <= judgeUntil
     if (who !== 'GZ28US') {
@@ -404,7 +418,7 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
     if (BR_PAID.has(String(p.r.paid_from || '')) || isBR(p.r.paid_to)) { skip('br_bill_paid', p.amount); continue }
     if (p.date < R.REGIONS_OPENED) { skip('pre_open_paid', p.amount); continue }
     if (!judgeUntil || p.date > judgeUntil) { if (!lineFor(p.table, p.r)) skip('fresh_paid', p.amount); continue }
-    if (NON_BANK_METHODS.has(String(p.r.payment_method || '').toUpperCase())) { skip('non_bank_method_paid', p.amount); continue }
+    if (NON_BANK_METHODS.has(String(p.r.payment_method || '').trim().toUpperCase())) { skip('non_bank_method_paid', p.amount); continue }
     if (lineFor(p.table, p.r) || !acc.has(p.date.slice(0, 7))) continue
     paidOpen.push(p)
   }
@@ -414,6 +428,8 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
     const pr = paidPair.get(p.key) || null
     // VISTO no card do dinheiro sem linha (revisão de 10/set): «está certo» sai do placar — fica em global.skipped.visto_paid.
     if (!pr && opts.dismissed && opts.dismissed.has('paid_no_bank|' + p.key)) { counted.add(p.key); skip('visto_paid', p.amount); continue }
+    // DINHEIRO VIVO: nenhuma linha aberta explica e o registro diz CASH — saiu do caixa em espécie, não da Regions (contado em skipped.cash_paid).
+    if (!pr && isCashLabel(p.r.payment_method)) { counted.add(p.key); skip('cash_paid', p.amount); continue }
     a.paid += p.amount; a.paidN++
     if (pr) { a.paidOpen += p.amount; a.paidOpenN++ }
     counted.add(p.key)
@@ -441,6 +457,11 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
     // RENDA NÃO-CAIXA (lib/trade.ts isNonCashIncome, FIN 0.22.8): troca (TRADE) e crédito de estoque (STOCK) nunca vão ter entrada na
     // Regions — a mesma régua do DFC, da fila do Bank Link e do card «pago sem linha no banco». Sai contada em skipped.non_cash_received.
     if (isNonCashIncome(p)) { skip('non_cash_received', Math.abs(num(p.amount))); continue }
+    // HISTÓRICO DO ESPELHO (lib/intercompanyHistory — a régua do DFC, lib/finCore buildCashEvents): a renda da shopping invoice 006.N não é
+    // caixa; o dinheiro que o BR mandou vive em intercompany_transfers e é LÁ que a linha da Regions está casada.
+    if (histInv.has(String(p.invoice_id))) { skip('history_received', Math.abs(num(p.amount))); continue }
+    // Encontro de contas / câmbio retido / renda recebida por um SÓCIO (PAID TO = código de sócio: crédito na conta-corrente dele): nunca entra na Regions.
+    if (NON_BANK_SOURCES.has(String(p.source || '').trim().toUpperCase()) || isPartnerCode(p.paid_to)) { skip('non_bank_received', Math.abs(num(p.amount))); continue }
     const date = day(p.paid_at), amount = num(p.amount)
     if (!okDay(date)) continue
     if (amount <= 0.005) { if (amount < -0.005) skip('refund_received', -amount); continue }
@@ -456,6 +477,8 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
     const a = acc.get(date.slice(0, 7))!
     const pr = recPair.get(x.key) || null
     if (!pr && opts.dismissed && opts.dismissed.has('received_no_bank|' + x.key)) { counted.add(x.key); skip('visto_received', amount); continue }
+    // DINHEIRO VIVO recebido (source CASH) que nenhuma entrada aberta explica: entrou no caixa em espécie; só aparece na Regions se foi depositado.
+    if (!pr && isCashLabel(p.source)) { counted.add(x.key); skip('cash_received', amount); continue }
     a.rec += amount; a.recN++
     if (pr) { a.recOpen += amount; a.recOpenN++ }
     counted.add(x.key)
@@ -619,7 +642,7 @@ export async function closeScore(db: any, opts: CloseOpts = {}): Promise<CloseSc
   const [bank, accounts, invoiceExpenses, fixedExpenses, expenses, goods, goodExpenses, inputs, inventory, payments, invoices, fixedSuppliers, cashBalances, financingEvents, capitalEvents] = await Promise.all([
     fetchBankLines(db, 'id, item_id, date, amount, name, merchant, pending, plaid_id, match_status, match_engine, matched_table, matched_id'),
     fetchAll(db, 'bank_accounts', 'id, institution, display_name, status'),   // NUNCA o token
-    fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status, stock_source_type'),
+    fetchAll(db, 'invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status, stock_source_type, trade_income_id'),
     fetchAll(db, 'fixed_cost_expenses', 'id, supplier_id, description, amount, expense_date, payment_date, paid_from, paid_to, source, payment_method, bank_transaction_id'),
     expensesRows(db, 'id, description, type, amount, expense_date, payment_date, origin, paid_from, paid_to, source, payment_method, payment_reference, order_number, cancel_status'),   // + bank_transaction_id quando a migration rodou
     fetchAll(db, 'assets', 'id, description, supplier, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status'),
@@ -627,7 +650,7 @@ export async function closeScore(db: any, opts: CloseOpts = {}): Promise<CloseSc
     fetchAll(db, 'inputs', 'id, description, supplier, category, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status'),
     fetchAll(db, 'inventory', 'id, description, supplier, source_type, unit_price, quantity, purchase_date, payment_date, paid_from, paid_to, source, payment_method, purchase_group, order_number, cancel_status'),
     fetchAll(db, 'invoice_incomes', 'id, invoice_id, amount, payment_date, paid_at, source, paid_to, description, mirror_expense_id'),
-    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, hiring_date, origin'),
+    fetchAll(db, 'invoices', 'id, invoice_code, ride_id, hiring_date, origin, client_id'),
     fetchAll(db, 'fixed_cost_suppliers', 'id, company, cost_type'),
     opt(fetchAll(db, 'cash_balances', 'id, account, balance_date, balance, source')),
     opt(fetchAll(db, 'financing_events', 'id')),
