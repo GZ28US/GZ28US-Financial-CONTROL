@@ -35,7 +35,7 @@ export async function paymentsOverview(db: SupabaseClient) {
   return {
     mode: stripeMode(), today,
     payouts: (po.data || []).map(p => ({ ...p, members: Array.isArray(p.members) ? p.members.length : 0,
-      late: !p.bank_transaction_id && p.status === 'paid' && p.arrival_date < addDays(today, -7), ours: Array.isArray(p.members) && p.members.length > 0 })),
+      late: p.livemode !== false && !p.bank_transaction_id && p.status === 'paid' && p.arrival_date < addDays(today, -7), ours: Array.isArray(p.members) && p.members.length > 0 })),
     attempts,
     stale: attempts.filter(a => a.status === 'PROCESSING' && a.created_at < staleCut),
     events: (ev.data || []).filter(e => e.status === 'ERROR' || (e.status === 'PROCESSING' && (!e.locked_at || e.locked_at < stuckCut)) || (e.status === 'RECEIVED' && e.received_at < stuckCut)),

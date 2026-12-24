@@ -27,7 +27,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, expLine, unpaidTotals, isCarLine, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, DEPOSIT_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
+import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, expLine, unpaidTotals, isCarLine, isCommittedExpense, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, DEPOSIT_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf } from '@/lib/invoiceStage'
@@ -98,22 +98,26 @@ export default function BalancePage() {
         // Histórico do espelho (006.N / 085.N — lib/intercompanyHistory) não é A/R de cliente: o BR↔US mora na conta GZ28BR.
         if (isIntercompanyHistory(inv)) historyN++
         else {
-          if (bal > 0) ar += bal; else if (!open) advances += -bal
+          // A/R so existe em invoice CONCLUIDA: aberta ainda nao tem receita (DRE reconhece na conclusao) — saldo a faturar nao e ativo.
+          if (bal > 0) { if (!open) ar += bal } else if (!open) advances += -bal
           // ABERTA: o recebido inteiro é adiantamento (o trabalho ainda não foi entregue).
           if (open && t.received > 0) { openAdvances += t.received; openAdvN++ }
         }
-        if (t.flTax > 0 && !inv.fl_tax_expense_date) flPayable += t.flTax
+        // Imposto a recolher nasce com a venda (conclusao). Em invoice aberta o recebido inteiro ja esta em Adiantamentos de clientes.
+        if (t.flTax > 0 && !inv.fl_tax_expense_date && !open) flPayable += t.flTax
       }
       // VENDIDO (rides.sold_at): saiu do Imobilizado — o resultado da venda está no DRE.
       const sold = !!(inv.ride_id && (d.rides.get(inv.ride_id) as any)?.sold_at) && (scope === 'OWN' || scope === 'TOOL')
+      // FIN 0.22.6: ativo é o custo INCORRIDO — a compra planejada (t.committed) ainda não existe, nem como WIP nem como frota.
+      const incurred = t.cost - t.committed
       if (sold) { /* fora do ativo */ }
-      else if (scope === 'OWN') fleetOwn += t.cost
-      else if (scope === 'TOOL') fleetTool += t.cost
-      else if (scope === 'PART_OUT') donorCost += t.cost
+      else if (scope === 'OWN') fleetOwn += incurred
+      else if (scope === 'TOOL') fleetTool += incurred
+      else if (scope === 'PART_OUT') donorCost += incurred
       else if (stageOf(inv) !== 'DONE' && stageOf(inv) !== 'LOST' && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) {
-        wip += t.cost
+        wip += incurred
         const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null
-        wipCars += d.invExpenses.filter((e: any) => e.invoice_id === inv.id && isCarLine(e.item, expLine(e), nick)).reduce((s: number, e: any) => s + expLine(e), 0)
+        wipCars += d.invExpenses.filter((e: any) => e.invoice_id === inv.id && !isCommittedExpense(d, e) && isCarLine(e.item, expLine(e), nick)).reduce((s: number, e: any) => s + expLine(e), 0)
       }
     }
     const fdep = fleetDepreciation(d)
@@ -232,7 +236,7 @@ export default function BalancePage() {
         'Customer cars (USA/EXPORT/CLIENT) are never LLC assets, even titled in our name; OWN/TOOL are ours and capitalize.',
         `Leasehold improvements: warehouse build-out at cost, amortized straight-line by day from the in-service date (Certificate of Occupancy, ${mdy(m.lh.inService)}) to the end of the lease (${mdy(m.lh.leaseEnd)}; no renewal option, improvements revert to the landlord). About ${usd(m.lh.monthly)} per month; position as of ${mdy(m.lh.asOf)}.`,
         'Customer advances (open invoices): everything already received on customer invoices not yet concluded (stage other than DONE/LOST) is a liability until the job is concluded; its counterpart in assets is Work in progress, at cost.',
-        'Accounts payable includes lines without payment_date that may simply be unfilled.',
+        `Accounts payable: purchases made or billed and not yet paid. Planned purchases on open jobs (no date, order, tracking, delivery or document) are a commitment, not a liability and not WIP — cost to complete ${usd(m.unpaid.committed)}, outside the totals.`,
         ccNote + '.',
       ],
     })
@@ -312,9 +316,9 @@ export default function BalancePage() {
             ? <Row label="Cash and equivalents" value={m.lt.cashTotal} chip={<Chip kind="ok" label="LEDGERS" />}
                 note={m.lt.cashAccounts.length ? m.lt.cashAccounts.map(a => `${a.account}: ${usd(a.balance)} on ${a.date}`).join(' · ') : 'no balance posted yet — LEDGERS → CASH BALANCES'} />
             : <Row label="Cash and equivalents" value={null} chip={<Chip kind="gap" label="G5" />} note="run MIGRATION_financial_ledgers.sql and post balances in LEDGERS" />}
-          <Row label="Accounts receivable" value={m.ar} chip={<Chip kind="ok" label="LIVE" />} note={`billed − received, per invoice — the ${m.historyN} mirror-history invoices (006.N) stay out: BR↔US lives in Due to/from`} />
+          <Row label="Accounts receivable" value={m.ar} chip={<Chip kind="ok" label="LIVE" />} note={`billed − received on CONCLUDED invoices only (an open invoice has no revenue yet, so nothing is receivable until CONCLUSION DATE) — the ${m.historyN} mirror-history invoices (006.N) stay out: BR↔US lives in Due to/from`} />
           {m.ccLines.filter(l => l.side === 'ASSET').map(l => <Row key={l.label} label={l.label} value={l.value} chip={ccChip} note={l.note} href={l.href} />)}
-          <Row label="Work in progress (WIP)" value={m.wip} chip={<Chip kind="dec" label="D2/D3" />} note="cost of open customer jobs — EXPORTED cars already left" />
+          <Row label="Work in progress (WIP)" value={m.wip} chip={<Chip kind="dec" label="D2/D3" />} note="cost INCURRED on open customer jobs — planned purchases are out (memo below) · EXPORTED cars already left" />
           <Row label="Parts inventory" value={m.stockPurch} chip={<Chip kind="ok" label="LIVE" />} />
           <Row label="Donated inventory" value={m.stockDon} chip={<Chip kind="dec" label="D6" />} note="value credited to the donor job" />
           <Row label="Deposits" value={m.deposits} chip={<Chip kind="ok" label="LIVE" />} note="security deposit — Space ORL lease (paid by C2B, owed to C2B)" />
@@ -336,12 +340,14 @@ export default function BalancePage() {
             <Row label="Customer advances (open invoices)" value={m.openAdvances} chip={<Chip kind="ok" label="LIVE" />}
               note={`received (paid_at) on the ${m.openAdvN} customer invoices not concluded yet (stage ≠ DONE/LOST) — owed in work until CONCLUSION DATE; the asset side is WIP, at cost`} />
             <Row label="Customer advances" value={m.advances} chip={<Chip kind="dec" label="D9" />} note="received > billed, on concluded invoices" />
-            <Row label="FL sales tax payable" value={m.flPayable} chip={<Chip kind="ok" label="LIVE" />} note="billed with fl_tax_expense_date empty" />
+            <Row label="FL sales tax payable" value={m.flPayable} chip={<Chip kind="ok" label="LIVE" />} note="billed on concluded invoices, fl_tax_expense_date empty" />
             {m.ccLines.filter(l => l.side === 'LIABILITY').map(l => <Row key={l.label} label={l.label} value={l.value} chip={ccChip} note={l.note} href={l.href} />)}
             {m.lt
               ? <Row label="Loans & financing (third parties)" value={m.thirdLoans} chip={<Chip kind="ok" label="LEDGERS" />} note="financing without partner_code: received − repaid" />
               : <Row label="Loans & financing (third parties)" value={null} chip={<Chip kind="gap" label="G3" />} note="run the migration and post contracts in LEDGERS" />}
             <Row label="TOTAL LIABILITIES (known)" value={m.totalLiab} total />
+            <Row label="Memo — cost to complete (planned purchases)" value={m.unpaid.committed} chip={<Chip kind="dec" label="COMMITMENT" />} muted
+              note="parts and services still TO BUY on open jobs: no payment, date, order, tracking, delivery or document — not a liability, not WIP, outside the totals" />
           </div>
 
           <div className="border border-gray-800 rounded-2xl overflow-hidden">

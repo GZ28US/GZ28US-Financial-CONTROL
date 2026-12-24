@@ -140,7 +140,7 @@ export async function assembleFinData(f: FinFetch, opts: { withFixes?: boolean }
     // a derruba no banco. Está preenchida em 0 de 220 linhas (medido) — o corte
     // abaixo continua de pé só pra nenhuma linha teimosa virar caixa.
     fetchAll('invoice_incomes', 'id, invoice_id, amount, payment_date, paid_at, source, paid_to, description, mirror_expense_id, receipt_url'),
-    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status, trade_income_id, stock_source_type, stock_donor'),
+    fetchAll('invoice_expenses', 'id, invoice_id, item, supplier, price, quantity, tax, extra, expense_date, payment_date, paid_from, paid_to, source, purchase_group, created_at, receipt_url, order_number, cancel_status, trade_income_id, stock_source_type, stock_donor, tracking_number, delivered_at, picked_up'),
     // base_tributavel é a base do imposto e do desconto (coluna GERADA, o Postgres
     // calcula). O paid_from do ITEM sai do select: ele só existia pra zerar a linha
     // do cliente, e sem CLIENT no app US a coluna é vazia nas 804 linhas (medido) —
@@ -305,6 +305,20 @@ export function blindPayers(d: FinData) {
   return { blind: blind.reduce((s, x) => s + x.valor, 0), blindN: blind.length }
 }
 
+// COMPRA PLANEJADA NÃO É DÍVIDA NEM WIP (FIN 0.22.6, 23/12/2026 — valuation GZ28US). No editor da invoice «não pago = UNDATED»: a linha
+// sem payment_date é o placeholder da compra que ainda vai ser feita («A COMPRAR», «CUSTO PREVISTO») — a casa paga no pedido (cartão).
+// Não existe campo «a comprar»: o texto do item não é régua. PLANEJADA = sem pagamento E sem NENHUM fato de compra: sem data
+// (expense_date), sem pedido (order_number), sem rastreio (tracking_number), sem entrega (delivered_at / picked_up) e sem documento
+// (receipt_url — conta anexada e não paga É dívida). Qualquer um desses fatos ⇒ foi comprada/incorrida ⇒ Fornecedores a pagar.
+// Medido em 23/12/2026: das 47 linhas sem pagamento (US$ 67.256,22), 41 são planejadas (US$ 67.161,22) e 6 têm fato de compra
+// (US$ 95,00 da importação PowerTrade da 002.1 + 5 linhas de valor zero).
+export const isPlannedExpense = (e: any): boolean =>
+  !okDate(e?.payment_date) && !okDate(e?.expense_date) && !String(e?.order_number || '').trim() && !String(e?.tracking_number || '').trim()
+  && !e?.delivered_at && e?.picked_up !== true && !String(e?.receipt_url || '').trim()
+// COMPROMISSO («cost to complete») = planejada em invoice que ainda NÃO concluiu. Em invoice DONE a receita já foi reconhecida e o
+// DRE já levou o custo: a peça que falta comprar é obrigação de verdade (custo a incorrer de job entregue) e fica em Fornecedores a pagar.
+export const isCommittedExpense = (d: FinData, e: any): boolean => isPlannedExpense(e) && stageOf(d.invoiceById.get(e.invoice_id)) !== 'DONE'
+
 // ── Totais por invoice (mesmas fórmulas da tela de invoices) ────────────────
 export function invoiceTotals(d: FinData, inv: any) {
   const minhas = d.invParts.filter(p => p.invoice_id === inv.id)
@@ -326,7 +340,9 @@ export function invoiceTotals(d: FinData, inv: any) {
   // sempre zero — e uma soma que só pode somar zero é mentira esperando acontecer.
   // `clientCost` sai do retorno junto: ninguém lia (conferido por grep).
   const received = d.payments.filter(p => p.invoice_id === inv.id && p.paid_at).reduce((s, p) => s + num(p.amount), 0)
-  return { parts, services, flTax, discount, grand, cost, received, taxStatus: m.status, taxBase: m.taxBase }
+  // committed = a parte de `cost` que é compra PLANEJADA em invoice não concluída (custo a completar). Ativo (WIP/frota) = cost − committed.
+  const committed = d.invExpenses.filter(e => e.invoice_id === inv.id && isCommittedExpense(d, e)).reduce((s, e) => s + expLine(e), 0)
+  return { parts, services, flTax, discount, grand, cost, committed, received, taxStatus: m.status, taxBase: m.taxBase }
 }
 
 // Dono do carro (OWNER & DESTINATION): OWN/TOOL são NOSSOS — o custo deles é frota/
@@ -545,6 +561,8 @@ export function buildCashEvents(d: FinData): CashEvent[] {
     if (p.mirror_expense_id) continue
     // TROCA NÃO É CAIXA (09/12/2026): renda recebida em carro (source TRADE) — lib/trade.ts.
     if (isTradeIncome(p)) continue
+    // CREDITO DE ESTOQUE NAO E CAIXA (23/12/2026): renda source STOCK = peca que entrou no estoque em troca, nenhum dinheiro.
+    if (String(p.source || '').toUpperCase() === 'STOCK') continue
     const m = invoiceMeta(d, p.invoice_id)
     // Data do caixa é o RECEBIMENTO (paid_at); payment_date é só o agendado.
     const cashDate = dayNY(p.paid_at) || String(p.paid_at).slice(0, 10)
@@ -734,7 +752,9 @@ export function unpaidTotals(d: FinData) {
   // o resto é compromisso, devolvido à parte em `scheduled` pra quem quiser mostrar como memorando.
   const today = todayNY()
   const due = (e: any) => !okDate(e.payment_date) && (!e.expense_date || String(e.expense_date).slice(0, 10) <= today)
-  const inv = d.invExpenses.filter(e => !okDate(e.payment_date)).reduce((s, e) => s + expLine(e), 0)
+  // FIN 0.22.6: compra PLANEJADA em invoice não concluída é compromisso (memo `committed`), não dívida — ver isPlannedExpense.
+  const committed = d.invExpenses.filter(e => isCommittedExpense(d, e)).reduce((s, e) => s + expLine(e), 0)
+  const inv = d.invExpenses.filter(e => !okDate(e.payment_date) && !isCommittedExpense(d, e)).reduce((s, e) => s + expLine(e), 0)
   const fixed = d.fixedExpenses.filter(due).reduce((s, e) => s + num(e.amount), 0)
   // 19/12/2026: a remuneração vencida de SÓCIO sai daqui — é «Partner pay payable», natureza REMUNERACAO da conta dele (uma vez só).
   const payRows = new Set(partnerPayDue(d, today).map(p => p.row))
@@ -745,7 +765,7 @@ export function unpaidTotals(d: FinData) {
     + d.goodExpenses.filter(g => !okDate(g.payment_date)).reduce((s, g) => s + num(g.amount), 0)
     + d.inputs.filter(x => !okDate(x.payment_date)).reduce((s, x) => s + qtyLine(x), 0)
     + d.inventory.filter(x => x.source_type === 'PURCHASED' && !okDate(x.payment_date)).reduce((s, x) => s + stockLine(x), 0)
-  return { inv, fixed, staff, partnerPay, purchases, scheduled, total: inv + fixed + staff + purchases }
+  return { inv, fixed, staff, partnerPay, purchases, scheduled, committed, total: inv + fixed + staff + purchases }
 }
 
 // VENDA DE PEÇA DE PART-OUT (19/12/2026 — PO.002 PrisionBreak, dono GZ28US desde 19/12): a carcaça é nossa (PART_OUT), então o
