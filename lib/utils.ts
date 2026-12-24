@@ -480,3 +480,9 @@ export function realEdition(v: unknown): string {
   const s = String(v ?? '').trim()
   return s && !/^(none|null|undefined|n\/?a|-+)$/i.test(s) ? s : ''
 }
+
+// TEXTO DA DUTY PARA O GRUPO (Márcio via Staff Duties, 23/12/2026): o sufixo interno da fila — «· ED'S QUEUE: 3», «· FILA DO GUÍ: 2º» —
+// não vai para mensagem nenhuma. Só exibição: a description no banco fica como está (a fila depende dela).
+export function dutyTextClean(description: string | null | undefined): string {
+  return String(description || '').replace(/\s*·\s*(?:[^·:]*'S QUEUE|FILA D[OAE]S? [^·:]*)\s*:\s*\d+\s*[ºª°]?\s*$/i, '').trim()
+}

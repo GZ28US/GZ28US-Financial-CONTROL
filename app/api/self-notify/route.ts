@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { sendKeyValue } from '@/lib/apiAuth.server'
 import { isGenericId, genericDesc, genericShort } from '@/lib/genericDuties'
+import { dutyTextClean } from '@/lib/utils'
 
 // AVISO DAS PÁGINAS PÚBLICAS (11/set/2026 — auditoria de segurança).
 //
@@ -356,7 +357,7 @@ async function avisoDuty(db: SupabaseClient, staffId: string, dutyId: string, ac
 
   const icon = action === 'PAUSED' ? '⏸' : action === 'FINISHED' ? '✅' : '▶'
   const carName = carLabel ? (carLabel.split(' — ').pop() || '') : ''
-  const desc = description.replace(/^\s*\d+[.)]\s*/, '')
+  const desc = dutyTextClean(description).replace(/^\s*\d+[.)]\s*/, '')
   const lines = [
     `${icon} DUTY ${action}`,
     `👤 *${txt(st.name)}*`,

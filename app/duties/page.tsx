@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
-import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder, fmtDutyEst, dutyCarLabel } from '@/lib/utils'
+import { BASE_PATH, DUTY_PRIORITY_RANK, dutyOrder, fmtDutyEst, dutyCarLabel, dutyTextClean } from '@/lib/utils'
 import { isHeraldoDuty, HERALDO_DUTY_TEXT, logOf, type TEntry } from '@/lib/tuningStatus'
 import TuningStatusField from '@/components/TuningStatusField'
 import { sessionHeaders } from '@/lib/sessionHeaders'
@@ -275,7 +275,7 @@ export default function StaffDutiesPage() {
     // Formato do Márcio (01/ago/2026): nome em negrito sem @menção, e uma linha
     // "Carro - Tarefa" (só o nome do carro, sem códigos, sem badge [P1]/numeração).
     const carName = d.carLabel ? (d.carLabel.split(' — ').pop() || '') : ''
-    const desc = d.description.replace(/^\s*\d+[.)]\s*/, '')
+    const desc = dutyTextClean(d.description).replace(/^\s*\d+[.)]\s*/, '')
     const lines = [
       `${icon} DUTY ${action}`,
       `👤 *${staffNameOf(d.staff_id)}*`,
