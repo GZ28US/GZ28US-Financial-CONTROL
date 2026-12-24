@@ -78,6 +78,9 @@ export type FinData = {
   goodExpenses: any[]
   inputs: any[]
   inventory: any[]
+  // VENDA AVULSA DO ESTOQUE (FIN 0.22.9): as pernas de inventory_sales — kind INCOME (a venda) e kind EXPENSE (tarifa, frete). Cruas;
+  // a régua é stockSales(), no fim deste arquivo.
+  stockSaleRows: any[]
   rides: Map<string, any>
   clients: Map<string, any>
   invoiceById: Map<string, any>
@@ -133,7 +136,7 @@ export function finFetchFrom(db: { from: (t: string) => any }): FinFetch {
 export async function assembleFinData(f: FinFetch, opts: { withFixes?: boolean } = {}): Promise<FinData> {
   const { fetchAll, fetchOpt } = f
   const [invoices, payments, invExpensesAll, invPartsAll, invServices, expensesAll,
-    fixedExpenses, fixedSuppliers, goodsAll, goodExpensesAll, inputsAll, inventoryAll, rides, clients] = await Promise.all([
+    fixedExpenses, fixedSuppliers, goodsAll, goodExpensesAll, inputsAll, inventoryAll, rides, clients, stockSalesAll] = await Promise.all([
     fetchAll('invoices', 'id, invoice_code, ride_id, client_id, stage, lost_date, origin, florida_taxes, global_discount, fl_tax_override, fl_tax_expense_date, entry_date, hiring_date, conclusion_date, delivery_date, expected_conclusion_date, mileage'),
     // mirror_expense_id é a cicatriz do espelho do cliente, que saiu do app US em
     // 11/set: a máquina que criava essas linhas morreu, a COLUNA fica até a onda que
@@ -167,6 +170,8 @@ export async function assembleFinData(f: FinFetch, opts: { withFixes?: boolean }
     // migration (caso rides.exported). Com '*', coluna ausente vira undefined.
     fetchAll('rides', '*'),
     fetchAll('clients', 'id, name, country, state'),
+    // inventory_sales (FIN 0.22.9): fetchAll, não fetchOpt — venda que some calada é receita que some calada.
+    fetchAll('inventory_sales', 'id, inventory_id, kind, amount, entry_date, description, payment_reference'),
   ])
   const [capitalEvents, financingRows, financingEvents, cashBalances, dataFixes, seasonsOwn, staffOwn] = await Promise.all([
     fetchOpt('capital_events', '*'), fetchOpt('financing', '*'),
@@ -231,6 +236,7 @@ export async function assembleFinData(f: FinFetch, opts: { withFixes?: boolean }
     expenses, fixedExpenses: fixedExpensesOwn,
     fixedSuppliers: new Map(fixedSuppliers.map((s: any) => [s.id, s])),
     goods, goodExpenses, inputs, inventory,
+    stockSaleRows: stockSalesAll,
     rides: new Map(rides.map((r: any) => [r.id, r])),
     clients: new Map(clients.map((c: any) => [c.id, c])),
     invoiceById: new Map(real.map((i: any) => [i.id, i])),
@@ -640,6 +646,12 @@ export function buildCashEvents(d: FinData): CashEvent[] {
       push(s.payment_date, 'INVEST', 'STOCK', -stockLine(s), 'STOCK', s.description || '', '/inventory')
       fund(s, s.payment_date, stockLine(s), s.description || '')
     }
+  // VENDA AVULSA DO ESTOQUE (FIN 0.22.9 — stockSales, no fim do arquivo): cada perna datada de inventory_sales é caixa das operações —
+  // a venda entra, a tarifa e o frete saem. A tabela não tem PAID BY / PAID TO: toda perna é lida como dinheiro da GZ28US (Regions ou
+  // o cash da casa, igual à renda de invoice em CASH). Venda acertada na conta-corrente do Brasil (caso do kit D170 de 10/04/2026,
+  // US$ 7.000) entra aqui como recebimento e fecha com a despesa do BR PAID BY GZ28US que o ledger já lança em FUND_BR: zero de caixa.
+  for (const e of stockSales(d).events)
+    if (e.kind !== 'COST') push(e.date, 'OPER', 'STOCK_SALES', e.kind === 'INCOME' ? e.amount : -e.amount, 'SALE', e.label, e.href)
 
   // CONTA-CORRENTE DOS SÓCIOS (03/12/2026; 19/12/2026 deixa de ser RETIRADA): conta pessoal de sócio paga pela casa = DÉBITO na
   // conta-corrente dele (PARTNER_CC −; nunca custo da empresa); pelo próprio sócio = nada (dinheiro dele, conta dele); por outro
@@ -781,4 +793,55 @@ export function partOutSales(d: FinData) {
     rows.push({ invoiceId: p.invoice_id, code: m.code, car: m.car, date: dayNY(p.paid_at) || String(p.paid_at).slice(0, 10), amount: num(p.amount), href: m.href })
   }
   return { rows, total: rows.reduce((s, r) => s + r.amount, 0) }
+}
+
+// VENDA AVULSA DE PEÇA DO ESTOQUE (FIN 0.22.9, 23/12/2026 — valuation GZ28US). A venda feita pelo botão SELL do estoque, pelo
+// MARKETPLACE ou pela loja mora em inventory_sales, com duas pernas: kind INCOME (a venda) e kind EXPENSE (tarifa do cartão, frete).
+// O painel e /payments já as mostravam; DRE, DFC e Balanço não liam a tabela. UMA régua para os três:
+//   · RECEITA  = pernas INCOME, na entry_date de cada uma. Perna sem data não conta (a mesma régua do painel) e volta em `undated`.
+//   · DESPESA DE VENDA = pernas EXPENSE, na entry_date.
+//   · CUSTO    = o que sai da prateleira por causa da venda, na data da 1ª venda do item: stockLine do item COMPRADO (unit_price ×
+//                quantidade gravada — o SELL não mexe na quantidade). Item DOADO (take-off, sobra) tem custo ZERO: ninguém pagou por
+//                ele e a entrada dele nunca passou pelo resultado; o unit_price do doado é MSRP de vitrine, não custo.
+//   · VENDIDO  = item com qualquer perna INCOME (a régua da tela do estoque: «An item with any sale INCOME is SOLD»). O Balanço tira o
+//                vendido do estoque mesmo com quantidade > 0 (soldStockIds).
+// Sem dupla contagem por construção: a venda avulsa não tem invoice (não há invoice_incomes nem invoice_items dela); peça do estoque que
+// vai para um CARRO baixa a quantidade e o custo anda pela linha da invoice — essa não tem perna aqui.
+export type StockSaleEvent = { kind: 'INCOME' | 'EXPENSE' | 'COST'; date: string; amount: number; inventoryId: string; label: string; href: string }
+export type StockSaleRow = { inventoryId: string; item: string; sourceType: string; date: string; income: number; expense: number; cost: number; net: number; href: string }
+const saleKind = (r: any) => String(r?.kind || '').trim().toUpperCase()
+export const soldStockIds = (d: FinData): Set<string> =>
+  new Set(d.stockSaleRows.filter((r: any) => saleKind(r) === 'INCOME' && r.inventory_id).map((r: any) => String(r.inventory_id)))
+export function stockSales(d: FinData) {
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const itemById = new Map<string, any>(d.inventory.map((s: any) => [String(s.id), s]))
+  const events: StockSaleEvent[] = []
+  const by = new Map<string, StockSaleRow>()
+  let undatedN = 0, undated = 0
+  const sorted = [...d.stockSaleRows].sort((a: any, b: any) => String(a.entry_date || '').localeCompare(String(b.entry_date || '')))
+  for (const r of sorted) {
+    const kind = saleKind(r), amount = num(r.amount)
+    if ((kind !== 'INCOME' && kind !== 'EXPENSE') || !amount) continue
+    if (!okDate(r.entry_date)) { undatedN++; undated += kind === 'INCOME' ? amount : -amount; continue }
+    const id = String(r.inventory_id || ''), it = itemById.get(id)
+    const date = String(r.entry_date).slice(0, 10), href = '/inventory/sell/' + id
+    const item = String(it?.description || r.description || 'Inventory')
+    let row = by.get(id)
+    if (!row) { row = { inventoryId: id, item, sourceType: String(it?.source_type || ''), date, income: 0, expense: 0, cost: 0, net: 0, href }; by.set(id, row) }
+    if (kind === 'INCOME') {
+      // custo só na 1ª venda do item, e só de item COMPRADO que ainda está na prateleira (stockLine)
+      if (!row.income && it && it.source_type === 'PURCHASED') {
+        const cost = stockLine(it)
+        if (cost) { row.cost = cost; events.push({ kind: 'COST', date, amount: cost, inventoryId: id, label: item, href }) }
+      }
+      if (!row.income) row.date = date
+      row.income += amount
+    } else row.expense += amount
+    events.push({ kind, date, amount, inventoryId: id, label: [item, r.description].filter(Boolean).join(' — ').slice(0, 240), href })
+  }
+  const rows = [...by.values()].map(x => ({ ...x, income: r2(x.income), expense: r2(x.expense), cost: r2(x.cost), net: r2(x.income - x.expense - x.cost) }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const sum = (f: (x: StockSaleRow) => number) => r2(rows.reduce((s, x) => s + f(x), 0))
+  const income = sum(x => x.income), expense = sum(x => x.expense), cost = sum(x => x.cost)
+  return { rows, events, income, expense, cost, total: r2(income - expense - cost), undatedN, undated: r2(undated) }
 }

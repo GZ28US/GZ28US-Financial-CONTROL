@@ -27,7 +27,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, expLine, unpaidTotals, isCarLine, isCommittedExpense, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, DEPOSIT_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
+import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, soldStockIds, expLine, unpaidTotals, isCarLine, isCommittedExpense, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, DEPOSIT_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf } from '@/lib/invoiceStage'
@@ -125,8 +125,11 @@ export default function BalancePage() {
     fleetOwn = Math.max(0, fleetOwn - depOwn)
     fleetTool = Math.max(0, fleetTool - depTool)
 
-    const stockPurch = d.inventory.filter(s => s.source_type === 'PURCHASED').reduce((s, r) => s + stockLine(r), 0)
-    const stockDon = d.inventory.filter(s => s.source_type === 'DONATED').reduce((s, r) => s + stockLine(r), 0)
+    // FIN 0.22.9: item com venda (perna INCOME em inventory_sales) saiu da prateleira — fora do estoque mesmo com quantidade > 0
+    // (o SELL não mexe na quantidade). A venda está no DRE e no DFC (lib/finCore stockSales).
+    const soldStock = soldStockIds(d)
+    const stockPurch = d.inventory.filter(s => s.source_type === 'PURCHASED' && !soldStock.has(String(s.id))).reduce((s, r) => s + stockLine(r), 0)
+    const stockDon = d.inventory.filter(s => s.source_type === 'DONATED' && !soldStock.has(String(s.id))).reduce((s, r) => s + stockLine(r), 0)
     const deposits = d.goods.filter(g => DEPOSIT_ASSET_IDS.has(g.id)).reduce((s, g) => s + qtyLine(g), 0)
     // Benfeitoria: bruto − amortização acumulada até hoje (Orlando). Só o LÍQUIDO entra no ativo.
     const lh = leaseholdAmortization(d)

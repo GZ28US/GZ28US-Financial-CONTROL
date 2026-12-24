@@ -31,6 +31,8 @@ const ROWS: RowDef[] = [
   // banco encolhe na hora, a fila A ATRIBUIR esvazia a linha.
   { kind: 'line', key: 'BUCKET', label: 'Compras a atribuir (custo sem dono)' },
   { kind: 'sub', keys: ['RECEIPTS', 'RECEIPTS_BR', 'JOB_COST', 'BUCKET'], label: 'Contribuição dos projetos' },
+  // FIN 0.22.9: venda avulsa de peça do estoque (inventory_sales) — a venda entra; tarifa e frete da venda saem na mesma linha.
+  { kind: 'line', key: 'STOCK_SALES', label: 'Venda de peças do estoque (líquida de tarifa e frete)' },
   { kind: 'line', key: 'PAYROLL', label: 'Equipe — salários & bem-estar' },
   { kind: 'line', key: 'FIXED', label: 'Ocupação, energia, seguros & contador' },
   { kind: 'line', key: 'MARKETING', label: 'Marketing' },
@@ -38,7 +40,7 @@ const ROWS: RowDef[] = [
   { kind: 'line', key: 'MISC', label: 'Consumíveis & diversos' },
   { kind: 'line', key: 'BANK_FEES', label: 'Tarifas bancárias' },
   { kind: 'line', key: 'FLEET_COST', label: 'Frota — seguros & rodagem' },
-  { kind: 'sub', keys: ['RECEIPTS', 'RECEIPTS_BR', 'JOB_COST', 'BUCKET', 'PAYROLL', 'FIXED', 'MARKETING', 'APPS', 'MISC', 'BANK_FEES', 'FLEET_COST'], label: 'Caixa das operações' },
+  { kind: 'sub', keys: ['RECEIPTS', 'RECEIPTS_BR', 'JOB_COST', 'BUCKET', 'STOCK_SALES', 'PAYROLL', 'FIXED', 'MARKETING', 'APPS', 'MISC', 'BANK_FEES', 'FLEET_COST'], label: 'Caixa das operações' },
   { kind: 'head', label: 'INVESTIMENTOS' },
   { kind: 'line', key: 'EQUIP', label: 'Equipamento de oficina (GOODS)' },
   { kind: 'line', key: 'STOCK', label: 'Estoque de peças comprado' },
@@ -67,7 +69,7 @@ const ROWS: RowDef[] = [
 ]
 // FUND_BETO e FUND_HERALDO saíram em 11/set: eram o espelho de financiamento da conta que o sócio bancava do
 // bolso, e paid_from BETO/HERALDO não existe mais no app US (nunca existiu numa linha — zero eventos nas duas).
-const ALL_KEYS = ['RECEIPTS', 'RECEIPTS_BR', 'JOB_COST', 'BUCKET', 'PAYROLL', 'FIXED', 'MARKETING', 'APPS', 'MISC', 'BANK_FEES', 'FLEET_COST', 'EQUIP', 'STOCK', 'RECEIPTS_CARS', 'CAR_BUY', 'CAPITAL', 'DRAW', 'PARTNER_CC', 'RELATED_PARTY', 'LOAN_IN', 'LOAN_PAY', 'INTEREST', 'FUND_BR']
+const ALL_KEYS = ['RECEIPTS', 'RECEIPTS_BR', 'JOB_COST', 'BUCKET', 'STOCK_SALES', 'PAYROLL', 'FIXED', 'MARKETING', 'APPS', 'MISC', 'BANK_FEES', 'FLEET_COST', 'EQUIP', 'STOCK', 'RECEIPTS_CARS', 'CAR_BUY', 'CAPITAL', 'DRAW', 'PARTNER_CC', 'RELATED_PARTY', 'LOAN_IN', 'LOAN_PAY', 'INTEREST', 'FUND_BR']
 
 // Gráfico: barras de entrada (verde) e saída (vermelho) por coluna + linha do
 // caixa acumulado desde o início. SVG puro, mesmo espírito do GZ-FLOW.

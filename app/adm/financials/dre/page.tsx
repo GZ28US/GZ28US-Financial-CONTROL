@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, leaseholdAmortization, fleetSales, partOutSales, todayNY, CAP_FLOOR, DEPOSIT_ASSET_IDS, bucketTotal, FinData } from '@/lib/financials'
+import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, leaseholdAmortization, fleetSales, partOutSales, stockSales, todayNY, CAP_FLOOR, DEPOSIT_ASSET_IDS, bucketTotal, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf, isWip } from '@/lib/invoiceStage'
@@ -137,6 +137,9 @@ export default function DrePage() {
   // VENDA DE PEÇA DE PART-OUT (19/12/2026 — PO.002 PrisionBreak, GZ28US dona): carcaça nossa não fatura, mas o dinheiro das peças
   // vendidas a terceiros é receita. lib/finCore partOutSales (o custo dessas invoices já está no CPV as-booked).
   const partOut = useMemo(() => (d ? partOutSales(d) : { rows: [], total: 0 }), [d])
+  // VENDA AVULSA DE PEÇA DO ESTOQUE (FIN 0.22.9 — inventory_sales): venda − tarifa/frete − custo do item comprado. lib/finCore stockSales.
+  const stock = useMemo(() => (d ? stockSales(d) : null), [d])
+  const stockNet = stock?.total || 0
 
   const v = useMemo(() => {
     if (!m) return null
@@ -152,9 +155,9 @@ export default function DrePage() {
     const liquida = brutaTotal - discount - flTax
     const lucroBruto = liquida - cost - m.bucket   // compras a atribuir descontam aqui (ebitda/resultado seguem)
     const ebitda = lucroBruto - m.opex
-    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) - (lhAm?.accum || 0) + saleGain + partOut.total
+    const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) - (lhAm?.accum || 0) + saleGain + partOut.total + stockNet
     return { parts, flTax, discount, cost, brutaTotal, liquida, lucroBruto, ebitda, resultado, margemPct: liquida ? (lucroBruto / liquida * 100).toFixed(1) + '%' : '—' }
-  }, [m, scope, dep, lhAm, saleGain, partOut])
+  }, [m, scope, dep, lhAm, saleGain, partOut, stockNet])
 
   // DRILL (João, 26/ago): o que compõe cada linha, com valor por somador.
   const comp = useMemo((): Record<string, { label: string; amount: number; href?: string }[]> => {
@@ -218,6 +221,7 @@ export default function DrePage() {
       dep: dep ? [{ label: 'Frota OWN (marketing & desenvolvimento)', amount: dep.own }, { label: 'Veículos TOOL (serviço)', amount: dep.tool }].filter(r => r.amount > 0) : [],
       lhamort: lhAm ? lhAm.lines.filter(l => l.accum > 0).map(l => ({ label: `${l.description.slice(0, 90)} · custo ${usd(l.gross)} · ${l.elapsedDays} de ${l.totalDays} dias`, amount: l.accum, href: '/goods/' + l.id })) : [],
       juros: cap((d.financingEvents || []).filter((e: any) => e.kind === 'INTEREST').map((e: any) => ({ label: `${e.event_date} · ${e.description || 'juros'}`, amount: parseFloat(e.amount) || 0, href: '/adm/financials/ledgers' }))),
+      stocksale: cap(stockSales(d).rows.map(r => ({ label: `${r.date.split('-').reverse().join('/')} · ${r.item.slice(0, 90)} · venda ${usd(r.income)}${r.expense ? ` − despesas ${usd(r.expense)}` : ''}${r.cost ? ` − custo ${usd(r.cost)}` : ''}`, amount: r.net, href: r.href }))),
     }
   }, [d, m, scope, dep, lhAm])
   const [dreDrill, setDreDrill] = useState<string | null>(null)
@@ -275,6 +279,8 @@ export default function DrePage() {
     for (const s of fleetSales(d)) add('FLEETSALE', s.soldAt, s.proceeds - s.cost)
     // Venda de peça de PART-OUT (PO.002 PrisionBreak, dono GZ28US): no dia em que o dinheiro entrou.
     for (const r of partOutSales(d).rows) add('PARTOUT', r.date, r.amount)
+    // Venda avulsa de peça do estoque (inventory_sales): cada perna na data dela — a venda soma; tarifa, frete e custo descontam.
+    for (const e of stockSales(d).events) add('STOCKSALE', e.date, e.kind === 'INCOME' ? e.amount : -e.amount)
     const periods = mode === 'ANO'
       ? Object.values(acc).flatMap(o => Object.keys(o)).filter((v2, i, a2) => a2.indexOf(v2) === i).sort()
       : mode === 'MES' ? Array.from({ length: 12 }, (_, i) => pYear + '-' + String(i + 1).padStart(2, '0'))
@@ -311,6 +317,7 @@ export default function DrePage() {
       { cells: ['(−) Resultado financeiro (juros)', m.juros === null ? 'sem lançamento (LEDGERS)' : usd(-m.juros)] },
       ...(sales.length ? [{ cells: ['(±) Venda de carro da frota (venda − valor de livro)', usd(saleGain)] }] : []),
       ...(partOut.rows.length ? [{ cells: ['(+) Venda de peças de part-out', usd(partOut.total)] }] : []),
+      ...(stock && stock.rows.length ? [{ cells: ['(+) Venda de peças do estoque (venda − tarifa/frete − custo)', usd(stock.total)] }] : []),
       { cells: ['RESULTADO ACUMULADO', usd(v.resultado)], bold: true },
     ]
     if (scope === 'OFICINA') rows.push({ cells: ['FORA DESTA VISÃO — carros (export): faturado', usd(m.carRev) + ' · custo ' + usd(m.carCost)] })
@@ -421,7 +428,8 @@ export default function DrePage() {
           { label: '(−) Juros', get: p2 => -val('JUROS', p2), neg: true },
           { label: '(±) Venda de carro da frota (venda − custo)', get: p2 => val('FLEETSALE', p2) },
           { label: '(+) Venda de peças de part-out', get: p2 => val('PARTOUT', p2) },
-          { label: 'RESULTADO (ex-depreciação)', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0) - val('JUROS', p2) + val('FLEETSALE', p2) + val('PARTOUT', p2), bold: true },
+          { label: '(+) Venda de peças do estoque (líquida)', get: p2 => val('STOCKSALE', p2) },
+          { label: 'RESULTADO (ex-depreciação)', get: p2 => val('REV', p2) - CPVK.reduce((s3, k2) => s3 + val(k2, p2), 0) - OPEXK.reduce((s3, k2) => s3 + val(k2, p2), 0) - val('JUROS', p2) + val('FLEETSALE', p2) + val('PARTOUT', p2) + val('STOCKSALE', p2), bold: true },
         ]
         const lbl = (p2: string) => mode === 'MES' ? ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'][Number(p2.slice(5, 7)) - 1] : p2
         return (
@@ -530,6 +538,8 @@ export default function DrePage() {
           <Row label="(−) Resultado financeiro (juros)" value={m.juros === null ? null : -m.juros} sub k="juros" note={m.juros === null ? 'lance os empréstimos no livro LEDGERS' : 'juros pagos, do livro de empréstimos'} />
           {partOut.rows.length > 0 && <Row label="(+) Venda de peças de part-out" value={partOut.total} sub k="partout"
             note={partOut.rows.map(r => `${r.code}${r.car ? ' ' + r.car : ''}: ${r.date.split('-').reverse().join('/')} ${usd(r.amount)}`).join(' · ')} />}
+          {stock && stock.rows.length > 0 && <Row label="(+) Venda de peças do estoque" value={stock.total} sub k="stocksale"
+            note={`venda avulsa (SELL do estoque, marketplace, loja): vendas ${usd(stock.income)} − tarifa e frete ${usd(stock.expense)} − custo do item comprado ${usd(stock.cost)} · ${stock.rows.length} itens · take-off / doado tem custo zero${stock.undatedN ? ` · ${stock.undatedN} perna(s) SEM DATA fora (${usd(stock.undated)})` : ''}`} />}
           {sales.length > 0 && <Row label="(±) Venda de carro da frota" value={saleGain} sub k="fleetsale"
             note={sales.map(s => `${s.code} ${s.name}: vendido ${s.soldAt.split('-').reverse().join('/')}${s.soldTo ? ' → ' + s.soldTo : ''} por ${usd(s.proceeds)} − valor de livro ${usd(s.book)} (custo ${usd(s.cost)} − depreciação ${usd(s.depAtSale)})`).join(' · ')} />}
           <Row label="RESULTADO ACUMULADO" value={v.resultado} />
