@@ -10,7 +10,7 @@ import { isClientInvoice, invoiceGrand, receivableOf } from '@/lib/receivables'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { docMoneyFor, primeApproved } from '@/lib/money'
 import { BASE_PATH, formatShortDate, flowClientLabel } from '@/lib/utils'
-import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
+import { soOQueConta, despesasQueContam, valorDespesa, valorItem } from '@/lib/estorno'
 import { DEFAULT_SOURCE } from '@/components/SourceSelect'
 import { hiddenPayers } from '@/lib/payerRule'
 import { sessionHeaders } from '@/lib/sessionHeaders'
@@ -220,14 +220,14 @@ export default function HomePage() {
     const invIds = invs.map((i: any) => String(i.id))
     const [pays, expsTodas, partsTodos, svcsTodos] = await Promise.all([
       childRows('invoice_incomes', 'id, invoice_id, amount, paid_at, payment_date, source, description, date_label', invIds),
-      childRows('invoice_expenses', 'id, invoice_id, price, quantity, expense_date, payment_date, tax, extra, item, supplier, order_number, cancel_status', invIds),
+      childRows('invoice_expenses', 'id, invoice_id, price, quantity, expense_date, payment_date, tax, extra, item, supplier, order_number, cancel_status, paid_to', invIds),
       childRows('invoice_items', 'id, invoice_id, unit_price, quantity, cancel_status', invIds),
       childRows('invoice_services', 'id, invoice_id, price', invIds),   // o imposto pela lei incide na mão de obra também
     ])
     // ESTORNO (14/set/2026 — lib/estorno.ts): despesa e item estornados não são dinheiro devido nem a receber — saem daqui
     // antes de qualquer soma ou lista (a despesa estornada sem pagamento aparecia como conta a pagar).
     const porInvoice = (r: { invoice_id: string }) => r.invoice_id
-    const exps = soOQueConta(expsTodas, valorDespesa, porInvoice)
+    const exps = despesasQueContam(expsTodas, valorDespesa, porInvoice)
     const parts = soOQueConta(partsTodos, valorItem, porInvoice)
 
 

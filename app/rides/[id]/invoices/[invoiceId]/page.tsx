@@ -15,7 +15,7 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { servicesHours, fmtServiceHours } from '@/lib/serviceHours'
 import { loadFixedMember, staffCostOf, type FixedMember } from '@/lib/laborCost'
 import { OrderChip, DeliverChip, CancelChip, hasDeliverChip, type DeliverChipRow } from '@/components/DeliverChip'
-import { foraDoDinheiro, cancelOf } from '@/lib/estorno'
+import { foraDoDinheiro, contaDeSocio, cancelOf } from '@/lib/estorno'
 import { isBR } from '@/lib/books'
 import { stageBadge, clientMoney, ourMoney, isClosed, CLIENT_MONEY_LABEL, CLIENT_MONEY_CLASS, OUR_MONEY_LABEL, OUR_MONEY_CLASS } from '@/lib/invoiceStage'
 
@@ -515,7 +515,7 @@ export default function ViewInvoicePage() {
   const partFora = foraDoDinheiro(parts, partLine, () => invoiceId)
   const expFora = foraDoDinheiro(expenses, expLineOf, () => invoiceId)
   const partsVivos = parts.filter(p => !partFora.has(p))
-  const expensesVivas = expenses.filter(e => !expFora.has(e))
+  const expensesVivas = expenses.filter(e => !expFora.has(e) && !contaDeSocio(e))   // conta de sócio (reembolso, compra pessoal) não é custo do carro
   const partsSubTotal = partsVivos.reduce((s, p) => s + partLine(p), 0)
   // FL SALES TAX PELA LEI (26/out/2026 — lib/flTax): OWNER & DESTINATION do carro / endereço do cliente / exceção gravada.
   const money = docMoneyFor(invoice, ride?.title_scope, client, partsVivos.map(partLine), services.map(sv => sv.price))
@@ -1200,6 +1200,7 @@ export default function ViewInvoicePage() {
                               saiu da tela em 12/set/2026 — é sempre GZ28US, escondido (Márcio, 11/set) —
                               e só volta a aparecer quando o gravado foge da régua. */}
                           {!invoice.is_quote && <p className={`text-sm font-bold ${rowColor}`}>{isPaid ? `Paid: ${formatDate(exp.payment_date)}` : 'Not paid yet'}{exp.payment_method ? ` · ${exp.payment_method}` : ''}{exp.paid_from ? ` · ${exp.paid_from}` : ''}{exp.paid_to && exp.paid_to !== 'GZ28US' ? ` → ${exp.paid_to}` : ''}</p>}
+                          {contaDeSocio(exp) && <p className="text-xs text-gray-500 font-bold">OUT OF TOTALS · {exp.paid_to} current account</p>}
                           {/* ORDER NUMBER sagrado + semáforo do STREAM (join por
                               order_number normalizado — tracking nunca mora aqui).
                               CASCATA (Márcio, 29/ago/2026): "PAGOU? Bought / TEM
@@ -1243,7 +1244,7 @@ export default function ViewInvoicePage() {
                       if (seen.has(exp.purchase_group)) return null
                       seen.add(exp.purchase_group)
                       const memberIdx = expenses.map((e: any, i: number) => ({ e, i })).filter(({ e }) => e.purchase_group === exp.purchase_group)
-                      const total = memberIdx.filter(x => !expFora.has(x.e)).reduce((s: number, { e }: any) => s + e.price * (e.quantity || 1) + (e.tax || 0) + (e.extra || 0), 0)
+                      const total = memberIdx.filter(x => !expFora.has(x.e) && !contaDeSocio(x.e)).reduce((s: number, { e }: any) => s + e.price * (e.quantity || 1) + (e.tax || 0) + (e.extra || 0), 0)
                       return (
                         <div key={exp.id} className="border-b border-gray-700">
                           <div className="flex items-center justify-between gap-4 px-4 py-2 bg-teal-900/30">

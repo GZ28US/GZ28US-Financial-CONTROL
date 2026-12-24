@@ -5,7 +5,7 @@ import Link from 'next/link'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { docMoneyFor, primeApproved } from '@/lib/money'
-import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
+import { soOQueConta, despesasQueContam, valorDespesa, valorItem } from '@/lib/estorno'
 import { isOurCar, realEdition } from '@/lib/utils'
 import { maisRecente, msAtividade, atividadeDasInvoices, rotuloAtividade } from '@/lib/ultimaAtividade'
 import { STAGES, STAGE_LABEL, stageBadge, stageOf, isQuote, clientMoney, ourMoney, CLIENT_MONEY_CLASS, OUR_MONEY_CLASS, type InvoiceStage } from '@/lib/invoiceStage'
@@ -157,7 +157,7 @@ export default function RidesPage() {
         const [paymentsRes, expensesRes, partsRes, servicesRes] = await Promise.all([
           supabase.from('invoice_incomes').select('invoice_id, amount, payment_date, paid_at').in('invoice_id', invoiceIds),
           // cancel_status (+ order_number da despesa): estornado sai do total pela régua de lib/estorno.ts (14/set/2026).
-          supabase.from('invoice_expenses').select('invoice_id, price, quantity, payment_date, tax, extra, order_number, cancel_status').in('invoice_id', invoiceIds),
+          supabase.from('invoice_expenses').select('invoice_id, price, quantity, payment_date, tax, extra, order_number, cancel_status, paid_to').in('invoice_id', invoiceIds),
           supabase.from('invoice_items').select('invoice_id, unit_price, quantity, cancel_status').in('invoice_id', invoiceIds),
           supabase.from('invoice_services').select('invoice_id, price').in('invoice_id', invoiceIds),
         ])
@@ -171,7 +171,7 @@ export default function RidesPage() {
           return m
         }
         const paymentsBy = byInvoice(paymentsRes.data)
-        const expensesBy = byInvoice(soOQueConta(expensesRes.data || [], valorDespesa, r => r.invoice_id))
+        const expensesBy = byInvoice(despesasQueContam(expensesRes.data || [], valorDespesa, r => r.invoice_id))
         const partsBy = byInvoice(soOQueConta(partsRes.data || [], valorItem, r => r.invoice_id))
         const servicesBy = byInvoice(servicesRes.data)
 

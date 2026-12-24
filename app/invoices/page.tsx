@@ -7,7 +7,7 @@ import DocPicker from '@/components/DocPicker'
 import { supabase } from '@/lib/supabase'
 import { docMoneyFor, primeApproved } from '@/lib/money'
 import { formatUSD } from '@/lib/utils'
-import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
+import { soOQueConta, despesasQueContam, valorDespesa, valorItem } from '@/lib/estorno'
 import { STAGES, STAGE_LABEL, stageBadge, stageOf, clientMoney, ourMoney, CLIENT_MONEY_LABEL, CLIENT_MONEY_CLASS, OUR_MONEY_LABEL, OUR_MONEY_CLASS, type InvoiceStage } from '@/lib/invoiceStage'
 
 function isValidDate(d: string | null) { return !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) }
@@ -78,12 +78,12 @@ export default function InvoicesPage() {
       const [pRes, eRes, prRes, sRes] = await Promise.all([
         supabase.from('invoice_incomes').select('invoice_id, amount, paid_at').in('invoice_id', ids),
         // cancel_status (+ order_number da despesa): estornado sai do total pela régua de lib/estorno.ts (14/set/2026).
-        supabase.from('invoice_expenses').select('invoice_id, price, quantity, payment_date, tax, extra, order_number, cancel_status').in('invoice_id', ids),
+        supabase.from('invoice_expenses').select('invoice_id, price, quantity, payment_date, tax, extra, order_number, cancel_status, paid_to').in('invoice_id', ids),
         supabase.from('invoice_items').select('invoice_id, unit_price, quantity, cancel_status').in('invoice_id', ids),
         supabase.from('invoice_services').select('invoice_id, price').in('invoice_id', ids),
       ])
       const porInvoice = (r: { invoice_id: string }) => r.invoice_id
-      paysBy = group(pRes.data); expsBy = group(soOQueConta(eRes.data || [], valorDespesa, porInvoice)); partsBy = group(soOQueConta(prRes.data || [], valorItem, porInvoice)); svcsBy = group(sRes.data)
+      paysBy = group(pRes.data); expsBy = group(despesasQueContam(eRes.data || [], valorDespesa, porInvoice)); partsBy = group(soOQueConta(prRes.data || [], valorItem, porInvoice)); svcsBy = group(sRes.data)
     }
     const expenseLine = (e: any) => (parseFloat(e.price) || 0) * (parseFloat(e.quantity) || 1) + (parseFloat(e.tax) || 0) + (parseFloat(e.extra) || 0)
 

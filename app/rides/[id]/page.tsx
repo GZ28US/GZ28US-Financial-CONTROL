@@ -11,7 +11,7 @@ import { sessionHeaders } from '@/lib/sessionHeaders'
 import { plateStatus, fmtPlateExpiry, PLATE_RENEWAL_URL } from '@/lib/plateExpiry'
 import { OrderChip, DeliverChip, DeliverFields, hasDeliverChip, normCancelStatus, DELIVER_COLUMNS, type DeliverChipRow, type CancelStatus } from '@/components/DeliverChip'
 import { hiddenPayers } from '@/lib/payerRule'
-import { soOQueConta, foraDoDinheiro, valorDespesa, valorItem } from '@/lib/estorno'
+import { soOQueConta, despesasQueContam, foraDoDinheiro, valorDespesa, valorItem } from '@/lib/estorno'
 import HptLicensesBox from '@/components/HptLicensesBox'
 
 type Ride = {
@@ -331,13 +331,13 @@ export default function ViewRidePage() {
         const [paymentsRes, expensesRes, partsRes, servicesRes] = await Promise.all([
           supabase.from('invoice_incomes').select('amount, payment_date, paid_at').eq('invoice_id', inv.id),
           // cancel_status (+ order_number da despesa): estornado sai do total pela régua de lib/estorno.ts (14/set/2026).
-          supabase.from('invoice_expenses').select('price, quantity, payment_date, tax, extra, order_number, cancel_status').eq('invoice_id', inv.id),
+          supabase.from('invoice_expenses').select('price, quantity, payment_date, tax, extra, order_number, cancel_status, paid_to').eq('invoice_id', inv.id),
           supabase.from('invoice_items').select('unit_price, quantity, cancel_status').eq('invoice_id', inv.id),
           supabase.from('invoice_services').select('price').eq('invoice_id', inv.id),
         ])
 
         const partsVivos = soOQueConta(partsRes.data || [], valorItem, () => inv.id)
-        const expensesVivas = soOQueConta(expensesRes.data || [], valorDespesa, () => inv.id)
+        const expensesVivas = despesasQueContam(expensesRes.data || [], valorDespesa, () => inv.id)
         const partsSubTotal = partsVivos.reduce((s, p) => s + (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 0), 0)
         // FL SALES TAX PELA LEI (lib/flTax): OWNER & DESTINATION deste carro, senão o endereço do dono
         const money = docMoneyFor(inv, rideData.title_scope, clientRow, partsVivos.map((p: any) => (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 0)), (servicesRes.data || []).map((sv: any) => parseFloat(sv.price) || 0))
@@ -566,7 +566,7 @@ export default function ViewRidePage() {
             <div className="flex items-baseline justify-between gap-4 mb-3">
               <label className="block text-lg font-bold">EXPENSES ({fleetExps.length})</label>
               {/* Estornada (lib/estorno.ts, 14/set/2026) fica na lista, riscada, e sai do total. Todas as despesas são do MESMO carro. */}
-              <span className="text-xl font-bold">{formatUSD(soOQueConta(fleetExps, expLine, () => ride.id).reduce((a, e) => a + expLine(e), 0))}</span>
+              <span className="text-xl font-bold">{formatUSD(despesasQueContam(fleetExps, expLine, () => ride.id).reduce((a, e) => a + expLine(e), 0))}</span>
             </div>
 
             {expForm && (

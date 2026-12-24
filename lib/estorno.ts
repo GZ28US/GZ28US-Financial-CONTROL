@@ -43,6 +43,7 @@
 // PURO de propósito (sem banco, sem rede, sem React): tela, rota, motor da travessia e demonstrações têm de responder a mesma
 // coisa, e o jeito de garantir isso é ninguém mais decidir "conta ou não conta" em lugar nenhum.
 import { normCancelStatus, type CancelStatus } from './deliverStatus'
+import { isPartnerCode } from './partners'
 
 export type Estornavel = { cancel_status?: string | null; order_number?: string | null }
 
@@ -99,5 +100,12 @@ const n = (v: unknown) => parseFloat(String(v ?? '')) || 0
 /** invoice_expenses: preço × qtd + tax + extra */
 export const valorDespesa = (e: { price?: unknown; amount?: unknown; quantity?: unknown; tax?: unknown; extra?: unknown }) =>
   n(e.price ?? e.amount) * (n(e.quantity) || 1) + n(e.tax) + n(e.extra)
+/** DESPESA DO SÓCIO DENTRO DA INVOICE (24/12/2026 — Márcio, FireHawk: «cheque se não tem registro dobrado aí»): a linha com PAID FOR
+ *  Dema/Chefe/Beto/C2B é conta-corrente dele (ex.: «Repayment to Beto» de uma compra que ele pagou no cartão), não custo do carro.
+ *  O financeiro já tirava (lib/finCore `pessoal`); as telas de invoice somavam a compra E o reembolso. */
+export const contaDeSocio = (e: { paid_to?: unknown }): boolean => isPartnerCode(e.paid_to)
+/** As despesas que são custo: vivas (estorno acima) e da empresa. Quem lê do banco tem de trazer paid_to no select. */
+export const despesasQueContam = <T extends Estornavel & { paid_to?: unknown }>(rows: readonly T[], valor: (r: T) => number, grupo?: (r: T) => unknown): T[] =>
+  soOQueConta(rows, valor, grupo).filter(r => !contaDeSocio(r))
 /** invoice_items / inputs / assets / inventory: unit_price × qtd */
 export const valorItem = (i: { unit_price?: unknown; quantity?: unknown }) => n(i.unit_price) * (n(i.quantity) || 1)

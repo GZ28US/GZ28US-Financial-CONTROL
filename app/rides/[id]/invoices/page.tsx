@@ -7,7 +7,7 @@ import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
 import { docMoneyFor, primeApproved } from '@/lib/money'
 import { formatUSD, clientCode } from '@/lib/utils'
-import { soOQueConta, valorDespesa, valorItem } from '@/lib/estorno'
+import { soOQueConta, despesasQueContam, valorDespesa, valorItem } from '@/lib/estorno'
 // «last activity 1st» (01/10/2026): régua única de última atividade, a mesma das listas de clientes e rides.
 import { maisRecente, msAtividade, rotuloAtividade } from '@/lib/ultimaAtividade'
 import { stageBadge, isQuote, clientMoney, ourMoney, CLIENT_MONEY_LABEL, CLIENT_MONEY_CLASS, OUR_MONEY_LABEL, OUR_MONEY_CLASS } from '@/lib/invoiceStage'
@@ -159,7 +159,7 @@ export default function InvoicesPage() {
       const [paymentsRes, expensesRes, partsRes, servicesRes, notesRes] = await Promise.all([
         supabase.from('invoice_incomes').select('amount, payment_date, paid_at, created_at, updated_at').eq('invoice_id', invoice.id),
         // cancel_status (+ order_number da despesa): estornado sai do total pela régua de lib/estorno.ts (14/set/2026).
-        supabase.from('invoice_expenses').select('price, quantity, payment_date, tax, extra, order_number, cancel_status, created_at, updated_at').eq('invoice_id', invoice.id),
+        supabase.from('invoice_expenses').select('price, quantity, payment_date, tax, extra, order_number, cancel_status, paid_to, created_at, updated_at').eq('invoice_id', invoice.id),
         supabase.from('invoice_items').select('unit_price, quantity, cancel_status, created_at, updated_at').eq('invoice_id', invoice.id),
         supabase.from('invoice_services').select('price, created_at, updated_at').eq('invoice_id', invoice.id),
         // Nota também é mexida (01/10/2026, «last activity 1st»): só os carimbos, não entra em conta nenhuma.
@@ -167,7 +167,7 @@ export default function InvoicesPage() {
       ])
 
       const partsVivos = soOQueConta(partsRes.data || [], valorItem, () => invoice.id)
-      const expensesVivas = soOQueConta(expensesRes.data || [], valorDespesa, () => invoice.id)
+      const expensesVivas = despesasQueContam(expensesRes.data || [], valorDespesa, () => invoice.id)
       const partsSubTotal = partsVivos.reduce((s, p) => s + (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 0), 0)
       const money = docMoneyFor(invoice, taxRide?.title_scope, taxClientBy.get(invoice.client_id || taxRide?.client_id || (isClient ? ownerId : '')) || null, partsVivos.map((p: any) => (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 0)), (servicesRes.data || []).map((sv: any) => parseFloat(sv.price) || 0))
       const floridaTaxesAmount = money.tax

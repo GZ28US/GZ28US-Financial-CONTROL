@@ -23,7 +23,7 @@ import { DEFAULT_SOURCE, matchSource } from '@/components/SourceSelect'
 import { PARTNERS, isPartnerCode } from '@/lib/partners'
 import { PAYMENT_METHODS, PAID_FROM_OPTIONS, PAID_TO_OPTIONS, HOUSE_PAYER, hiddenPayers, stockPayerTable, PaidFromSelect, methodsFor } from '@/components/PaymentFields'
 import { OrderChip, DeliverChip, DeliverFields, CancelChip, CancelSelect, hasDeliverChip, normCancelStatus, type DeliverChipRow, type CancelStatus } from '@/components/DeliverChip'
-import { foraDoDinheiro } from '@/lib/estorno'
+import { foraDoDinheiro, contaDeSocio } from '@/lib/estorno'
 import { pickedUpFromScan } from '@/lib/deliverStatus'
 import { supplierNameForRegistry } from '@/lib/supplierGuard'
 import { primeCarRegistry } from '@/lib/carRegistry'
@@ -1858,7 +1858,7 @@ export default function EditInvoicePage() {
   const partFora = foraDoDinheiro(parts, getPartTotal, () => invoiceId)
   const expFora = foraDoDinheiro(expenses, expTotalOf, () => invoiceId)
   const partsVivos = parts.filter(p => !partFora.has(p))
-  const expensesVivas = expenses.filter(e => !expFora.has(e))
+  const expensesVivas = expenses.filter(e => !expFora.has(e) && !contaDeSocio(e))   // conta de sócio não é custo do carro
   const partsSubTotal = partsVivos.reduce((sum, p) => sum + getPartTotal(p), 0)
   const partsTotal = partsSubTotal
   const laborIndex = services.findIndex(s => s.description === FULL_PROJECT_LABOR)
@@ -3911,7 +3911,7 @@ export default function EditInvoicePage() {
                       (isCostLine(a.expense.item) ? 1 : 0) - (isCostLine(b.expense.item) ? 1 : 0)
                     )
                     const firstItem = groupItems[0].expense
-                    const groupTotal = groupItems.filter(({ expense: e }) => !expFora.has(e)).reduce((s, { expense: e }) => s + expTotalOf(e), 0)
+                    const groupTotal = groupItems.filter(({ expense: e }) => !expFora.has(e) && !contaDeSocio(e)).reduce((s, { expense: e }) => s + expTotalOf(e), 0)
                     const isExpanded = expandedGroups.has(groupId)
                     const receiptUrl = firstItem.receipt_urls[0]
                     // O status de pagamento é DA COMPRA (ordem do usuário, 18/ago/2026): um
@@ -4008,11 +4008,11 @@ export default function EditInvoicePage() {
                                           PICKUP / entregou? DELIVERED / tem rastreio? SHIPPED / pagou?
                                           BOUGHT. Linha não paga e peça DOADA vinda do estoque não
                                           acendem — a derivação as corta no degrau 1. */}
-                                      {((exp.order_number || '').trim() || hasDeliverChip(exp) || expFora.has(exp)) && exp.stock_source_type !== 'DONATED' && (
+                                      {((exp.order_number || '').trim() || hasDeliverChip(exp) || expFora.has(exp) || contaDeSocio(exp)) && exp.stock_source_type !== 'DONATED' && (
                                         <div className="flex items-center gap-2 mt-1 flex-wrap">
                                           {(exp.order_number || '').trim() ? <OrderChip order={(exp.order_number || '').trim()} /> : null}
                                           {hasDeliverChip(exp) ? <DeliverChip row={exp} /> : expFora.has(exp) ? <CancelChip status={exp.cancel_status} /> : null}
-                                          {expFora.has(exp) && <span className="text-xs text-gray-500 font-bold">OUT OF TOTALS</span>}
+                                          {expFora.has(exp) ? <span className="text-xs text-gray-500 font-bold">OUT OF TOTALS</span> : contaDeSocio(exp) ? <span className="text-xs text-gray-500 font-bold">OUT OF TOTALS · {exp.paid_to} current account</span> : null}
                                         </div>
                                       )}
                                       {exportStatusLine(exp, index)}
