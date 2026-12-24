@@ -18,12 +18,12 @@ const CARDS = [
   {
     href: '/adm/financials/dre', title: 'DRE', sub: 'Resultado do Exercício',
     status: 'ACUMULADA', statusCls: 'bg-amber-950 text-amber-300',
-    desc: 'Competência, as-booked, acumulado desde o início. Ganha colunas por período quando as datas de conclusão forem preenchidas (G1).',
+    desc: 'Competência: receita e custo na conclusão da invoice, acumulado desde o início ou por período. A margem das contratadas abertas aparece à parte, «a realizar».',
   },
   {
     href: '/adm/financials/balance', title: 'BALANÇO', sub: 'Patrimonial',
     status: 'PARCIAL', statusCls: 'bg-red-950 text-red-400',
-    desc: 'A foto de hoje: A/R, WIP, estoque, frota própria (CAR DESTINY), a pagar. Não fecha até existirem caixa, capital e empréstimos (Fase 2).',
+    desc: 'A foto de hoje: A/R, WIP, estoque, frota própria (CAR DESTINY), a pagar. Traz também tudo o que ainda falta receber e pagar, com as invoices abertas. Não fecha até existirem caixa, capital e empréstimos (Fase 2).',
   },
   {
     href: '/adm/financials/ledgers', title: 'LEDGERS', sub: 'Capital · Empréstimos · Caixa',

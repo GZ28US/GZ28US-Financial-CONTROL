@@ -779,10 +779,78 @@ export function unpaidTotals(d: FinData) {
   return { inv, fixed, staff, partnerPay, purchases, scheduled, committed, total: inv + fixed + staff + purchases }
 }
 
+// O QUE AINDA TEMOS A RECEBER E A PAGAR (FIN 0.22.11, 24/12/2026 — Márcio: «o importante é computar o que ainda temos a receber e
+// pagar, pois já são dinheiros nossos e contas nossas»). UMA régua para o bloco do Balanço e para a «margem a realizar» do DRE:
+//   · A RECEBER = grand total − recebido, invoice a invoice, em TODA invoice contratada de cliente: a concluída (já é «Accounts
+//     receivable» no Balanço) e a aberta, APPROVED / IN_PROGRESS (fora do Balanço: a receita só nasce na conclusão).
+//   · A PAGAR = toda linha de despesa sem pagamento: a já comprada (Fornecedores a pagar) e a PLANEJADA (isCommittedExpense, custo a
+//     completar), mais custo fixo, folha, compras soltas e remuneração de sócio VENCIDOS (unpaidTotals). Conta agendada para data
+//     futura não entra — volta em `scheduled`.
+//   · Invoice paga ACIMA do total NÃO abate o a receber das outras: sai em `over`, à parte.
+//   · Quote nunca chega aqui (assembleFinData só traz contratada). LOST não tem a receber nem compra planejada; o que nela já foi comprado e
+//     não pago continua dívida, e o que o cliente já pagou nela sai em `over` (dinheiro dele). A mesma régua no A/R do Balanço. Carro da casa (OWN/TOOL/DONOR/PART_OUT) não fatura ninguém, mas a conta dele é nossa. Histórico do
+//     espelho (isIntercompanyHistory) fica fora. A despesa que sair por LOST/espelho volta em `outside`, para nada sumir calado.
+// «inBooks» = já está no ativo/passivo do Balanço; «notInBooks» = contratado, fora dele. Nunca somar o total ao Balanço.
+export const isHouseCar = (d: FinData, inv: any): boolean => { const s = rideScope(d, inv); return isOurRide(d, inv) || s === 'DONOR' }
+export type ContractLine = { item: string; supplier: string; amount: number; planned: boolean }
+export type ContractRow = {
+  id: string; code: string; car: string; href: string; stage: string; open: boolean
+  billed: boolean          // tem cliente a cobrar (não é carro da casa, não é LOST)
+  grand: number; received: number; toReceive: number; over: number
+  incurred: number         // comprado / cobrado e não pago
+  planned: number          // compra planejada, ainda não feita (custo a completar)
+  net: number              // receita líquida contratada (peças + mão de obra − desconto, sem imposto)
+  cost: number             // custo lançado, com o planejado dentro
+  carNet: number; carCost: number   // a parte das linhas de CARRO (isCarLine), para a visão OFICINA do DRE
+  lines: ContractLine[]    // as linhas a pagar
+}
+export function openContracts(d: FinData) {
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const rows: ContractRow[] = []
+  let outIncurred = 0, outPlanned = 0
+  for (const inv of d.invoices) {
+    const st = stageOf(inv), history = isIntercompanyHistory(inv)
+    const mine = d.invExpenses.filter(e => e.invoice_id === inv.id)
+    const unpaid = mine.filter(e => !okDate(e.payment_date)).map(e => ({ e, amount: expLine(e), planned: isCommittedExpense(d, e) }))
+    if (history) { for (const u of unpaid) { if (u.planned) outPlanned += u.amount; else outIncurred += u.amount } continue }
+    if (st === 'LOST') for (const u of unpaid) if (u.planned) outPlanned += u.amount
+    const pay = unpaid.filter(u => u.amount && !(st === 'LOST' && u.planned))
+    const t = invoiceTotals(d, inv), meta = invoiceMeta(d, inv.id)
+    const billed = !isHouseCar(d, inv) && st !== 'LOST'
+    const bal = isHouseCar(d, inv) ? 0 : (st === 'LOST' ? 0 : t.grand) - t.received
+    const nick = invNickname(d, inv.id)
+    const carP = d.invParts.filter(p => p.invoice_id === inv.id && isCarLine(p.description, qtyLine(p), nick)).reduce((s, p) => s + qtyLine(p), 0)
+    const carTax = t.parts + t.services > 0 ? t.flTax * (carP / (t.parts + t.services)) : 0
+    rows.push({
+      id: inv.id, code: meta.code, car: meta.car, href: meta.href, stage: st, open: st === 'APPROVED' || st === 'IN_PROGRESS', billed,
+      grand: st === 'LOST' ? 0 : t.grand, received: t.received, toReceive: bal > 0.004 ? bal : 0, over: bal < -0.004 ? -bal : 0,
+      incurred: pay.filter(u => !u.planned).reduce((s, u) => s + u.amount, 0), planned: pay.filter(u => u.planned).reduce((s, u) => s + u.amount, 0),
+      net: t.parts + t.services - t.discount, cost: t.cost,
+      carNet: carP - (carP + carTax) * (num(inv.global_discount) / 100),
+      carCost: mine.filter(e => isCarLine(e.item, expLine(e), nick)).reduce((s, e) => s + expLine(e), 0),
+      lines: pay.map(u => ({ item: String(u.e.item || '—'), supplier: String(u.e.supplier || ''), amount: u.amount, planned: u.planned })).sort((a, b) => b.amount - a.amount),
+    })
+  }
+  const sum = (f: (r: ContractRow) => number) => r2(rows.reduce((s, r) => s + f(r), 0))
+  const u = unpaidTotals(d)
+  const receive = { inBooks: sum(r => r.open ? 0 : r.toReceive), notInBooks: sum(r => r.open ? r.toReceive : 0), total: sum(r => r.toReceive) }
+  const over = { inBooks: sum(r => r.open ? 0 : r.over), notInBooks: sum(r => r.open ? r.over : 0), total: sum(r => r.over) }
+  const pay = { invoices: sum(r => r.incurred), fixed: r2(u.fixed), staff: r2(u.staff), partnerPay: r2(u.partnerPay), purchases: r2(u.purchases), planned: sum(r => r.planned), inBooks: 0, total: 0 }
+  pay.inBooks = r2(pay.invoices + pay.fixed + pay.staff + pay.partnerPay + pay.purchases)
+  pay.total = r2(pay.inBooks + pay.planned)
+  return {
+    rows, receive, over, pay,
+    net: { inBooks: r2(receive.inBooks - pay.inBooks), notInBooks: r2(receive.notInBooks - pay.planned), total: r2(receive.total - pay.total) },
+    scheduled: r2(u.scheduled), outside: { incurred: r2(outIncurred), planned: r2(outPlanned) },
+    // contrato aberto SEM PREÇO (total zero) que já tem compra a pagar: falta lançar o que o cliente deve, ou é cortesia da casa
+    unpriced: rows.filter(r => r.open && r.billed && r.grand < 0.005 && r.incurred + r.planned > 0.004),
+  }
+}
+
 // VENDA DE PEÇA DE PART-OUT (19/12/2026 — PO.002 PrisionBreak, dono GZ28US desde 19/12): a carcaça é nossa (PART_OUT), então o
 // DRE nunca somava a invoice dela como receita (carro da casa não fatura). Mas o dinheiro das peças vendidas a terceiros É receita:
 // rendas RECEBIDAS (paid_at) das invoices de ride PART_OUT, fora espelho do cliente e troca (lib/trade.ts). O custo dessas invoices
-// já está no CPV as-booked. A carcaça comprada pelo BR (US$ 3.000 no app BR) é dado do passo 9 — não mora aqui.
+// é o do carro da casa (fora do CPV, no Balanço). A carcaça comprada pelo BR (US$ 3.000 no app BR) é dado do passo 9 — não mora aqui.
 export function partOutSales(d: FinData) {
   const rows: { invoiceId: string; code: string; car: string; date: string; amount: number; href: string }[] = []
   for (const p of d.payments) {

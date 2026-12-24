@@ -17,6 +17,7 @@ export type StatementTable = {
 const INK = [17, 17, 17] as [number, number, number]
 const MUTED = [110, 110, 110] as [number, number, number]
 const RED = [176, 47, 43] as [number, number, number]
+const minus = (s: string) => s.replace(/\u2212/g, '-')   // a Helvetica do jsPDF não tem o sinal U+2212
 
 async function logoData(): Promise<{ data: string; ratio: number } | null> {
   try {
@@ -79,9 +80,13 @@ export async function downloadStatementPdf(o: {
   })
   y += 34
 
+  const bottom = doc.internal.pageSize.getHeight() - 36   // acima do carimbo do rodapé
+  const fit = (h: number) => { if (y + h > bottom) { doc.addPage(); y = M } }
+
   // Tabelas (vetoriais). Negativo fica vermelho; linha bold vira subtotal cinza.
   for (const t of o.tables) {
     if (t.title) {
+      fit(70)   // título + cabeçalho + a primeira linha juntos
       doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...INK)
       doc.text(t.title, M, y + 14); y += 20
     }
@@ -89,7 +94,7 @@ export async function downloadStatementPdf(o: {
       startY: y,
       margin: { left: M, right: M },
       head: [t.head],
-      body: t.rows.map(r => r.cells),
+      body: t.rows.map(r => r.cells.map(minus)),
       theme: 'plain',
       styles: { font: 'helvetica', fontSize: o.landscape ? 7 : 8.5, textColor: INK as any, cellPadding: { top: 3.5, bottom: 3.5, left: 4, right: 4 }, lineColor: [225, 225, 225] as any, lineWidth: { bottom: 0.5 } as any },
       headStyles: { fontStyle: 'bold', textColor: MUTED as any, fontSize: o.landscape ? 6.5 : 7.5, lineColor: [17, 17, 17] as any, lineWidth: { bottom: 1 } as any },
@@ -110,7 +115,8 @@ export async function downloadStatementPdf(o: {
   if (o.notes?.length) {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED)
     for (const note of o.notes) {
-      const lines = doc.splitTextToSize('· ' + note, pageW - M * 2)
+      const lines = doc.splitTextToSize(minus('· ' + note), pageW - M * 2)
+      fit(lines.length * 9)
       doc.text(lines, M, y); y += lines.length * 9 + 3
     }
   }

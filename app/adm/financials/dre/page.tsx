@@ -1,19 +1,18 @@
 'use client'
 
-// DRE — Demonstração do Resultado, regime de competência, ACUMULADO DESDE O
-// INÍCIO. Por mês/ano ainda não dá: 87 de 99 invoices não têm conclusion_date
-// (gap G1 do blueprint) — sem data de conclusão não existe "mês do resultado".
-// Os números são AS-BOOKED: toda despesa de projeto vira custo na hora, mesmo
-// com o carro ainda na oficina. Quando D2 (reconhecer na entrega) fechar, o
-// custo de invoice aberta migra pro Balanço como WIP e este resultado muda.
+// DRE — Demonstração do Resultado, regime de competência: ACUMULADA desde o início ou por período.
+// 24/12/2026 (FIN 0.22.11): UMA regra nas duas visões — receita e custo de invoice só entram na CONCLUSÃO (recognitionDate, a
+// CONCLUSION DATE). Antes a ACUMULADA era as-booked (somava a invoice aberta) e não batia com a visão por período nem com o Balanço,
+// onde o custo da aberta é WIP e o recebido é adiantamento. A margem das contratadas abertas aparece em linha própria, «a realizar»,
+// FORA do resultado (lib/finCore openContracts, a mesma régua do bloco «still to receive / still to pay» do Balanço).
 import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, invoiceTotals, invoiceMeta, rideScope, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, leaseholdAmortization, fleetSales, partOutSales, stockSales, todayNY, CAP_FLOOR, DEPOSIT_ASSET_IDS, bucketTotal, FinData } from '@/lib/financials'
+import { loadFinancials, invoiceTotals, invoiceMeta, recognitionDate, ledgerTotals, qtyLine, expLine, isCarLine, fleetDepreciation, leaseholdAmortization, fleetSales, partOutSales, stockSales, openContracts, isHouseCar, todayNY, CAP_FLOOR, DEPOSIT_ASSET_IDS, bucketTotal, FinData } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
-import { stageOf, isWip } from '@/lib/invoiceStage'
+import { stageOf } from '@/lib/invoiceStage'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
 
@@ -48,17 +47,20 @@ export default function DrePage() {
 
   const m = useMemo(() => {
     if (!d) return null
-    let parts = 0, services = 0, flTax = 0, discount = 0, cost = 0, wipOpen = 0, fleetCost = 0
+    let parts = 0, services = 0, flTax = 0, discount = 0, cost = 0, fleetCost = 0
     let carRev = 0, carFlTax = 0, carDiscount = 0, carCost = 0
-    let missingConclusion = 0
+    let nDone = 0, lostCost = 0
     for (const inv of d.invoices) {
       // HISTÓRICO DO ESPELHO (006.N / 085.N — lib/intercompanyHistory, régua única 19/12/2026): nem receita nem custo da GZ28US.
       if (isIntercompanyHistory(inv)) continue
       const t = invoiceTotals(d, inv)
-      const rscope = rideScope(d, inv)
-      const ours = rscope === 'OWN' || rscope === 'TOOL' || rscope === 'DONOR' || rscope === 'PART_OUT'
+      const ours = isHouseCar(d, inv)
+      // RECONHECIMENTO NA CONCLUSÃO (FIN 0.22.11): invoice de cliente sem CONCLUSION DATE não tem receita nem custo aqui — a margem
+      // dela é «a realizar» (openContracts, abaixo). A mesma regra das colunas por período.
+      if (!ours && !recognitionDate(d, inv)) { if (stageOf(inv) === 'LOST') lostCost += t.cost - t.committed; continue }
+      if (!ours) nDone++
       // Carro nosso (OWN/TOOL) não fatura pra ninguém — linha de preço em
-      // invoice nossa é display, não receita. Só o custo entra (as-booked).
+      // invoice nossa é display, não receita. O custo dele é somado só para sair do CPV como frota (fleetCost).
       if (!ours) { parts += t.parts; services += t.services; flTax += t.flTax; discount += t.discount }
       cost += t.cost
       // CARROS × OFICINA (João, 25/ago): a linha do carro sai da visão OFICINA —
@@ -73,10 +75,10 @@ export default function DrePage() {
         carCost += d.invExpenses.filter((e: any) => e.invoice_id === inv.id && isCarLine(e.item, expLine(e), nick))
           .reduce((s: number, e: any) => s + expLine(e), 0)
       }
-      if (stageOf(inv) === 'DONE' && !recognitionDate(d, inv)) missingConclusion++
-      if (ours) fleetCost += t.cost                                    // frota OWN/TOOL dentro do CPV as-booked
-      else if (isWip(inv) && !(inv.ride_id && d.rides.get(inv.ride_id)?.exported)) wipOpen += t.cost   // job aberto (APPROVED / IN PROGRESS — lib/invoiceStage.ts) e carro ainda aqui (EXPORTED = entregue)
+      if (ours) fleetCost += t.cost                                    // frota da casa: a visão `v` a tira do CPV
     }
+    // A REALIZAR: as contratadas abertas de cliente (APPROVED / IN PROGRESS), fora do resultado. Custo = incorrido (WIP) + planejado.
+    const openRows = openContracts(d).rows.filter(r => r.open && r.billed)
     const todayYmd = todayNY()   // Orlando, nunca UTC (entre 20h e 24h o dia virava)
     const incurred = (f: any) => !!f.payment_date || !f.expense_date || String(f.expense_date) <= todayYmd
     const brutaTotal = parts + flTax + services
@@ -113,13 +115,22 @@ export default function DrePage() {
     // COMPRAS A ATRIBUIR (AUTO-BOOK fase B): o banco pagou, o dono ainda não foi
     // dito — desconta do lucro bruto (a visão `v` aplica), fora de toda margem por job.
     const bucket = bucketTotal(d)
+    // DESPESA SEM DATA NENHUMA: conta no acumulado (é dívida no Balanço), mas não cabe em coluna de período — é a única diferença
+    // entre a ACUMULADA e a soma das colunas (além de depreciação e amortização).
+    const semData = (...dts: unknown[]) => !dts.some(x => /^\d{4}-\d{2}/.test(String(x || '')))
+    const undated = d.expenses.filter(x => semData(x.payment_date, x.expense_date)).reduce((s, x) => s + (parseFloat(x.amount) || 0), 0)
+      + d.fixedExpenses.filter(f => semData(f.expense_date, f.payment_date)).reduce((s, f) => s + (parseFloat(f.amount) || 0), 0)
+      + d.inputs.filter(x => semData(x.purchase_date, x.payment_date)).reduce((s, x) => s + qtyLine(x), 0)
+      + d.goods.filter(g => !DEPOSIT_ASSET_IDS.has(g.id) && qtyLine(g) < CAP_FLOOR && semData(g.purchase_date, g.payment_date)).reduce((s, g) => s + qtyLine(g), 0)
+      + d.goodExpenses.filter(g => (parseFloat(g.amount) || 0) < CAP_FLOOR && semData(g.expense_date, g.payment_date)).reduce((s, g) => s + (parseFloat(g.amount) || 0), 0)
+      + d.bucket.filter(e => semData(e.payment_date)).reduce((s, e) => s + expLine(e), 0)
     return {
       juros, resultado: (lucroBruto - opex) - (juros || 0),
       parts, services, flTax, discount, brutaTotal, liquida, cost, lucroBruto,
       carRev, carFlTax, carDiscount, carCost,
       payroll, fixedBy, consum, teamIn, aptCats, smallTools, opex, ebitda: lucroBruto - opex,
       margemPct: liquida ? (lucroBruto / liquida * 100).toFixed(1) + '%' : '—',
-      wipOpen, fleetCost, missingConclusion, nInvoices: d.invoices.length,
+      fleetCost, nDone, openRows, undated, lostCost,
       bucket,
     }
   }, [d])
@@ -135,7 +146,7 @@ export default function DrePage() {
   const sales = useMemo(() => (d ? fleetSales(d) : []), [d])
   const saleGain = sales.reduce((s, x) => s + x.gain, 0)
   // VENDA DE PEÇA DE PART-OUT (19/12/2026 — PO.002 PrisionBreak, GZ28US dona): carcaça nossa não fatura, mas o dinheiro das peças
-  // vendidas a terceiros é receita. lib/finCore partOutSales (o custo dessas invoices já está no CPV as-booked).
+  // vendidas a terceiros é receita. lib/finCore partOutSales (o custo dessas invoices é o da frota da casa, fora do CPV).
   const partOut = useMemo(() => (d ? partOutSales(d) : { rows: [], total: 0 }), [d])
   // VENDA AVULSA DE PEÇA DO ESTOQUE (FIN 0.22.9 — inventory_sales): venda − tarifa/frete − custo do item comprado. lib/finCore stockSales.
   const stock = useMemo(() => (d ? stockSales(d) : null), [d])
@@ -156,7 +167,12 @@ export default function DrePage() {
     const lucroBruto = liquida - cost - m.bucket   // compras a atribuir descontam aqui (ebitda/resultado seguem)
     const ebitda = lucroBruto - m.opex
     const resultado = ebitda - (m.juros || 0) - (dep?.accum || 0) - (lhAm?.accum || 0) + saleGain + partOut.total + stockNet
-    return { parts, flTax, discount, cost, brutaTotal, liquida, lucroBruto, ebitda, resultado, margemPct: liquida ? (lucroBruto / liquida * 100).toFixed(1) + '%' : '—' }
+    // A REALIZAR, na mesma visão (OFICINA tira as linhas de carro dos dois lados). Nunca soma ao resultado.
+    const openNet = m.openRows.reduce((s, r) => s + r.net - (off ? r.carNet : 0), 0)
+    const openPlanned = m.openRows.reduce((s, r) => s + r.planned, 0)
+    const openIncurred = m.openRows.reduce((s, r) => s + r.cost - (off ? r.carCost : 0), 0) - openPlanned
+    const openMargin = openNet - openIncurred - openPlanned
+    return { openNet, openPlanned, openIncurred, openMargin, parts, flTax, discount, cost, brutaTotal, liquida, lucroBruto, ebitda, resultado, margemPct: liquida ? (lucroBruto / liquida * 100).toFixed(1) + '%' : '—' }
   }, [m, scope, dep, lhAm, saleGain, partOut, stockNet])
 
   // DRILL (João, 26/ago): o que compõe cada linha, com valor por somador.
@@ -172,9 +188,7 @@ export default function DrePage() {
     }
     const partsL: CompRow[] = [], svcL: CompRow[] = [], taxL: CompRow[] = [], discL: CompRow[] = [], costL: CompRow[] = []
     for (const inv of d.invoices) {
-      const rscope2 = rideScope(d, inv)
-      const ours = rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT'
-      if (ours || isIntercompanyHistory(inv)) continue
+      if (isHouseCar(d, inv) || isIntercompanyHistory(inv) || !recognitionDate(d, inv)) continue   // só as concluídas, como na linha
       const t = invoiceTotals(d, inv)
       const mm = invoiceMeta(d, inv.id)
       const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null
@@ -203,6 +217,7 @@ export default function DrePage() {
     const consumAcc = new Map<string, number>()
     for (const x of d.inputs) { if (x.category === 'APARTMENT' || x.category === 'CATS' || x.category === 'TEAM') continue; const k2 = x.category || 'SEM CATEGORIA'; consumAcc.set(k2, (consumAcc.get(k2) || 0) + qtyLine(x)) }
     return {
+      arealizar: cap(m.openRows.map(r => ({ label: `${r.code} ${r.car} · ${r.stage === 'APPROVED' ? 'contratada' : 'em andamento'} · contratado ${usd(r.net - (off ? r.carNet : 0))} − custo ${usd(r.cost - (off ? r.carCost : 0))}${r.planned ? ` (planejado ${usd(r.planned)})` : ''}`, amount: r.net - (off ? r.carNet : 0) - (r.cost - (off ? r.carCost : 0)), href: r.href })), 60),
       parts: cap(partsL), services: cap(svcL), fltax: cap(taxL), discount: cap(discL), cost: cap(costL),
       bucket: cap(d.bucket.map((e: any) => ({ label: [String(e.payment_date || '').slice(0, 10), e.supplier, e.item].filter(Boolean).join(' · '), amount: expLine(e), href: '/adm/bank#a-atribuir' }))),
       payroll: cap([
@@ -245,8 +260,7 @@ export default function DrePage() {
     const add = (line: string, dt: string | null | undefined, v2: number) => { seen(dt); const per = perOf(dt); if (!per || !v2) return; (acc[line] ||= {})[per] = (acc[line][per] || 0) + v2 }
     let openJobs = 0, noDate = 0
     for (const inv of d.invoices) {
-      const rscope2 = rideScope(d, inv)
-      if (rscope2 === 'OWN' || rscope2 === 'TOOL' || rscope2 === 'DONOR' || rscope2 === 'PART_OUT' || isIntercompanyHistory(inv)) continue
+      if (isHouseCar(d, inv) || isIntercompanyHistory(inv)) continue
       const rd = recognitionDate(d, inv)
       if (!rd) { if (stageOf(inv) === 'DONE') noDate++; else openJobs++; continue }   // receita reconhecida na CONCLUSION DATE (etapa DONE); antes disso é WIP, fora
       const t = invoiceTotals(d, inv)
@@ -319,12 +333,13 @@ export default function DrePage() {
       ...(partOut.rows.length ? [{ cells: ['(+) Venda de peças de part-out', usd(partOut.total)] }] : []),
       ...(stock && stock.rows.length ? [{ cells: ['(+) Venda de peças do estoque (venda − tarifa/frete − custo)', usd(stock.total)] }] : []),
       { cells: ['RESULTADO ACUMULADO', usd(v.resultado)], bold: true },
+      { cells: [`FORA DO RESULTADO — margem a realizar de ${m.openRows.length} invoices contratadas abertas`, usd(v.openMargin)] },
     ]
     if (scope === 'OFICINA') rows.push({ cells: ['FORA DESTA VISÃO — carros (export): faturado', usd(m.carRev) + ' · custo ' + usd(m.carCost)] })
     await downloadStatementPdf({
       filename: 'GZ28US_DRE_acumulada.pdf',
       title: 'DRE — Demonstração do Resultado',
-      subtitle: `Acumulado desde o início · regime de competência, as-booked · visão ${scope}`,
+      subtitle: `Acumulado desde o início · receita e custo reconhecidos na conclusão · visão ${scope}`,
       kpis: [
         ['Receita líquida', usd(v.liquida)],
         ['Lucro bruto', `${usd(v.lucroBruto)} (${v.margemPct})`],
@@ -333,10 +348,12 @@ export default function DrePage() {
       ],
       tables: [{ head: ['', 'ACUMULADO'], rows }],
       notes: [
-        `As-booked: ${usd(m.wipOpen)} de custo de jobs ABERTOS (INCOMPLETE) pesa no resultado — sob a decisão D2 (reconhecimento na entrega) migra para o Balanço como WIP.`,
-        `O CPV inclui ${usd(m.fleetCost)} da frota própria (rides OWN/TOOL) — sai do custo quando D2/D3 fecharem.`,
-        `G1 destravado: o mês do resultado de invoice FECHADO deriva do último recebimento quando falta conclusion_date (explícita vale mais). Fechadas sem data derivável: ${m.missingConclusion}. Colunas por período entram com D1/D2.`,
-        'Margem deprimida porque o valor bruto dos carros de clientes passa pela receita e pelo custo (tratamento agência pendente — D2/D3).',
+        `Receita e custo de invoice entram só na conclusão (CONCLUSION DATE), a mesma regra da visão por período: ${m.nDone} invoices concluídas.`,
+        `Fora do resultado: ${m.openRows.length} invoices contratadas e ainda abertas, com ${usd(v.openNet)} contratados, menos ${usd(v.openIncurred)} de custo já lançado e ${usd(v.openPlanned)} de compras planejadas: ${usd(v.openMargin)} de margem a realizar. No Balanço, o custo lançado delas é WIP e o recebido é adiantamento de cliente.`,
+        `A frota própria (rides OWN/TOOL), ${usd(m.fleetCost)}, está fora do CPV: é Imobilizado no Balanço e volta ao resultado pela depreciação; o carro já vendido saiu do Imobilizado e está na linha de venda.`,
+        ...(m.undated ? [`O acumulado inclui ${usd(m.undated)} de despesas sem data, que não aparecem nas colunas por período.`] : []),
+        ...(m.lostCost ? [`Custo já incorrido em invoices perdidas (LOST), fora do resultado e do Balanço: ${usd(m.lostCost)}.`] : []),
+        ...(scope === 'COMPLETO' ? ['Margem deprimida porque o valor bruto dos carros de clientes passa pela receita e pelo custo.'] : []),
         `Compras a atribuir ${usd(m.bucket)}: pago pelo banco, dono ainda não dito — some conforme a fila A ATRIBUIR atribui. Compras no cartão sem nota entram 7 dias depois da data do banco (maturidade do motor).`,
       ],
     })
@@ -379,7 +396,7 @@ export default function DrePage() {
         <FinBadge />
         <a href={`${BASE_PATH}/adm/financials`} className="text-gray-400 hover:text-white font-bold">← FINANCIAL HUB</a>
       </div>
-      <p className="text-gray-400 mb-5 max-w-3xl">Regime de competência, acumulado desde o início, as-booked. {m.nInvoices} invoices reais.</p>
+      <p className="text-gray-400 mb-5 max-w-3xl">Regime de competência, acumulado desde o início. Receita e custo entram na CONCLUSÃO da invoice: {m.nDone} concluídas no resultado, {m.openRows.length} contratadas abertas fora dele (margem a realizar).</p>
 
       {/* CARROS × OFICINA (João, 25/ago): a gestão olha a oficina; o COMPLETO
           mostra todo o dinheiro que passou. O card dos carros fica sempre à vista. */}
@@ -388,7 +405,7 @@ export default function DrePage() {
           <button key={s} onClick={() => setScope(s)} className={`px-4 py-2 rounded-xl font-bold border ${scope === s ? 'bg-white text-black border-white' : 'bg-gray-900 border-gray-700 hover:bg-gray-700'}`}>{s === 'OFICINA' ? 'SÓ A OFICINA' : 'COMPLETO (com carros)'}</button>
         ))}
         <div className="bg-gray-900 border border-gray-800 rounded-2xl px-4 py-2 text-xs text-gray-400">
-          <span className="font-bold text-gray-300">CARROS (EXPORT):</span> faturado {usd(m.carRev)} · custo {usd(m.carCost)} · margem {usd(m.carRev - m.carDiscount - m.carCost)}
+          <span className="font-bold text-gray-300">CARROS (EXPORT), concluídos:</span> faturado {usd(m.carRev)} · custo {usd(m.carCost)} · margem {usd(m.carRev - m.carDiscount - m.carCost)}
           {scope === 'OFICINA' && <span className="text-amber-300"> — fora da visão atual</span>}
         </div>
         <button onClick={downloadPdf} className="ml-auto px-4 py-2 rounded-xl font-bold bg-emerald-700 hover:bg-emerald-600 border border-emerald-500">⬇ BAIXAR PDF</button>
@@ -402,7 +419,7 @@ export default function DrePage() {
         {mode !== 'ACUMULADA' && mode !== 'ANO' && pd && pd.years.map(y2 => (
           <button key={y2} onClick={() => setPYear(y2)} className={`px-3 py-1.5 rounded-xl font-bold border text-sm ${pYear === y2 ? 'bg-gray-200 text-black border-gray-200' : 'bg-gray-900 border-gray-700 hover:bg-gray-700'}`}>{y2}</button>
         ))}
-        {mode !== 'ACUMULADA' && <span className="text-xs text-gray-500">reconhecimento na CONCLUSÃO (G1) · {pd ? `${pd.openJobs} INCOMPLETE = WIP, fora (ONLINE conta)` : ''}{pd && pd.noDate ? ` · ${pd.noDate} CLOSED/ONLINE sem data` : ''} · depreciação só na ACUMULADA · PDF imprime a ACUMULADA</span>}
+        {mode !== 'ACUMULADA' && <span className="text-xs text-gray-500">reconhecimento na CONCLUSÃO (G1) · {pd ? `${pd.openJobs} contratadas abertas = WIP, fora` : ''}{pd && pd.noDate ? ` · ${pd.noDate} concluídas sem data` : ''} · depreciação só na ACUMULADA · PDF imprime a ACUMULADA</span>}
       </div>
 
       {mode !== 'ACUMULADA' && pd && (() => {
@@ -502,9 +519,9 @@ export default function DrePage() {
 
       <div className="max-w-2xl">
         <div className="bg-amber-950/60 border border-amber-800 rounded-2xl p-4 mb-6 text-sm text-amber-200 space-y-1">
-          <p className="font-bold">G1 DESTRAVADO — datas deriváveis (insight do João, 20/ago)</p>
-          <p>CLOSED exige todo income datado e recebido — então o mês do resultado de invoice fechado DERIVA do último recebimento quando falta conclusion_date explícita (que continua valendo mais: é a verdade do trabalho, não do caixa). Fechadas sem data derivável: {m.missingConclusion}. Colunas por período entram junto com as decisões D1/D2.</p>
-          <p className="pt-1">E o custo de jobs ABERTOS — só INCOMPLETE; ONLINE é projeto concluído ({usd(m.wipOpen)}) ainda pesa aqui como despesa — sob a decisão D2 (reconhecer na entrega) ele migra pro Balanço como WIP e este resultado sobe.</p>
+          <p className="font-bold">RECEITA E CUSTO SÓ NA CONCLUSÃO — a mesma regra da visão por período e do Balanço</p>
+          <p>Invoice de cliente entra no resultado quando tem CONCLUSION DATE. Até lá, o custo lançado dela é WIP no Balanço, o que o cliente já pagou é adiantamento, e a margem aparece no fim desta página como «a realizar», fora do resultado.</p>
+          <p className="pt-1">O dinheiro que ainda falta receber e pagar, inclusive das invoices abertas, está no fim do <a href={`${BASE_PATH}/adm/financials/balance#to-receive-to-pay`} className="underline hover:text-white">Balanço</a>.</p>
         </div>
 
         <div className="border border-gray-800 rounded-2xl overflow-hidden">
@@ -542,7 +559,16 @@ export default function DrePage() {
             note={`venda avulsa (SELL do estoque, marketplace, loja): vendas ${usd(stock.income)} − tarifa e frete ${usd(stock.expense)} − custo do item comprado ${usd(stock.cost)} · ${stock.rows.length} itens · take-off / doado tem custo zero${stock.undatedN ? ` · ${stock.undatedN} perna(s) SEM DATA fora (${usd(stock.undated)})` : ''}`} />}
           {sales.length > 0 && <Row label="(±) Venda de carro da frota" value={saleGain} sub k="fleetsale"
             note={sales.map(s => `${s.code} ${s.name}: vendido ${s.soldAt.split('-').reverse().join('/')}${s.soldTo ? ' → ' + s.soldTo : ''} por ${usd(s.proceeds)} − valor de livro ${usd(s.book)} (custo ${usd(s.cost)} − depreciação ${usd(s.depAtSale)})`).join(' · ')} />}
-          <Row label="RESULTADO ACUMULADO" value={v.resultado} />
+          <Row label="RESULTADO ACUMULADO" value={v.resultado} note={m.undated ? `inclui ${usd(m.undated)} de despesas sem data, que não aparecem nas colunas por período` : undefined} />
+        </div>
+
+        {m.lostCost > 0 && <p className="mt-2 text-sm text-amber-300">Custo já incorrido em invoices perdidas (LOST), fora do resultado e do Balanço: {usd(m.lostCost)}.</p>}
+
+        {/* FORA DO RESULTADO (FIN 0.22.11): a margem das contratadas abertas, em linha própria. */}
+        <div className="border border-amber-900 rounded-2xl overflow-hidden mt-4">
+          <div className="px-4 py-2 bg-amber-950/60 text-xs font-bold text-amber-200">A REALIZAR — fora do resultado acima</div>
+          <Row label={`Margem a realizar (${m.openRows.length} invoices contratadas abertas)`} value={v.openMargin} sub k="arealizar"
+            note={`contratado ${usd(v.openNet)} (sem imposto) − custo já lançado ${usd(v.openIncurred)} − compras planejadas ${usd(v.openPlanned)} · vira resultado na CONCLUSION DATE, pelo custo final`} />
         </div>
 
         <p className="mt-4 text-sm text-gray-500">{scope === 'OFICINA' ? `Visão SÓ A OFICINA: as linhas de carro (export) estão fora dos dois lados — faturado ${usd(m.carRev)}, custo ${usd(m.carCost)}. Esta é a margem real da operação.` : `Visão COMPLETA: o valor bruto dos carros passa pela receita e pelo custo — a margem parece menor por isso. Troque pra SÓ A OFICINA pra ver a operação.`} (D2/D3 resolvido em 25/ago — separação por linha, validada contra o banco.)</p>

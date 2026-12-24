@@ -22,18 +22,23 @@
 //   trabalho — tudo o que ela já recebeu (incomes com paid_at) é PASSIVO, «Customer advances (open invoices)», e não patrimônio.
 //   O par no ativo já existe: «Work in progress (WIP)», ao custo, sobre as mesmas invoices. A linha antiga «Customer advances»
 //   (recebido > faturado) fica só para as concluídas — nas abertas o excesso já está dentro do recebido (nada somado duas vezes).
+// 24/12/2026 — A RECEBER E A PAGAR (FIN 0.22.11; Márcio: «o importante é computar o que ainda temos a receber e pagar, pois já são
+//   dinheiros nossos e contas nossas»): bloco «Contracted, still to receive / still to pay», com a coluna do que JÁ está no Balanço
+//   separada da do que está FORA dele (contratadas abertas e compras planejadas). Informativo: não entra em ativo, passivo nem
+//   patrimônio. Régua única: lib/finCore.ts openContracts.
 // UI e PDF em inglês (app US); comentários em português.
 import { useEffect, useMemo, useState } from 'react'
 import Header from '@/components/Header'
 import FinBadge from '@/components/FinBadge'
 import { BASE_PATH } from '@/lib/utils'
-import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, soldStockIds, expLine, unpaidTotals, isCarLine, isCommittedExpense, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, DEPOSIT_ASSET_IDS, CAP_FLOOR, FinData } from '@/lib/financials'
+import { loadFinancials, loadContasCorrentes, invoiceTotals, rideScope, ledgerTotals, qtyLine, stockLine, soldStockIds, expLine, unpaidTotals, isCarLine, isCommittedExpense, fleetDepreciation, leaseholdAmortization, LEASEHOLD_ASSET_IDS, DEPOSIT_ASSET_IDS, CAP_FLOOR, openContracts, isHouseCar, FinData, ContractRow } from '@/lib/financials'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
 import { downloadStatementPdf } from '@/lib/statementPdf'
 import { stageOf } from '@/lib/invoiceStage'
 import type { CcPayload } from '@/lib/contaCorrente'
 
 const usd = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US')
+const usd2 = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 // data de calendário YYYY-MM-DD → MM/DD/YYYY (app US), sem passar por Date (nada de fuso no meio)
 const mdy = (s: string) => `${s.slice(5, 7)}/${s.slice(8, 10)}/${s.slice(0, 4)}`
 
@@ -73,6 +78,55 @@ function Composition({ items }: { items: [string, number][] }) {
   )
 }
 
+// CONTRACTED, STILL TO RECEIVE / STILL TO PAY — as linhas do resumo (tela e PDF leem a MESMA lista).
+type Oc = ReturnType<typeof openContracts>
+type OcSum = { label: string; note: string; inBooks: number; notInBooks: number; total: number; bold?: boolean }
+const ocSummary = (oc: Oc): OcSum[] => [
+  { label: 'Customers', note: 'invoice total − received, invoice by invoice · concluded = Accounts receivable · open = APPROVED / IN PROGRESS', inBooks: oc.receive.inBooks, notInBooks: oc.receive.notInBooks, total: oc.receive.total },
+  { label: 'TOTAL TO RECEIVE', note: '', inBooks: oc.receive.inBooks, notInBooks: oc.receive.notInBooks, total: oc.receive.total, bold: true },
+  { label: 'Suppliers, on invoices', note: 'already bought or billed = Accounts payable · planned purchases = cost to complete', inBooks: oc.pay.invoices, notInBooks: oc.pay.planned, total: oc.pay.invoices + oc.pay.planned },
+  { label: 'Fixed costs due', note: '', inBooks: oc.pay.fixed, notInBooks: 0, total: oc.pay.fixed },
+  { label: 'Payroll due', note: '', inBooks: oc.pay.staff, notInBooks: 0, total: oc.pay.staff },
+  { label: 'Partner pay due', note: '', inBooks: oc.pay.partnerPay, notInBooks: 0, total: oc.pay.partnerPay },
+  { label: 'Other purchases', note: 'goods, supplies and stock', inBooks: oc.pay.purchases, notInBooks: 0, total: oc.pay.purchases },
+  { label: 'TOTAL TO PAY', note: '', inBooks: oc.pay.inBooks, notInBooks: oc.pay.planned, total: oc.pay.total, bold: true },
+  { label: 'NET (to receive less to pay)', note: '', inBooks: oc.net.inBooks, notInBooks: oc.net.notInBooks, total: oc.net.total, bold: true },
+]
+const ocMoney = (r: ContractRow) => r.toReceive > 0 || r.lines.length > 0
+const ocSort = (a: ContractRow, b: ContractRow) => (b.toReceive + b.incurred + b.planned) - (a.toReceive + a.incurred + a.planned)
+const ocName = (r: ContractRow) => `${r.code} ${r.car}`.trim() + (r.billed ? '' : r.stage === 'LOST' ? ' (lost)' : ' (our own car)')
+const OC_STAGE: Record<string, string> = { APPROVED: 'APPROVED', IN_PROGRESS: 'IN PROGRESS', DONE: 'CONCLUDED', LOST: 'LOST' }
+
+// Uma linha por invoice; as contas a pagar dela abrem embaixo.
+function ContractList({ title, rows }: { title: string; rows: ContractRow[] }) {
+  if (!rows.length) return null
+  return (
+    <details className="border-t border-gray-800">
+      <summary className="px-4 py-2.5 cursor-pointer font-bold text-sm text-gray-300 hover:bg-gray-900">{title} · {rows.length} · to receive {usd(rows.reduce((s, r) => s + r.toReceive, 0))} · to pay {usd(rows.reduce((s, r) => s + r.incurred + r.planned, 0))}</summary>
+      <div className="overflow-x-auto bg-black/40">
+        <table className="min-w-full text-sm">
+          <thead><tr className="text-xs text-gray-500">{['INVOICE', 'STAGE', 'TOTAL', 'RECEIVED', 'TO RECEIVE', 'TO PAY'].map((h, i) => <th key={h} className={`px-4 py-2 ${i < 2 ? 'text-left' : 'text-right'}`}>{h}</th>)}</tr></thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.id} className="border-t border-gray-900 align-top">
+                <td className="px-4 py-1.5"><a href={BASE_PATH + r.href} target="_blank" rel="noreferrer" className="text-gray-300 hover:text-white hover:underline">{ocName(r)}</a>
+                  {r.lines.length > 0 && <details className="text-xs text-gray-500"><summary className="cursor-pointer hover:text-gray-300">{r.lines.length} to pay</summary>
+                    {r.lines.map((l, i) => <div key={i} title={l.item} className="flex justify-between gap-4 max-w-xl py-0.5"><span className="line-clamp-2">{l.planned ? 'PLANNED · ' : 'BOUGHT · '}{l.supplier ? l.supplier + ' · ' : ''}{l.item}</span><span className="tabular-nums whitespace-nowrap">{usd2(l.amount)}</span></div>)}
+                  </details>}</td>
+                <td className="px-4 py-1.5 text-gray-500 whitespace-nowrap">{OC_STAGE[r.stage] || r.stage}</td>
+                <td className="px-4 py-1.5 text-right tabular-nums text-gray-500">{r.billed ? usd2(r.grand) : '—'}</td>
+                <td className="px-4 py-1.5 text-right tabular-nums text-gray-500">{r.billed ? usd2(r.received) : '—'}</td>
+                <td className="px-4 py-1.5 text-right tabular-nums text-emerald-400">{r.toReceive ? usd2(r.toReceive) : '—'}</td>
+                <td className="px-4 py-1.5 text-right tabular-nums text-red-400">{r.incurred + r.planned ? usd2(r.incurred + r.planned) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  )
+}
+
 export default function BalancePage() {
   const [d, setD] = useState<FinData | null>(null)
   const [error, setError] = useState('')
@@ -91,9 +145,11 @@ export default function BalancePage() {
       const t = invoiceTotals(d, inv)
       const scope = rideScope(d, inv)
       // DONOR / PART_OUT: carcaça nossa — o dinheiro que entra dela é venda de peça, nunca adiantamento; não gera A/R.
-      const ours = scope === 'OWN' || scope === 'TOOL' || scope === 'PART_OUT'
+      const ours = isHouseCar(d, inv)
       if (!ours) {
-        const bal = t.grand - t.received
+        // LOST (FIN 0.22.11): o cliente não deve nada (nem imposto), e o que ele já pagou é dinheiro dele.
+        const lost = stageOf(inv) === 'LOST'
+        const bal = (lost ? 0 : t.grand) - t.received
         const open = stageOf(inv) !== 'DONE' && stageOf(inv) !== 'LOST'
         // Histórico do espelho (006.N / 085.N — lib/intercompanyHistory) não é A/R de cliente: o BR↔US mora na conta GZ28BR.
         if (isIntercompanyHistory(inv)) historyN++
@@ -104,7 +160,7 @@ export default function BalancePage() {
           if (open && t.received > 0) { openAdvances += t.received; openAdvN++ }
         }
         // Imposto a recolher nasce com a venda (conclusao). Em invoice aberta o recebido inteiro ja esta em Adiantamentos de clientes.
-        if (t.flTax > 0 && !inv.fl_tax_expense_date && !open) flPayable += t.flTax
+        if (t.flTax > 0 && !inv.fl_tax_expense_date && !open && !lost) flPayable += t.flTax
       }
       // VENDIDO (rides.sold_at): saiu do Imobilizado — o resultado da venda está no DRE.
       const sold = !!(inv.ride_id && (d.rides.get(inv.ride_id) as any)?.sold_at) && (scope === 'OWN' || scope === 'TOOL')
@@ -177,12 +233,23 @@ export default function BalancePage() {
     return { ar, advances, openAdvances, openAdvN, wip, wipCars, fleetOwn, fleetTool, depOwn, depTool, donorCost, flPayable, historyN, stockPurch, stockDon, equip, deposits, leasehold, lh, unpaid, lt, thirdLoans, ccLines, seal, capital, totalAssets, totalLiab, residual }
   }, [d, cc])
 
+  // A RECEBER / A PAGAR (lib/finCore openContracts): informativo, nunca somado ao Balanço. O que o bloco diz que JÁ está no Balanço
+  // é conferido contra as linhas do Balanço; não batendo, o selo do bloco fica vermelho.
+  const oc = useMemo(() => (d ? openContracts(d) : null), [d])
+  useEffect(() => { if (oc && window.location.hash === '#to-receive-to-pay') document.getElementById('to-receive-to-pay')?.scrollIntoView() }, [oc])
+  const ocTies = !!m && !!oc && ([
+    [oc.receive.inBooks, m.ar], [oc.over.inBooks, m.advances],
+    [oc.pay.inBooks + oc.outside.incurred, m.unpaid.total + m.unpaid.partnerPay], [oc.pay.planned + oc.outside.planned, m.unpaid.committed],
+  ] as [number, number][]).every(([a, b]) => Math.abs(a - b) < 0.02)
+  const ocOutNote = !m || !oc ? '' : `Not counted here: FL sales tax payable ${usd(m.flPayable)}, current accounts and loans with partners and GZ28BR, customer advances (owed in work, not in cash) and bills scheduled for future dates ${usd(oc.scheduled)}.`
+    + (oc.outside.incurred || oc.outside.planned ? ` Unpaid lines on lost or mirror-history invoices, left out: ${usd2(oc.outside.incurred + oc.outside.planned)}.` : '')
+
   const ccNote = cc.state === 'ok' ? `current accounts from the single engine (/api/conta-corrente) · generated ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'short' }).format(new Date(cc.data.generatedAt))} ET`
     : cc.state === 'loading' ? 'reading the current accounts…'
     : `current-account engine unavailable — lines shown as «?» and left OUT of the totals (${cc.error.slice(0, 120)})`
 
   async function downloadPdf() {
-    if (!m) return
+    if (!m || !oc) return
     const na = 'no record'
     const fmt = (v: number | null) => (v === null ? '?' : usd(v))
     await downloadStatementPdf({
@@ -232,6 +299,20 @@ export default function BalancePage() {
             { cells: ['Retained earnings + not yet booked (residual)', m.residual === null ? 'waiting for ledgers / engine' : usd(m.residual)] },
           ],
         },
+        {
+          title: 'CONTRACTED, STILL TO RECEIVE / STILL TO PAY (memo, not added to the statement above)',
+          head: ['', 'ALREADY IN THE BALANCE SHEET', 'NOT IN THE BALANCE SHEET', 'TOTAL'],
+          rows: ocSummary(oc).map(r => ({ cells: [r.label, usd(r.inBooks), usd(r.notInBooks), usd(r.total)], bold: r.bold })),
+        },
+        {
+          title: 'BY INVOICE', head: ['INVOICE', 'STAGE', 'TOTAL', 'RECEIVED', 'TO RECEIVE', 'TO PAY'],
+          rows: [...oc.rows.filter(r => r.open && ocMoney(r)).sort(ocSort), ...oc.rows.filter(r => !r.open && ocMoney(r)).sort(ocSort)]
+            .map(r => ({ cells: [ocName(r), OC_STAGE[r.stage] || r.stage, r.billed ? usd2(r.grand) : '—', r.billed ? usd2(r.received) : '—', r.toReceive ? usd2(r.toReceive) : '—', r.incurred + r.planned ? usd2(r.incurred + r.planned) : '—'] })),
+        },
+        ...(oc.over.total ? [{
+          title: 'PAID ABOVE THE INVOICE TOTAL (listed apart, not netted)', head: ['INVOICE', 'STAGE', 'TOTAL', 'RECEIVED', 'ABOVE'],
+          rows: oc.rows.filter(r => r.over > 0).sort((a, b) => b.over - a.over).map(r => ({ cells: [ocName(r), OC_STAGE[r.stage] || r.stage, usd2(r.grand), usd2(r.received), usd2(r.over)] })),
+        }] : []),
       ],
       notes: [
         'Partner payments never become capital by themselves: what a member paid or lent is a current account or a loan, one line per member and nature.',
@@ -240,13 +321,14 @@ export default function BalancePage() {
         `Leasehold improvements: warehouse build-out at cost, amortized straight-line by day from the in-service date (Certificate of Occupancy, ${mdy(m.lh.inService)}) to the end of the lease (${mdy(m.lh.leaseEnd)}; no renewal option, improvements revert to the landlord). About ${usd(m.lh.monthly)} per month; position as of ${mdy(m.lh.asOf)}.`,
         'Customer advances (open invoices): everything already received on customer invoices not yet concluded (stage other than DONE/LOST) is a liability until the job is concluded; its counterpart in assets is Work in progress, at cost.',
         `Accounts payable: purchases made or billed and not yet paid. Planned purchases on open jobs (no date, order, tracking, delivery or document) are a commitment, not a liability and not WIP — cost to complete ${usd(m.unpaid.committed)}, outside the totals.`,
+        `Contracted, still to receive / still to pay: a memo, never added to assets, liabilities or equity. ${ocTies ? 'Its first column ties to the balance sheet lines.' : 'WARNING: its first column does NOT tie to the balance sheet lines.'} ${ocOutNote}`,
         ccNote + '.',
       ],
     })
   }
 
   if (error) return <main className="min-h-screen bg-black text-white p-8"><Header /><p className="text-xl text-red-400">{error}</p></main>
-  if (!d || !m) return <main className="min-h-screen bg-black text-white p-8"><Header /><p className="text-xl text-gray-400">Loading…</p></main>
+  if (!d || !m || !oc) return <main className="min-h-screen bg-black text-white p-8"><Header /><p className="text-xl text-gray-400">Loading…</p></main>
 
   const Chip = ({ kind, label }: { kind: 'ok' | 'gap' | 'dec'; label: string }) => (
     <span className={`px-2 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${kind === 'ok' ? 'bg-emerald-950 text-emerald-400' : kind === 'gap' ? 'bg-red-950 text-red-400' : 'bg-amber-950 text-amber-300'}`}>{label}</span>
@@ -270,8 +352,9 @@ export default function BalancePage() {
       </div>
       <p className="text-gray-400 mb-5 max-w-3xl">Position today, derived live. CAR DESTINY separates what is ours from what is only in our name.</p>
 
-      <div className="flex gap-3 mb-6 items-center"><button onClick={downloadPdf} className="px-4 py-2 rounded-xl font-bold bg-emerald-700 hover:bg-emerald-600 border border-emerald-500">⬇ DOWNLOAD PDF</button>
+      <div className="flex gap-3 mb-6 items-center flex-wrap"><button onClick={downloadPdf} className="px-4 py-2 rounded-xl font-bold bg-emerald-700 hover:bg-emerald-600 border border-emerald-500">⬇ DOWNLOAD PDF</button>
         <a href={`${BASE_PATH}/staff/book`} className="px-4 py-2 rounded-xl font-bold bg-yellow-600 hover:bg-yellow-500 text-black">CURRENT ACCOUNTS</a>
+        <a href="#to-receive-to-pay" className="px-4 py-2 rounded-xl font-bold bg-sky-800 hover:bg-sky-700">STILL TO RECEIVE {usd(oc.receive.total)} · STILL TO PAY {usd(oc.pay.total)} · NET {usd(oc.net.total)} ↓</a>
         <span className={`px-4 py-1 rounded-full font-bold ${m.seal === 'TRUSTED' ? 'bg-emerald-800' : 'bg-red-700'}`}>{cc.state === 'loading' ? 'READING…' : m.seal === 'TRUSTED' ? 'TRUSTED' : 'NOT TRUSTED'}</span></div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mb-6">
@@ -359,6 +442,46 @@ export default function BalancePage() {
             <Row label="Retained earnings + not yet booked" value={m.residual} chip={<Chip kind="dec" label="RESIDUAL" />} note="assets − liabilities − capital; converges to the real result as the books fill" />
           </div>
         </div>
+      </div>
+
+      {/* A RECEBER / A PAGAR (FIN 0.22.11): informativo, fora de ativo, passivo e patrimônio. */}
+      <div id="to-receive-to-pay" className="max-w-6xl mt-10 border border-sky-900 rounded-2xl overflow-hidden">
+        <div className="px-4 py-3 bg-sky-950/60">
+          <p className="font-bold text-lg flex items-baseline gap-2 flex-wrap">CONTRACTED, STILL TO RECEIVE / STILL TO PAY <Chip kind="dec" label="MEMO" /><Chip kind={ocTies ? 'ok' : 'gap'} label={ocTies ? 'TIES TO THE BALANCE' : 'DOES NOT TIE'} /></p>
+          <p className="text-xs text-gray-400 mt-1">All the money still to come in and still to go out, open invoices included. Not added to assets, liabilities or equity: the first column is already up there, the second is not.</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4">
+          {([['TOTAL TO RECEIVE', oc.receive.total, 'text-emerald-400'], ['TOTAL TO PAY', oc.pay.total, 'text-red-400'], ['NET', oc.net.total, oc.net.total < 0 ? 'text-red-400' : 'text-emerald-400']] as [string, number, string][]).map(([label, v, cls]) => (
+            <div key={label} className="bg-gray-900 border border-gray-800 rounded-2xl p-4"><p className="text-xs font-bold text-gray-500 mb-1">{label}</p><p className={`text-2xl font-bold tabular-nums ${cls}`}>{usd(v)}</p></div>
+          ))}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-sm">
+            <thead><tr className="bg-gray-900 text-xs text-gray-400"><th className="px-4 py-2" />{['ALREADY IN THE BALANCE', 'NOT IN THE BALANCE', 'TOTAL'].map(h => <th key={h} className="px-4 py-2 text-right">{h}</th>)}</tr></thead>
+            <tbody>
+              {ocSummary(oc).map(r => (
+                <tr key={r.label} className={`border-t border-gray-800 ${r.bold ? 'bg-gray-900 font-bold' : 'text-gray-300'}`}>
+                  <td className="px-4 py-2">{r.label}{r.note && <span className="block text-xs text-gray-600">{r.note}</span>}</td>
+                  {[r.inBooks, r.notInBooks, r.total].map((v, i) => <td key={i} className={`px-4 py-2 text-right tabular-nums ${v < 0 ? 'text-red-400' : ''}`}>{v ? usd(v) : '—'}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <ContractList title="OPEN INVOICES (approved / in progress)" rows={oc.rows.filter(r => r.open && ocMoney(r)).sort(ocSort)} />
+        <ContractList title="CONCLUDED INVOICES (already in accounts receivable / payable)" rows={oc.rows.filter(r => !r.open && ocMoney(r)).sort(ocSort)} />
+        {oc.over.total > 0 && (
+          <div className="border-t border-gray-800 px-4 py-3 text-sm">
+            <p className="font-bold text-amber-300">PAID ABOVE THE INVOICE TOTAL: {usd2(oc.over.total)} — listed apart, not netted against what others owe</p>
+            {oc.rows.filter(r => r.over > 0).sort((a, b) => b.over - a.over).map(r => (
+              <p key={r.id} className="text-gray-400"><a href={BASE_PATH + r.href} target="_blank" rel="noreferrer" className="hover:text-white hover:underline">{ocName(r)}</a> · {OC_STAGE[r.stage] || r.stage} · total {usd2(r.grand)} · received {usd2(r.received)} · above {usd2(r.over)}</p>
+            ))}
+          </div>
+        )}
+        {oc.unpriced.length > 0 && (
+          <p className="border-t border-gray-800 px-4 py-3 text-sm text-amber-300">NO PRICE YET: {oc.unpriced.map(r => `${ocName(r)} (${usd2(r.incurred + r.planned)} to pay)`).join(' · ')} — open invoices with a zero total and purchases still to pay; nothing to receive is counted for them.</p>
+        )}
+        <p className="border-t border-gray-800 px-4 py-3 text-xs text-gray-500">{ocOutNote}</p>
       </div>
     </main>
   )
