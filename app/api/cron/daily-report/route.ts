@@ -1,4 +1,4 @@
-import { isTradeIncome, isTradeExpense } from '@/lib/trade'
+import { isNonCashIncome, isTradeExpense } from '@/lib/trade'
 import { NextRequest, NextResponse } from 'next/server'
 import { streamDb, sendStreamWhatsApp } from '@/lib/stream.server'
 import { cronOk, readKeyOk } from '@/lib/apiAuth.server'
@@ -63,7 +63,7 @@ export async function GET(req: NextRequest) {
   const { data: payRaw } = await db.from('invoice_incomes')
     .select('amount, paid_at, source, mirror_expense_id, invoice_id, invoices(invoice_code, hiring_date)')
     .gte('paid_at', since).lte('paid_at', nowIso)
-  const pay = ((payRaw || []) as any[]).filter((p) => p.paid_at && !p.mirror_expense_id && !isTradeIncome(p) && !isQuote(p) && !isTest(p))
+  const pay = ((payRaw || []) as any[]).filter((p) => p.paid_at && !p.mirror_expense_id && !isNonCashIncome(p) && !isQuote(p) && !isTest(p))
   const inTotal = pay.reduce((s, p: any) => s + (Number(p.amount) || 0), 0)
 
   // ── MONEY OUT — everything PAID in the window (by payment date).

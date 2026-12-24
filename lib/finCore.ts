@@ -8,7 +8,7 @@
 //
 // Fonte de custo é SEMPRE invoice_expenses — invoice_items.base_cost é campo de
 // exibição (espelha o preço de venda nos car deals) e não entra em conta nenhuma.
-import { isTradeIncome, isTradeExpense } from './trade'
+import { isNonCashIncome, isTradeExpense } from './trade'
 import { docMoneyFor } from '@/lib/money'
 import { foraDoDinheiro } from '@/lib/estorno'
 import { isIntercompanyHistory } from '@/lib/intercompanyHistory'
@@ -559,10 +559,9 @@ export function buildCashEvents(d: FinData): CashEvent[] {
     // enquanto a coluna existir no banco, porque uma linha teimosa virando caixa
     // seria receita inventada. A marca sempre foi o ELO, nunca `paid_from`.
     if (p.mirror_expense_id) continue
-    // TROCA NÃO É CAIXA (09/12/2026): renda recebida em carro (source TRADE) — lib/trade.ts.
-    if (isTradeIncome(p)) continue
-    // CREDITO DE ESTOQUE NAO E CAIXA (23/12/2026): renda source STOCK = peca que entrou no estoque em troca, nenhum dinheiro.
-    if (String(p.source || '').toUpperCase() === 'STOCK') continue
+    // RENDA NÃO-CAIXA (lib/trade.ts isNonCashIncome, régua única desde FIN 0.22.8): troca (source TRADE, 09/12/2026) e crédito de
+    // estoque (source STOCK, 23/12/2026) — nenhum dinheiro entrou.
+    if (isNonCashIncome(p)) continue
     const m = invoiceMeta(d, p.invoice_id)
     // Data do caixa é o RECEBIMENTO (paid_at); payment_date é só o agendado.
     const cashDate = dayNY(p.paid_at) || String(p.paid_at).slice(0, 10)
@@ -775,7 +774,7 @@ export function unpaidTotals(d: FinData) {
 export function partOutSales(d: FinData) {
   const rows: { invoiceId: string; code: string; car: string; date: string; amount: number; href: string }[] = []
   for (const p of d.payments) {
-    if (!p.paid_at || p.mirror_expense_id || isTradeIncome(p)) continue
+    if (!p.paid_at || p.mirror_expense_id || isNonCashIncome(p)) continue   // «o dinheiro das peças»: troca e crédito de estoque não são dinheiro
     const inv = d.invoiceById.get(p.invoice_id)
     if (!inv || rideScope(d, inv) !== 'PART_OUT' || isIntercompanyHistory(inv)) continue
     const m = invoiceMeta(d, p.invoice_id)

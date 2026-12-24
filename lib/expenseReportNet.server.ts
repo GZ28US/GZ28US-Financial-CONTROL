@@ -19,7 +19,7 @@ import { enviaUltra } from '@/lib/waSend.server'
 import { semMarcacao } from '@/lib/waMentions'
 import { fillHiddenPayers } from '@/lib/payerRule'
 import { claimReport } from '@/lib/reportedAt'
-import { isTradeExpense, isTradeIncome } from '@/lib/trade'
+import { isTradeExpense, isNonCashIncome } from '@/lib/trade'
 import { isQuote } from '@/lib/invoiceStage'
 
 // Só linhas criadas após a entrada da rede — histórico não é re-reportado.
@@ -341,7 +341,7 @@ export async function runExpenseReportNet(db: SupabaseClient): Promise<{ reporte
     const paidOn = (p.paid_at ? diaOrlando(p.paid_at) : '') || p.payment_date || ''
     // Renda recebida EM TROCA (source TRADE — Devil170, 08/12/2026, carro de US$ 120.000 «sem dinheiro») não é dinheiro entrando:
     // saía «INCOME PAID $120,000.00» no grupo. Reserva em silêncio.
-    const troca = isTradeIncome(p)
+    const troca = isNonCashIncome(p)   // troca ou crédito de estoque (source STOCK): não é dinheiro entrando (régua única, FIN 0.22.8)
     if (!troca && !alreadySent(Number(p.amount)) && !jaAnunciado(anuncios, 'IN', Number(p.amount), paidOn) && isRecentMoney(paidOn)) {
       // `description` de invoice_incomes é onde o MEMO de quem mandou o dinheiro
       // (Zelle) é gravado: texto de terceiro, peneirado antes de ir pro grupo.

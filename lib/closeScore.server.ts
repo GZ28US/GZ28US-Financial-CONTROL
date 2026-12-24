@@ -29,6 +29,7 @@ import { isBR } from '@/lib/books'
 import { PARTNER_CODES } from '@/lib/partners'
 import { isQuote } from '@/lib/invoiceStage'
 import { noMoneyMoved } from '@/lib/noMoneyMoved'
+import { isNonCashIncome } from './trade'
 
 export type AuditRef = { table: string; id: string; label: string; href?: string | null }
 export type AuditItem = { key: string; kind: string; title: string; amount: number; date: string | null; refs: AuditRef[]; evidence: string }
@@ -69,6 +70,9 @@ const okDay = (s: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(day(s))
 const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10)
 const dayDiff = (a: string, b: string) => Math.abs(Math.round((Date.parse(day(a)) - Date.parse(day(b))) / 864e5))
 const monthEnd = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10)
+// DIA SEM EXPEDIENTE BANCÁRIO (FIN 0.22.8): sábado, domingo, e o Memorial Day quando cai em 31/05 (última segunda de maio) — o único
+// feriado do Fed que pode ser o último dia de um mês (feriado que cai em sábado não fecha o banco na sexta).
+export const noBankDay = (d: string) => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w === 0 || w === 6 || (w === 1 && d.slice(5, 10) === '05-31') }
 const nextMonth = (m: string) => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}` }
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 export const monthLabel = (m: string) => MES[Number(m.slice(5, 7)) - 1] + '/' + m.slice(0, 4)
@@ -434,6 +438,9 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
     // GZ28BR. O paid_from da renda saiu do select e sai do banco na onda 9 — nunca teve GZ28BR em nenhuma das 220
     // (medido em 12/set: 22 GZ28US, 1 nome de cliente, 197 vazios), então o placar não muda um centavo.
     if (isBR(p.paid_to)) continue
+    // RENDA NÃO-CAIXA (lib/trade.ts isNonCashIncome, FIN 0.22.8): troca (TRADE) e crédito de estoque (STOCK) nunca vão ter entrada na
+    // Regions — a mesma régua do DFC, da fila do Bank Link e do card «pago sem linha no banco». Sai contada em skipped.non_cash_received.
+    if (isNonCashIncome(p)) { skip('non_cash_received', Math.abs(num(p.amount))); continue }
     const date = day(p.paid_at), amount = num(p.amount)
     if (!okDay(date)) continue
     if (amount <= 0.005) { if (amount < -0.005) skip('refund_received', -amount); continue }
@@ -513,12 +520,23 @@ export function computeCloseScore(d: CloseData, opts: CloseOpts = {}): CloseScor
   const stmtByMonth = new Map<string, StatementTie>()
   for (const s of statements) stmtByMonth.set(s.closing.slice(0, 7), s)   // uma conta hoje; com várias, a última gravada
   const top = (rows: any[], n: number) => [...rows].sort((x, y) => absAmt(y) - absAmt(x)).slice(0, n)
+  // O EXTRATO PROVA O MÊS ATÉ O FIM? (FIN 0.22.8, 23/12/2026 — caso out/2026: o extrato da Regions fecha em 30/10, sexta; 31/10 é sábado.)
+  // Sim quando a âncora provada alcança o último dia do mês, OU quando ela fecha no último dia ÚTIL: todo dia entre a âncora e o fim do
+  // mês é sem expediente (noBankDay), o feed já passou do fim do mês e NENHUMA linha viva (postada ou pendente) tem data nesse intervalo.
+  // Havendo linha ali, o mês segue sem prova: ela pertence ao extrato seguinte.
+  const provenTo = (mEnd: string): boolean => {
+    if (!provenUntil) return false
+    if (provenUntil >= mEnd) return true
+    if (provenUntil.slice(0, 7) !== mEnd.slice(0, 7) || !feedUntil || feedUntil <= mEnd) return false
+    for (let x = addDays(provenUntil, 1); x <= mEnd; x = addDays(x, 1)) if (!noBankDay(x)) return false
+    return !live.some(b => okDay(b.date) && day(b.date) > provenUntil && day(b.date) <= mEnd)
+  }
   const out: CloseMonth[] = months.map(m => {
     const a = acc.get(m)!
     const mEnd = monthEnd(m), mStart = m + '-01'
     const overlapping = statements.filter(s => s.closing >= mStart && s.opening < mEnd)
     const brokenHere = overlapping.some(s => !tie(s))
-    const bank_proof: CloseMonth['bank_proof'] = !brokenHere && provenUntil && provenUntil >= mEnd ? 'EXTRATO'
+    const bank_proof: CloseMonth['bank_proof'] = !brokenHere && provenTo(mEnd) ? 'EXTRATO'
       : !brokenHere && opts.liveProofUntil && day(opts.liveProofUntil) >= mEnd ? 'AO VIVO' : null
     const row: CloseMonth = {
       month: m, label: monthLabel(m),
