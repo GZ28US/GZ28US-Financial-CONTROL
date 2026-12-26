@@ -56,6 +56,7 @@ Repo: the Control App folder on this PC. FIRST read docs/ROBO-RASTREIO-CEGO.md t
 6. Final report in Portuguese (Orlando times): orders read, how many became DELIVERED, the PROBLEM ones, the UNREADABLE ones, any store that asked for login. Empty queue → one line.
 
 ### Texto da tarefa `fb-handle-gz28us-daily` (PC #2)
+🔴 SUBSTITUÍDO em 25/12/2026 (Márcio: «Yes, try both»): o texto que vale agora é docs/PC3-fb-handle-daily.SKILL.md (gz28us na página US + gz28br na página BR). O texto abaixo é o antigo.
 (conteúdo integral do PC #2; troque só os caminhos para os deste PC)
 
 Daily attempt to claim the Facebook username "gz28us" for Márcio's US business page. Standing order from Márcio (05/Oct/2026): "must be gz28us … try it EVERY SINGLE DAY". He already authorized saving the username the moment it becomes available — do not ask first.
