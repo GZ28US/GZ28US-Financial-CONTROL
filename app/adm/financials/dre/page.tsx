@@ -262,7 +262,7 @@ export default function DrePage() {
     for (const inv of d.invoices) {
       if (isHouseCar(d, inv) || isIntercompanyHistory(inv)) continue
       const rd = recognitionDate(d, inv)
-      if (!rd) { if (stageOf(inv) === 'DONE') noDate++; else openJobs++; continue }   // receita reconhecida na CONCLUSION DATE (etapa DONE); antes disso é WIP, fora
+      if (!rd) { const st = stageOf(inv); if (st === 'DONE') noDate++; else if (st !== 'LOST') openJobs++; continue }   // receita reconhecida na CONCLUSION DATE (etapa DONE); antes disso é WIP, fora
       const t = invoiceTotals(d, inv)
       const nick = (inv.ride_id && d.rides.get(inv.ride_id)?.project_name) || null
       const carP = off ? d.invParts.filter((p: any) => p.invoice_id === inv.id && isCarLine(p.description, (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), nick)).reduce((s3: number, p: any) => s3 + (parseFloat(p.unit_price) || 0) * (parseFloat(p.quantity) || 1), 0) : 0
