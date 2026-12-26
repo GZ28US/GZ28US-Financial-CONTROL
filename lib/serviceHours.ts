@@ -35,6 +35,14 @@ export function servicesHours(services: Svc[], duties: Duty[]): Map<string, numb
   return out
 }
 
+/** VALOR DA HORA que o cliente vê (Márcio, 25/12/2026: «depois de SERVICES TOTAL, ponha entre parênteses o valor da H de trabalho,
+ *  contando o valor em dobro que o cliente vê») = total dos serviços ÷ horas MOSTRADAS. Só exibição; sem horas ou sem preço → null. */
+export function shownHourRate(servicesTotal: number, hours: Iterable<number | null | undefined>): number | null {
+  let h = 0
+  for (const x of hours) h += Number(x) || 0
+  return h > 0 && servicesTotal > 0.005 ? Math.round(servicesTotal / h * 100) / 100 : null
+}
+
 /** "10 h" · "2.5 h" (en) / "2,5 h" (pt) */
 export const fmtServiceHours = (h: number | null | undefined, lang: 'en' | 'pt' = 'en') =>
   h == null ? '' : `${lang === 'pt' ? String(h).replace('.', ',') : String(h)} h`

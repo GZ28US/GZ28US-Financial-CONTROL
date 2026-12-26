@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BASE_PATH, formatPhone } from '@/lib/utils'
 import { t, money, moneyCents, type Lang } from '@/lib/quoteStrings'
 import { fmtDay } from '@/lib/orlando'
+import { shownHourRate } from '@/lib/serviceHours'
 
 const W = { en: { quoteNo: 'Quote #', invoiceNo: 'Invoice #', clientT: 'Client', name: 'Name', address: 'Address', cityst: 'City/ST', phone: 'Phone', email: 'E-Mail',
     vehicle: 'Vehicle', make: 'Make / Brand', model: 'Model', yearvin: 'Year / VIN', colorplate: 'Color / Plate / Mi', pack: 'Service',
@@ -112,6 +113,7 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
       <td className="r">{l.display === 'price' ? money(l.unit_price, lang) : zero(l)}</td><td className="r">{l.quantity || 1}</td><td className="r">{shown(l)}</td></tr>)
   }
   const itemsTotal = Number(tot.parts ?? sum(items)), servicesTotal = Number(tot.services ?? sum(services))
+  const hourRate = shownHourRate(servicesTotal, services.map((l: any) => l.hours))   // só exibição (25/12/2026)
   // HOURS = 2× the linked duty — display only (lib/serviceHours, 26/11/2026); column only when a line has hours
   const svcH = services.some((l: any) => l.hours != null && l.display !== 'hours'), hrsOf = (h: any, lang: string) => h == null ? '' : `${lang === 'pt' ? String(h).replace('.', ',') : String(h)} h`
   const dueOf = (p: any) => p.due_date ? fmtDay(p.due_date, lang) : p.due_rule === 'NET_DAYS' && p.net_days != null ? T.net(Number(p.net_days)) : ['ON_APPROVAL', 'ON_ARRIVAL', 'ON_CONCLUSION'].includes(p.due_rule) ? t(lang, 'due.' + p.due_rule) : '—'
@@ -161,7 +163,7 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
               <thead><tr><th style={{ width: svcH ? '68%' : '80%' }}>{T.desc}</th>{svcH && <th className="r" style={{ width: '12%' }}>{T.hours}</th>}<th className="r" style={{ width: '20%' }}>{T.total}</th></tr></thead>
               <tbody>
                 {services.map(l => <tr key={l.id}><td>{l.description}</td>{svcH && <td className="r">{l.display === 'hours' ? '' : hrsOf(l.hours, lang)}</td>}<td className="r">{shown(l)}</td></tr>)}
-                <tr className="pi-stotal"><td className="r" colSpan={svcH ? 2 : 1}>{T.servicesTotal}</td><td className="r">{groupTotal(services, servicesTotal)}</td></tr>
+                <tr className="pi-stotal"><td className="r" colSpan={svcH ? 2 : 1}>{T.servicesTotal}{hourRate != null ? ` (${money(hourRate, lang)}/h)` : ''}</td><td className="r">{groupTotal(services, servicesTotal)}</td></tr>
               </tbody>
             </table>
           </div>}

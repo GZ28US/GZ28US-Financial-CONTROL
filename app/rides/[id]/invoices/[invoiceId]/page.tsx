@@ -12,7 +12,7 @@ import { docMoneyFor, primeApproved } from '@/lib/money'
 import { isPackageInvoice, laborIncluded } from '@/lib/packageRule'
 import { formatUSD, BASE_PATH, orderIncomes, formatPhone, toWaNumber, clientSpeaksPortuguese, realEdition } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
-import { servicesHours, fmtServiceHours } from '@/lib/serviceHours'
+import { servicesHours, shownHourRate, fmtServiceHours } from '@/lib/serviceHours'
 import { loadFixedMember, staffCostOf, type FixedMember } from '@/lib/laborCost'
 import { OrderChip, DeliverChip, CancelChip, hasDeliverChip, type DeliverChipRow } from '@/components/DeliverChip'
 import { foraDoDinheiro, contaDeSocio, cancelOf } from '@/lib/estorno'
@@ -578,6 +578,7 @@ export default function ViewInvoicePage() {
   // MÃO DE OBRA TOTAL no topo (Márcio 13/12/2026): serviço a US$ 0 com duty mostra o TEMPO (2×) no lugar do preço
   const hoursAsPrice = (sv: { id: string; price: number; third_party?: boolean | null }) => !sv.third_party && laborIncluded(services) && Number(sv.price) === 0 && svcHours.has(sv.id)
   const svcHasHours = services.some(sv => svcHours.has(sv.id) && !hoursAsPrice(sv))
+  const hourRate = shownHourRate(servicesTotal, svcHours.values()), hourRateTxt = hourRate != null ? ` (${formatUSD(hourRate)}/h)` : ''   // só exibição (25/12/2026)
   const T = ptPrint ? {
     quoteNo: 'Orçamento #', invoiceNo: 'Fatura #', hiring: 'Contratação', entry: 'Entrada', deliveryHdr: 'Entrega',
     clientT: 'Cliente', name: 'Nome', address: 'Endereço', cityst: client?.country === 'ANGOLA' ? 'Cidade/Província' : 'Cidade/UF', phone: 'Telefone', email: 'E-Mail', noClient: 'Sem cliente vinculado',
@@ -788,7 +789,7 @@ export default function ViewInvoicePage() {
                       <td className="r">{hoursAsPrice(sv) ? fmtServiceHours(svcHours.get(sv.id), ptPrint ? 'pt' : 'en') : sv.price === 0 ? zeroSvc(sv) : formatUSD(sv.price)}</td>
                     </tr>
                   ))}
-                  <tr className="pi-stotal"><td className="r" colSpan={svcHasHours ? 2 : 1}>{T.servicesTotal}</td><td className="r">{/* pacote fechado: o preço está no item, todo serviço INCLUÍDO → nunca «$0.00» (09/11/2026) */}{Math.abs(servicesTotal) < 0.005 ? ZERO : formatUSD(servicesTotal)}</td></tr>
+                  <tr className="pi-stotal"><td className="r" colSpan={svcHasHours ? 2 : 1}>{T.servicesTotal}{hourRateTxt}</td><td className="r">{/* pacote fechado: o preço está no item, todo serviço INCLUÍDO → nunca «$0.00» (09/11/2026) */}{Math.abs(servicesTotal) < 0.005 ? ZERO : formatUSD(servicesTotal)}</td></tr>
                 </tbody>
               </table>
             </div>}
@@ -1102,7 +1103,7 @@ export default function ViewInvoicePage() {
                     <p className="text-gray-400 font-bold">{hoursAsPrice(svc) ? fmtServiceHours(svcHours.get(svc.id)) : svc.price === 0 ? zeroSvc(svc) : formatUSD(svc.price)}</p>
                   </div>
                 ))}
-                <div className="border-t border-gray-700 px-4 py-3 flex justify-between"><span className="font-bold text-lg">SERVICES TOTAL</span><span className="text-xl font-bold">{formatUSD(servicesTotal)}</span></div>
+                <div className="border-t border-gray-700 px-4 py-3 flex justify-between"><span className="font-bold text-lg">SERVICES TOTAL{hourRateTxt}</span><span className="text-xl font-bold">{formatUSD(servicesTotal)}</span></div>
               </div>
             </div>
           )}

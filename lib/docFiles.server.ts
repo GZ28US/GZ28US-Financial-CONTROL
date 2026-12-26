@@ -9,6 +9,7 @@ import { clientFace } from './quoteFace.server'
 import type { Lang } from './quoteStrings'
 
 const BUCKET = 'client-docs'
+const LAYOUT = '-h'      // folha não assinada mudou de desenho (valor da hora, 25/12/2026) → arquivo novo; a cópia ASSINADA guardada nunca é refeita
 
 async function fromStore(db: SupabaseClient, path: string): Promise<Buffer | null> {
   const { data, error } = await db.storage.from(BUCKET).download(path)
@@ -49,9 +50,9 @@ export async function clientRevisionPdf(db: SupabaseClient, s: DocState, revSeq?
   const name = `${code} rev ${rev.seq}${ap ? ' signed' : ''}.pdf`
   // QUOTE sem aprovação sai «Excl. FL Tax» (25/12/2026) e tem arquivo próprio: a cópia guardada antes, com o imposto, nunca é reusada.
   const face = clientFace(s, rev), excl = !!face?.totals?.excl_fl_tax
-  const path = `${s.bundle.invoice.id}/rev-${rev.seq}${ap ? '-signed' : ''}${excl ? '-excl-fl-tax' : ''}.pdf`
+  const path = `${s.bundle.invoice.id}/rev-${rev.seq}${ap ? '-signed' : ''}${excl ? '-excl-fl-tax' : ''}${ap ? '' : LAYOUT}.pdf`
   const kept = ap ? ap.signed_pdf_path : rev.pdf_path
-  const stored = ap || (!!kept && String(kept).endsWith('-excl-fl-tax.pdf') === excl) ? kept : null
+  const stored = ap || kept === path ? kept : null
   if (stored) { const b = await fromStore(db, stored); if (b) return { buf: b, name } }
   const buf = revisionPdf({ document: face, seq: rev.seq, sha256: rev.sha256, approval: ap, cert: ap ? 'public' : 'none', incomesPaid: s.stage.paidBySeq, images: await lineImages(s, rev.document) })
   if (await toStore(db, path, buf)) {

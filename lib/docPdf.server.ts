@@ -13,6 +13,7 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { createHash } from 'node:crypto'
 import { t, money, moneyCents, TERMS_TEXT, FL_ESTIMATE_TEXT, type Lang } from './quoteStrings'
+import { shownHourRate } from './serviceHours'
 import { fmtDay, fmtStamp } from './orlando'
 import { formatPhone } from './utils'
 import { LOGO_GZ28_JPEG } from './pdfLogo'
@@ -236,7 +237,8 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
     const hrsOf = (h: any, lang: string) => h == null ? '' : `${lang === 'pt' ? String(h).replace('.', ',') : String(h)} h`
     const withH = services.some((l: any) => l.hours != null && l.display !== 'hours')   // hours shown as the price need no column
     const body: any[] = services.map((l: any) => withH ? [cell(l.description), cell(l.display === 'hours' ? '' : hrsOf(l.hours, lang), R), cell(shown(l), R)] : [cell(l.description), cell(shown(l), R)])
-    body.push([cell(T.servicesTotal, { ...R, ...BLACKROW }, withH ? 2 : 1), cell(zeroTotal(services, Number(tot.services ?? sumOf(services))), { ...R, ...BLACKROW })])
+    const rate = shownHourRate(Number(tot.services ?? sumOf(services)), services.map((l: any) => l.hours))   // valor da hora mostrada (25/12/2026)
+    body.push([cell(T.servicesTotal + (rate != null ? ` (${money(rate, lang)}/h)` : ''), { ...R, ...BLACKROW }, withH ? 2 : 1), cell(zeroTotal(services, Number(tot.services ?? sumOf(services))), { ...R, ...BLACKROW })])
     autoTable(pdf, { ...tableBase(), startY: y,
       head: [withH ? [pdfText(T.desc.toUpperCase()), cell(T.hours.toUpperCase(), R), cell(T.total.toUpperCase(), R)] : [pdfText(T.desc.toUpperCase()), cell(T.total.toUpperCase(), R)]],
       body, columnStyles: withH ? { 0: { cellWidth: k.CW * 0.68 }, 1: { cellWidth: k.CW * 0.12 }, 2: { cellWidth: k.CW * 0.20 } } : { 0: { cellWidth: k.CW * 0.80 }, 1: { cellWidth: k.CW * 0.20 } } })
