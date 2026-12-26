@@ -388,13 +388,13 @@ function Renewal({ d, T, call, lang }: { d: Dto; T: any; call: any; lang: Lang }
 }
 
 function Certificate({ d, lang, T }: { d: Dto; lang: Lang; T: any }) {
-  const a = d.approval
+  const a = d.approval, disc = a.method === 'SHOP_DISCOUNT'
   const when = fmtStamp(a.signed_at, lang)
   return <Card>
-    {d.link_id && <a href={`${BASE_PATH}/api/q/pdf?link_id=${d.link_id}`} target="_blank" rel="noreferrer" className="float-right text-xs text-sky-300 underline print:hidden">{T('signed_copy')}</a>}
-    <div className="text-emerald-300 font-semibold">{a.method === 'CLIENT_ESIGN' ? T('approved_by', { name: a.signer_name, when }) : T('approved_shop', { method: T('method.' + a.method), when })}</div>
+    {d.link_id && <a href={`${BASE_PATH}/api/q/pdf?link_id=${d.link_id}`} target="_blank" rel="noreferrer" className="float-right text-xs text-sky-300 underline print:hidden">{T(disc ? 'updated_copy' : 'signed_copy')}</a>}
+    <div className="text-emerald-300 font-semibold">{disc ? T('approved_discount', { when }) : a.method === 'CLIENT_ESIGN' ? T('approved_by', { name: a.signer_name, when }) : T('approved_shop', { method: T('method.' + a.method), when })}</div>
     <div className="mt-3 text-[11px] text-gray-500 leading-relaxed">
-      <div className="font-bold tracking-widest text-gray-400">{T('certificate')}</div>
+      <div className="font-bold tracking-widest text-gray-400">{T(disc ? 'discount_record' : 'certificate')}</div>
       <div>{a.signer_name} · {T('method.' + a.method)} · {when} (Orlando){a.city ? ` · ${a.city}` : ''}{a.signer_contact_masked ? ` · ${a.signer_contact_masked}` : ''}</div>
       <div>{d.document?.header?.display_code} · {T('rev')} {d.document?.seq} · {a.consent_version}</div>
       <div className="break-all">{T('hash_hint')}: {a.document_sha256}</div>

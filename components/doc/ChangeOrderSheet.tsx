@@ -31,6 +31,10 @@ export function ChangeOrderSheet({ s, act, close }: { s: S; act: (a: string, b?:
   const preview = async () => { const r = await act('change-order', { edits: edits(), valid_days: days, preview: true }); if (r) setPv(r) }
   const freeze = async () => { const r = await act('change-order', { edits: edits(), valid_days: days }); if (r) close() }
   const d = pv?.delta
+  // DESCONTO DA LOJA (25/12/2026): só redução de preço de linha assinada → a loja aplica, sem assinatura do cliente (o servidor confere de novo)
+  const isDiscount = !!d && d.diff < 0 && !d.added.length && !d.removed.length && d.changed.length > 0 && d.changed.every((l: S) => l.after.unit_price <= l.before.unit_price && l.after.quantity === l.before.quantity)
+  const [why, setWhy] = useState(''), [busy, setBusy] = useState(false)
+  const discount = async () => { setBusy(true); const r = await act('change-order', { edits: edits(), valid_days: days, discount: true, note: why }); setBusy(false); if (r) close() }
   return <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center" onClick={close}>
     <div className="bg-gray-950 border border-gray-800 rounded-t-2xl sm:rounded-2xl w-full max-w-lg p-4 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
       <div className="flex justify-between items-center mb-2"><h2 className="font-bold">+ CHANGE ORDER (on signed rev {s.coBase?.seq})</h2><button onClick={close} className="text-gray-400">✕</button></div>
@@ -50,10 +54,14 @@ export function ChangeOrderSheet({ s, act, close }: { s: S; act: (a: string, b?:
         {d.changed.map((l: S) => <div key={'c' + l.id} className="text-amber-300">~ {l.after.description} · {usd(l.before.total)} → {usd(l.after.total)}</div>)}
         <div className="font-semibold mt-1">total {usd(d.grand_before)} → {usd(d.grand_after)} ({d.diff >= 0 ? '+' : ''}{usd(d.diff)})</div>
         <div className="text-xs text-gray-400 mt-1">{pv.installments.map((i: S) => `${i.seq} ${i.label} ${usd(i.amount_cents / 100)}${i.paid ? ' ✓' : ''}`).join(' · ')}</div>
-        <div className={`text-xs mt-1 ${pv.band.staffMayRecord ? 'text-emerald-300' : 'text-amber-300'}`}>{pv.band.staffMayRecord
+        <div className={`text-xs mt-1 ${pv.band.staffMayRecord ? 'text-emerald-300' : 'text-amber-300'}`}>{isDiscount ? 'discount — no client signature needed; the signed agreement stays on file' : pv.band.staffMayRecord
           ? `inside the §559.909 band (+${usd(pv.band.increase)} ≤ ${usd(pv.band.band)}) — you may RECORD APPROVAL after FREEZE, or the client approves on the link`
           : `above the §559.909 band (+${usd(pv.band.increase)} > ${usd(pv.band.band)}) — the client approves on the link`}</div>
         {pv.problems?.length > 0 && <div className="text-xs text-red-300 mt-1">{pv.problems.join(' · ')}</div>}
+      </div>}
+      {isDiscount && !pv?.problems?.length && <div className="mt-3">
+        <input value={why} onChange={x => setWhy(x.target.value)} placeholder="reason for the discount (mandatory)" className={inp + ' w-full'} />
+        <button disabled={busy || !why.trim()} onClick={discount} className="mt-2 w-full min-h-[44px] rounded bg-emerald-500 text-black font-bold disabled:opacity-40">APPLY DISCOUNT NOW ({usd(d.diff)})</button>
       </div>}
       <div className="flex gap-2 mt-4">
         <button onClick={preview} className="flex-1 min-h-[44px] rounded bg-gray-800 font-semibold">PREVIEW</button>

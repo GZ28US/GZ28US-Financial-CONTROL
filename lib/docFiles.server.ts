@@ -47,7 +47,7 @@ export async function clientRevisionPdf(db: SupabaseClient, s: DocState, revSeq?
   if (!rev) return null
   const ap = s.approvals.find(a => a.revision_id === rev.id) || null
   const code = rev.document?.header?.display_code || rev.document?.header?.code || 'quote'
-  const name = `${code} rev ${rev.seq}${ap ? ' signed' : ''}.pdf`
+  const name = `${code} rev ${rev.seq}${ap ? (ap.method === 'SHOP_DISCOUNT' ? ' discount' : ' signed') : ''}.pdf`
   // QUOTE sem aprovação sai «Excl. FL Tax» (25/12/2026) e tem arquivo próprio: a cópia guardada antes, com o imposto, nunca é reusada.
   const face = clientFace(s, rev), excl = !!face?.totals?.excl_fl_tax
   const path = `${s.bundle.invoice.id}/rev-${rev.seq}${ap ? '-signed' : ''}${excl ? '-excl-fl-tax' : ''}${ap ? '' : LAYOUT}.pdf`

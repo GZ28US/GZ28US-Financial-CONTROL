@@ -10,7 +10,7 @@ import { orlandoToday } from '@/lib/orlando'
 import { moneyCents, t, type Lang } from '@/lib/quoteStrings'
 import { staffRevisionPdf, attemptReceiptPdf, pdfResponseHeaders } from '@/lib/docFiles.server'
 import { tabsExtras, tabAction } from '@/lib/docTabs.server'
-import { buildChangeOrder, coBand, approvedRevision } from '@/lib/changeOrder.server'
+import { buildChangeOrder, coBand, isShopDiscount, approvedRevision } from '@/lib/changeOrder.server'
 import { isBR, brBook } from '@/lib/books'
 import { isQuote } from '@/lib/invoiceStage'
 
@@ -346,6 +346,16 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ id: string; act
       if (body.preview) return NextResponse.json({ ok: true, preview: true, problems: co.problems, delta: co.delta, band: co.band, grand: co.grand, fl_tax: co.fl_tax,
         installments: (co.document!.installments || []).map((i: any) => ({ seq: i.seq, label: i.label_text, amount_cents: i.amount_cents, paid: !!s!.stage.paidBySeq[i.seq] })) })
       if (co.problems.length) return NextResponse.json({ error: co.problems.join(' · '), problems: co.problems }, { status: 409 })
+      if (body.discount) {
+        // DESCONTO DA LOJA (Márcio 25/12/2026): «desconto não precisa de assinatura do cliente, só aumento». Congela, registra SHOP_DISCOUNT e
+        // aplica na mesma transação; só redução de linha assinada (o banco recusa o resto). Nada é enviado ao cliente.
+        const note = String(body.note || '').trim()
+        if (!note) return bad('the reason for the discount is required')
+        if (!co.delta || !isShopDiscount(co.delta)) return bad('not a pure discount — the client approves this change on the link', 409)
+        const { data, error } = await db.rpc('shop_discount', { p_invoice: id, p_actor: actor, p_note: note.slice(0, 500), p_document: co.document, p_sha256: co.sha256,
+          p_presented_sha256: co.presented_sha256, p_terms_sha256: co.terms_sha256, p_grand: co.grand, p_fl_tax: co.fl_tax, p_fl_status: co.fl_status, p_delta: co.delta })
+        return error ? rpcErr(error.message) : NextResponse.json({ ok: true, result: data, delta: co.delta })
+      }
       const { data, error } = await db.rpc('change_order_send', { p_invoice: id, p_actor: actor, p_document: co.document, p_sha256: co.sha256,
         p_presented_sha256: co.presented_sha256, p_terms_sha256: co.terms_sha256, p_grand: co.grand, p_fl_tax: co.fl_tax, p_fl_status: co.fl_status,
         p_delta: co.delta, p_valid_days: days })

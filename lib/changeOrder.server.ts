@@ -7,7 +7,7 @@
 // grand_before, grand_after}. Pure on a DocState; the route calls change_order_send() with the result.
 // coBand(): Fla. Stat. §559.909 — a shop may not charge more than the written estimate by more than $10 or 10 %, whichever is greater,
 // not to exceed $50, without the customer's consent. Inside that band (or any decrease) staff may RECORD the approval (SHOP_*);
-// above it the client approves on the link.
+// above it the client approves on the link. A pure DISCOUNT needs no client approval at all: shop_discount() (25/12/2026).
 import { invoiceMoneyFor } from './flTax'
 import { buildRevision, canonicalJson, sha256, type DocState, type PlanRow } from './quoteDoc.server'
 import { isQuote } from './invoiceStage'
@@ -33,6 +33,12 @@ export function coBand(grandBefore: number, grandAfter: number) {
   const increase = r2(grandAfter - grandBefore)
   const band = Math.min(50, Math.max(10, r2(grandBefore * 0.10)))
   return { increase, band, staffMayRecord: increase <= band + 0.005 }
+}
+
+// Só desconto: menor no total, nenhuma linha entra, sai, muda de nome ou de quantidade, nenhuma sobe de preço.
+export function isShopDiscount(d: CoDelta) {
+  return d.diff < -0.004 && !d.added.length && !d.removed.length && d.changed.length > 0
+    && d.changed.every(c => c.after.unit_price <= c.before.unit_price && c.after.quantity === c.before.quantity && c.after.description === c.before.description)
 }
 
 export function buildChangeOrder(s: DocState, edits: CoEdits, opts: { validUntil?: string | null } = {}) {

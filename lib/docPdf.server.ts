@@ -321,7 +321,8 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
         ? `Contact: ${a.signer_contact || '-'} · IP ${a.ip || '-'} · ${a.attribution?.city || ''} ${a.attribution?.country || ''} · ${a.attribution?.ua_class || ''} · gate ${a.attribution?.gate_tier || 'none'}${a.recorded_by ? ' · recorded by ' + a.recorded_by + ' — ' + (a.note || '') : ''}`
         : `Contact: ${mask(a.signer_contact)} · ${a.attribution?.city || ''}`,
     ]
-    block(t(lang, 'certificate'), lines.join('\n'))
+    if (a.method === 'SHOP_DISCOUNT') lines.splice(4, 1)   // sem «elections»: o cliente não escolheu nada aqui
+    block(t(lang, a.method === 'SHOP_DISCOUNT' ? 'discount_record' : 'certificate'), lines.join('\n'))
   }
   footer(pdf, k, `${code} · rev ${o.seq} · SHA-256 ${o.sha256.slice(0, 16)}…`, lang)
   return Buffer.from(pdf.output('arraybuffer'))
