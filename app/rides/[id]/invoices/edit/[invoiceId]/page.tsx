@@ -4866,8 +4866,8 @@ export default function EditInvoicePage() {
       <div className="fixed bottom-0 left-0 right-0 bg-black/95 backdrop-blur border-t border-gray-800 p-4 z-40">
         <div className="max-w-2xl mx-auto px-8 flex items-center gap-4">
           <div className="shrink-0 text-xs leading-tight">
-            {/* Rodapé SEMPRE sem FL tax: não é dinheiro nosso (Márcio 25/12/2026). O imposto e o GRAND TOTAL ficam no quadro de totais. */}
-            <div className="flex justify-between items-baseline gap-3"><span className="text-sm text-gray-400 font-bold">TOTAL{floridaTaxesAmount > 0 ? ' (excl. FL Tax)' : ''}</span><span className="text-xl font-bold">{formatUSD(grandTotal - floridaTaxesAmount)}</span></div>
+            {/* QUOTE: rodapé nunca mostra o FL tax; fechou e virou INVOICE: GRAND TOTAL com o imposto, sempre (Márcio 25/12/2026). Os markups são sem imposto nos dois casos. */}
+            <div className="flex justify-between items-baseline gap-3"><span className="text-sm text-gray-400 font-bold">{isQuote && floridaTaxesAmount > 0 ? 'TOTAL (excl. FL Tax)' : 'GRAND TOTAL'}</span><span className="text-xl font-bold">{formatUSD(isQuote ? grandTotal - floridaTaxesAmount : grandTotal)}</span></div>
             {!isQuote && <div className="flex justify-between gap-3"><span className="text-gray-400 font-bold">CURRENT CASH FLOW</span><span className={`font-bold ${profitColor(currentProfit)}`}>{formatUSD(currentProfit)} / {currentProfitPct.toFixed(1)}%</span></div>}
             <MarkupFooter lean={lean} full={full} member={fixedMember} hours={sumEstimatedSeconds(duties) / 3600} />
           </div>

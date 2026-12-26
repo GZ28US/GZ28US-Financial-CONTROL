@@ -1284,8 +1284,8 @@ export default function ViewInvoicePage() {
       {/* Fixed footer dash — TOTAL + MARKUP always visible, like the edit page. */}
       <div className="fixed bottom-0 left-0 right-0 bg-black/95 backdrop-blur border-t border-gray-800 p-4 z-40 no-print">
         <div className="max-w-2xl mx-auto px-8 flex items-center justify-center gap-x-10 gap-y-1 flex-wrap text-xs leading-tight text-white">
-          {/* Rodapé SEMPRE sem FL tax: não é dinheiro nosso (Márcio 25/12/2026). O imposto e o GRAND TOTAL ficam no quadro de totais. */}
-          <div className="flex items-baseline gap-2"><span className="text-sm text-gray-400 font-bold">TOTAL{floridaTaxesAmount > 0 ? ' (excl. FL Tax)' : ''}</span><span className="text-xl font-bold text-white">{formatUSD(grandTotal - floridaTaxesAmount)}</span></div>
+          {/* QUOTE: rodapé nunca mostra o FL tax; fechou e virou INVOICE: GRAND TOTAL com o imposto, sempre (Márcio 25/12/2026). Os markups são sem imposto nos dois casos. */}
+          <div className="flex items-baseline gap-2"><span className="text-sm text-gray-400 font-bold">{invoice.is_quote && floridaTaxesAmount > 0 ? 'TOTAL (excl. FL Tax)' : 'GRAND TOTAL'}</span><span className="text-xl font-bold text-white">{formatUSD(invoice.is_quote ? grandTotal - floridaTaxesAmount : grandTotal)}</span></div>
           {!invoice.is_quote && <div className="flex items-baseline gap-2"><span className="text-gray-400 font-bold">CURRENT CASH FLOW</span><span className={`font-bold ${profitColor(currentProfit)}`}>{formatUSD(currentProfit)} / {currentProfitPct.toFixed(1)}%</span></div>}
           <div><MarkupFooter lean={lean} full={full} member={fixedMember} hours={dutySecs / 3600} /></div>
         </div>
