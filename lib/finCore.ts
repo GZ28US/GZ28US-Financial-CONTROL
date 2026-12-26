@@ -323,7 +323,16 @@ export const isPlannedExpense = (e: any): boolean =>
   && !e?.delivered_at && e?.picked_up !== true && !String(e?.receipt_url || '').trim()
 // COMPROMISSO («cost to complete») = planejada em invoice que ainda NÃO concluiu. Em invoice DONE a receita já foi reconhecida e o
 // DRE já levou o custo: a peça que falta comprar é obrigação de verdade (custo a incorrer de job entregue) e fica em Fornecedores a pagar.
-export const isCommittedExpense = (d: FinData, e: any): boolean => isPlannedExpense(e) && stageOf(d.invoiceById.get(e.invoice_id)) !== 'DONE'
+// CARRO DA CASA JÁ VENDIDO (FIN 0.22.12, 26/12/2026 — Devil170, SC.170.1): a venda já está no resultado com o custo inteiro (fleetSales),
+// então o que falta pagar daquele carro (título, taxas) é dívida de verdade — a invoice dele nunca «conclui» como a de cliente.
+const isSoldFleetInvoice = (d: FinData, inv: any): boolean => {
+  const r: any = inv?.ride_id ? d.rides.get(inv.ride_id) : null
+  return !!r && (r.title_scope === 'OWN' || r.title_scope === 'TOOL') && okDate(r.sold_at)
+}
+export const isCommittedExpense = (d: FinData, e: any): boolean => {
+  const inv = d.invoiceById.get(e.invoice_id)
+  return isPlannedExpense(e) && stageOf(inv) !== 'DONE' && !isSoldFleetInvoice(d, inv)
+}
 
 // ── Totais por invoice (mesmas fórmulas da tela de invoices) ────────────────
 export function invoiceTotals(d: FinData, inv: any) {
