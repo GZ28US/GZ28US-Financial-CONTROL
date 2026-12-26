@@ -29,7 +29,7 @@ const CARDS = [
   { p: 'YOUTUBE', label: 'YOUTUBE', sw: 'social.youtube.enabled', env: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], route: '/api/social/youtube/auth',
     hint: 'On the Google screen choose the @gz28us channel (not the personal account).' },
   { p: 'TIKTOK', label: 'TIKTOK', sw: 'social.tiktok.enabled', env: ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET'], route: '/api/social/tiktok/auth',
-    hint: 'Sign in as @gz28.v8.speedshop.' },
+    hint: 'Sign in as @gz28us.' },
   { p: 'GOOGLE', label: 'GOOGLE — BUSINESS PROFILE · CALENDAR · ADS', sw: 'social.google.enabled', env: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], route: '/api/social/google/auth',
     hint: 'Sign in as gz28us@gmail.com (owner of the GZ28 V8 SpeedShop USA LLC listing). Google Ads also needs GOOGLE_ADS_DEVELOPER_TOKEN.' },
   { p: 'EBAY', label: 'EBAY — PURCHASES', sw: 'social.ebay.enabled', env: ['EBAY_CLIENT_ID', 'EBAY_CLIENT_SECRET', 'EBAY_RUNAME'], route: '/api/social/ebay/auth',

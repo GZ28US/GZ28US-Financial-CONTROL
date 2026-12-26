@@ -61,11 +61,11 @@ Nothing in this step posts, replies or DMs. Writes come later behind `social.pub
 - **Catch:** uploads from an unverified API project are locked **private** until the project passes the YouTube API compliance
   audit (a form, free, takes days to weeks). Reading, comments and analytics are not affected. Quota: 10,000 units a day; reads cost 1 unit each.
 
-### TikTok (@gz28.v8.speedshop)
+### TikTok (@gz28us)
 - **API:** TikTok for Developers (`open.tiktokapis.com/v2`): Login Kit, Display (user.info.*, video.list), Content Posting API
   (video.upload = send to the drafts inbox; video.publish = direct post).
 - **Tokens:** access 24 h; refresh 365 days, and it **rotates** (each refresh can return a new one, which the code stores).
-- **App Review:** needed for production. Until then the app runs in **Sandbox**: up to 10 target users (add @gz28.v8.speedshop) can
+- **App Review:** needed for production. Until then the app runs in **Sandbox**: up to 10 target users (add @gz28us) can
   connect, and any post made through an **unaudited** app is **private (SELF_ONLY)**. Public direct posts need the Content Posting audit.
   Reading (profile, stats, video list) works in Sandbox.
 - **Comments and DMs:** the developers.tiktok.com APIs have **no** comment or DM reading for our account. Comments and insights for a
@@ -75,7 +75,7 @@ Nothing in this step posts, replies or DMs. Writes come later behind `social.pub
   1. developers.tiktok.com → log in → Manage apps → Connect an app (organisation GZ28 V8 SpeedShop USA LLC).
   2. Add products **Login Kit** and **Content Posting API**, and the scopes above. Redirect URI `https://www.gz28us.com/ca/api/social/tiktok/callback`.
      Terms and privacy URLs: gz28us.com pages. Domain verification for gz28us.com if asked.
-  3. Sandbox → add @gz28.v8.speedshop as target user.
+  3. Sandbox → add @gz28us as target user.
   4. Put Client key and Client secret in Vercel as `TIKTOK_CLIENT_KEY` / `TIKTOK_CLIENT_SECRET`.
   5. /ca/social/connect: `social.tiktok.enabled` ON → CONNECT.
   6. When ready to post publicly: submit the app for review (demo video of the connect flow).
