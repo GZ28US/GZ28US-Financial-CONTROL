@@ -465,8 +465,7 @@ export default function EditPackPage() {
   // do membro fixo, ENTRAM NO CUSTO. Mão de obra é custo — deixar de fora inflava
   // o markup, que passava a incluir o salário como se fosse lucro.
   //
-  // A taxa é a hora da casa (HOUSE_HOURLY_USD em lib/laborCost), não daqui:
-  // mexer nela corrige o markup de todos os packs de uma vez.
+  // A taxa é a hora REAL média do staff, calculada em lib/laborCost (25/12/2026).
   const staffCost = staffCostOf(sumEstimatedSeconds(duties), labor)
   const totalCost = expensesTotal + staffCost
   const finalProfit = grandTotal - totalCost
@@ -1333,7 +1332,7 @@ export default function EditPackPage() {
         <div className="max-w-2xl mx-auto px-8 flex flex-col gap-2">
           <div className="flex justify-between items-center">
             <span className="text-gray-400 font-bold">
-              MARKUP (grand total − expenses{staffCost > 0 ? ' − staff cost' : ''})
+              MARKUP (grand total − expenses{staffCost > 0 ? ' − staff cost' : ''}){!labor && !loading && <span className="text-red-400"> · staff hour not available</span>}
             </span>
             <span className={`text-xl font-bold ${finalProfit < 0 ? 'text-red-500' : 'text-blue-400'}`}>{formatUSD(finalProfit)}{totalCost > 0 ? ` · ${finalProfitPct.toFixed(2)}%` : ''}</span>
           </div>

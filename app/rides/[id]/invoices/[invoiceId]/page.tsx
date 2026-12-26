@@ -13,7 +13,8 @@ import { isPackageInvoice, laborIncluded } from '@/lib/packageRule'
 import { formatUSD, BASE_PATH, orderIncomes, formatPhone, toWaNumber, clientSpeaksPortuguese, realEdition } from '@/lib/utils'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { servicesHours, shownHourRate, fmtServiceHours } from '@/lib/serviceHours'
-import { loadFixedMember, staffCostOf, type FixedMember } from '@/lib/laborCost'
+import { loadFixedMember, markups, type FixedMember } from '@/lib/laborCost'
+import MarkupFooter from '@/components/MarkupFooter'
 import { OrderChip, DeliverChip, CancelChip, hasDeliverChip, type DeliverChipRow } from '@/components/DeliverChip'
 import { foraDoDinheiro, contaDeSocio, cancelOf } from '@/lib/estorno'
 import { isBR } from '@/lib/books'
@@ -381,7 +382,7 @@ export default function ViewInvoicePage() {
       const promisedLine = isValidDate(invoice.expected_conclusion_date) && !isValidDate(invoice.conclusion_date)
         ? `\n🗓 PROMISED TO: *${formatDate(invoice.expected_conclusion_date)}*` : ''
       const head = `*GZ28 V8 SpeedShop*\n${isClient ? 'Shopping ' : ''}${docNoun} ${invoice.invoice_code}${ownerLbl ? ` — ${ownerLbl}` : ''}\nGrand Total: *${formatUSD(clientTotal)}*${exclFlTax ? ' Excl. FL Tax' : ''}${promisedLine}`
-      const markupLine = `MarkUp: *${formatUSD(finalProfit)} / ${finalProfitPct.toFixed(1)}%*`
+      const markupLine = `MarkUp: *${leanTxt}*`
       // CLIENTE vê só o VALOR EM ABERTO (Márcio, 30/09/2026: «Substitua o Grand Total somente pelo
       // valor em aberto… msgs pro cliente both apps»): Grand Total − incomes QUITADAS (paid_at).
       // Parcela agendada sem paid_at conta como aberta. Quote não tem pagamento: fica o total.
@@ -554,10 +555,8 @@ export default function ViewInvoicePage() {
   // When no income is recorded yet, the client still owes the grand total, so use it
   // as the income basis for the markup math.
   const markupIncome = totalIncomeAll > 0.005 ? totalIncomeAll : grandTotal
-  const staffCost = staffCostOf(dutySecs, fixedMember)
-  const finalCost = expensesTotalGlobal + staffCost
-  const finalProfit = markupIncome - finalCost
-  const finalProfitPct = finalCost > 0 ? (finalProfit / finalCost) * 100 : 0
+  const { lean, full } = markups({ income: markupIncome, flTax: floridaTaxesAmount, expenses: expensesTotalGlobal - flTaxExpenseAmount, seconds: dutySecs, member: fixedMember })
+  const leanTxt = lean ? `${formatUSD(lean.profit)} / ${lean.pct.toFixed(1)}%` : 'n/a'   // texto do report: só o markup sem estrutura
   const profitColor = (val: number) => val < 0 ? 'text-red-500' : 'text-blue-400'
   const statusBadge = stageBadge(invoice)
   const cmView = clientMoney(grandTotal, totalPaid)
@@ -1287,7 +1286,7 @@ export default function ViewInvoicePage() {
         <div className="max-w-2xl mx-auto px-8 flex items-center justify-center gap-x-10 gap-y-1 flex-wrap text-xs leading-tight text-white">
           <div className="flex items-baseline gap-2"><span className="text-sm text-gray-400 font-bold">GRAND TOTAL</span><span className="text-xl font-bold text-white">{formatUSD(grandTotal)}</span></div>
           {!invoice.is_quote && <div className="flex items-baseline gap-2"><span className="text-gray-400 font-bold">CURRENT CASH FLOW</span><span className={`font-bold ${profitColor(currentProfit)}`}>{formatUSD(currentProfit)} / {currentProfitPct.toFixed(1)}%</span></div>}
-          <div className="flex items-baseline gap-2"><span className="text-sm text-gray-400 font-bold">FINAL MARKUP</span><span className={`text-xl font-bold ${profitColor(finalProfit)}`}>{formatUSD(finalProfit)} / {finalProfitPct.toFixed(1)}%</span></div>
+          <div><MarkupFooter lean={lean} full={full} member={fixedMember} hours={dutySecs / 3600} /></div>
         </div>
       </div>
     </>

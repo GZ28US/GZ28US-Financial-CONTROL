@@ -9,7 +9,7 @@ import { invoiceMoney, FL_TAX_RATE_LABEL } from '@/lib/flTax'
 import { carLabel } from '@/lib/carData'
 import { loadCarGroups, packCarLabels, type CarGroup } from '@/lib/carGroups'
 import { dutyPriorityBadge } from '@/lib/utils'
-import { HOUSE_HOURLY_USD, sumEstimatedSeconds } from '@/lib/laborCost'
+import { loadFixedMember, sumEstimatedSeconds, type FixedMember } from '@/lib/laborCost'
 import { PackLogo, PackViewToggle, ScopeBadge, ShopThumb } from '@/components/PackBits'
 import { inPackView, PACK_VIEW_LABEL, type PackView } from '@/lib/packScope'
 
@@ -20,6 +20,7 @@ export default function ViewPackPage() {
   const id = String(params.id || '')
   const [pack, setPack] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  const [labor, setLabor] = useState<FixedMember | null>(null)   // hora REAL média do staff (lib/laborCost, 25/12/2026)
   // VISTA (Márcio 06/12/2026): Tudo / In-House / Shipped — só mostra a versão e o total dela; não grava nada.
   const [view, setView] = useState<PackView>('ALL')
 
@@ -31,6 +32,7 @@ export default function ViewPackPage() {
   async function load(packId: string) {
     const { data } = await supabase.from('packs').select('*').eq('id', packId).maybeSingle()
     setPack(data || null)
+    setLabor(await loadFixedMember())
     setLoading(false)
   }
 
@@ -70,12 +72,12 @@ export default function ViewPackPage() {
   const partsAndServicesTotal = partsSubTotal + servicesTotal
   const grandTotal = flMoney.grand
   const expensesTotalGlobal = floridaTaxesAmount + expenses.reduce((s: number, e: any) => s + expAmount(e) * (num(e.quantity) || 1) + (num(e.tax) + num(e.extra)) * expRatio(e), 0)
-  // STAFF COST (Márcio, 04/10/2026: «the staff costs should be considered in this math, as expense… always USD 15 per hour»):
+  // STAFF COST (Márcio, 04/10/2026: «the staff costs should be considered in this math, as expense»; desde 25/12/2026 a hora é a REAL média do staff):
   // horas previstas das duties × a hora da casa (lib/laborCost.ts). É CALCULADO a cada abertura — não existe linha de mão de
   // obra gravada no pack (a fonte é a duty), por isso aparece também em pack GZ28 SHOP LOCKED. Entra no custo e no markup,
   // como já entrava no editor; esta tela VIEW deixava de fora e mostrava markup maior que o real.
   const staffHours = sumEstimatedSeconds(duties) / 3600
-  const staffCost = staffHours * HOUSE_HOURLY_USD
+  const staffCost = staffHours * (labor?.hourly || 0)
   const totalCost = expensesTotalGlobal + staffCost
   const finalProfit = grandTotal - totalCost
   const finalProfitPct = totalCost > 0 ? (finalProfit / totalCost) * 100 : 0
@@ -215,7 +217,7 @@ export default function ViewPackPage() {
             </div>
             {staffHours > 0 && (
               <div className="mt-4 pt-3 border-t border-gray-800 flex items-center justify-between gap-4 flex-wrap">
-                <span className="text-sm font-bold text-gray-400">👤 STAFF COST · {hrs(staffHours * 3600)} × {money(HOUSE_HOURLY_USD)}/h</span>
+                <span className="text-sm font-bold text-gray-400">👤 STAFF COST · {hrs(staffHours * 3600)} × {labor ? `${money(labor.hourly)}/h` : <span className="text-red-400">hour cost not available</span>}</span>
                 <span className="text-lg font-bold text-gray-100 tabular-nums">{money(staffCost)}</span>
               </div>
             )}

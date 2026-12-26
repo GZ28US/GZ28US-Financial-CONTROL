@@ -15,7 +15,8 @@ import { isHeraldoDuty, HERALDO_DUTY_TEXT, logOf, statusOf, type Crank, type TEn
 import TuningStatusField, { TuningTimeline } from '@/components/TuningStatusField'
 import { sessionHeaders } from '@/lib/sessionHeaders'
 import { enrollParts, normPN } from '@/lib/partsDb'
-import { loadFixedMember, staffCostOf, sumEstimatedSeconds, type FixedMember } from '@/lib/laborCost'
+import { loadFixedMember, markups, sumEstimatedSeconds, type FixedMember } from '@/lib/laborCost'
+import MarkupFooter from '@/components/MarkupFooter'
 import { fileForScan, scanCurrencyFx } from '@/lib/scanFile'
 import { mirrorEnsureSupplier } from '@/lib/suppliersMirror'
 import { mirrorUsInvoicePaidToBR } from '@/lib/brPaidMirror'
@@ -1912,10 +1913,8 @@ export default function EditInvoicePage() {
   //
   // Não entra no CURRENT CASH FLOW: aquele mede dinheiro que JÁ se moveu, e a
   // folha não é paga por esta invoice — sai da season, no dia 28.
-  const staffCost = staffCostOf(sumEstimatedSeconds(duties), fixedMember)
-  const finalCost = expensesTotalGlobal + staffCost
-  const finalProfit = markupIncome - finalCost
-  const finalProfitPct = finalCost > 0 ? (finalProfit / finalCost) * 100 : 0
+  const { lean, full } = markups({ income: markupIncome, flTax: floridaTaxesAmount, expenses: expensesTotalGlobal - flTaxExpenseAmount, seconds: sumEstimatedSeconds(duties), member: fixedMember })
+  const leanTxt = lean ? `${formatUSD(lean.profit)} / ${lean.pct.toFixed(1)}%` : 'n/a'   // texto do report: só o markup sem estrutura
   const profitColor = (val: number) => val < 0 ? 'text-red-500' : 'text-blue-400'
 
   // Live IMPORT MARGIN (opening the screen never re-prices — lib/partReprice): whenever the margin changes, re-price every imported part
@@ -3120,7 +3119,7 @@ export default function EditInvoicePage() {
       lines.push('')
       lines.push(`DUE: ${formatUSD(due)}`)
       lines.push(`*Cash FLOW: ${formatUSD(currentProfit)} / ${currentProfitPct.toFixed(1)}%*`)
-      lines.push(`FINAL MarkUp: ${formatUSD(finalProfit)} / ${finalProfitPct.toFixed(1)}%`)
+      lines.push(`FINAL MarkUp: ${leanTxt}`)
     }
     return lines.join('\n') + '\n\nSent by GZ28 Control App'
   }
@@ -3141,7 +3140,7 @@ export default function EditInvoicePage() {
     if (exp.supplier && exp.supplier.trim()) lines.push(exp.supplier.trim())
     if (!isClient && feedOnline) {
       const due = balance < 0 ? -balance : 0
-      lines.push('', `DUE by Client: ${formatUSD(due)}`, `*Cash FLOW: ${formatUSD(currentProfit)} / ${currentProfitPct.toFixed(1)}%*`, `FINAL MarkUp: ${formatUSD(finalProfit)} / ${finalProfitPct.toFixed(1)}%`)
+      lines.push('', `DUE by Client: ${formatUSD(due)}`, `*Cash FLOW: ${formatUSD(currentProfit)} / ${currentProfitPct.toFixed(1)}%*`, `FINAL MarkUp: ${leanTxt}`)
     }
     return lines.join('\n') + '\n\nSent by GZ28 Control App'
   }
@@ -4869,10 +4868,7 @@ export default function EditInvoicePage() {
           <div className="shrink-0 text-xs leading-tight">
             <div className="flex justify-between items-baseline gap-3"><span className="text-sm text-gray-400 font-bold">GRAND TOTAL</span><span className="text-xl font-bold">{formatUSD(grandTotal)}</span></div>
             {!isQuote && <div className="flex justify-between gap-3"><span className="text-gray-400 font-bold">CURRENT CASH FLOW</span><span className={`font-bold ${profitColor(currentProfit)}`}>{formatUSD(currentProfit)} / {currentProfitPct.toFixed(1)}%</span></div>}
-            <div className="flex justify-between items-baseline gap-3">
-              <span className="text-sm text-gray-400 font-bold" title={staffCost > 0 ? `grand total − expenses − staff cost (${fmtDutyEst(sumEstimatedSeconds(duties))} at ${formatUSD(fixedMember?.hourly || 0)}/h = ${formatUSD(staffCost)})` : 'grand total − expenses'}>FINAL MARKUP</span>
-              <span className={`text-xl font-bold ${profitColor(finalProfit)}`}>{formatUSD(finalProfit)} / {finalProfitPct.toFixed(1)}%</span>
-            </div>
+            <MarkupFooter lean={lean} full={full} member={fixedMember} hours={sumEstimatedSeconds(duties) / 3600} />
           </div>
           <button type="button" onClick={() => window.history.back()} className="text-gray-400 text-xl">Cancel</button>
           {/* SAVE keeps you in the editor (the row above confirms it landed);
