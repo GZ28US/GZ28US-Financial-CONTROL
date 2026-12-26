@@ -7,7 +7,8 @@ import DatePicker from '@/components/DatePicker'
 import IncomeStripe from '@/components/IncomeStripe'
 import { supabase } from '@/lib/supabase'
 import { flTaxStatus, invoiceMoney, FL_TAX_STATUS_LABEL, FL_TAX_RATE_LABEL, type FlTaxOverride } from '@/lib/flTax'
-import { servicesHours, fmtServiceHours } from '@/lib/serviceHours'
+import { servicesHours, shownHourRate, fmtServiceHours } from '@/lib/serviceHours'
+import { loadedOf, repriceParts, priceTouched, dateTouched, type LoadedParts } from '@/lib/partReprice'
 import { formatUSD, BASE_PATH, pad3, CODE_PREFIX, partMatches, toWaNumber, partStatusBadge, dutyEstSeconds, dutyEstHours, fmtDutyEst } from '@/lib/utils'
 import { nextFreeCode } from '@/lib/rideCodes'
 import { isHeraldoDuty, HERALDO_DUTY_TEXT, logOf, statusOf, type Crank, type TEntry } from '@/lib/tuningStatus'
@@ -476,6 +477,8 @@ export default function EditInvoicePage() {
   const [parts, setParts] = useState<Part[]>([])
   const [newPart, setNewPart] = useState<Part>({ description: '', unit_price: '', quantity: '1' })
   const [importMargin, setImportMargin] = useState('')
+  // o que o banco tinha quando a tela abriu (lib/partReprice, 25/12/2026)
+  const loadedParts = useRef<LoadedParts>(new Map()), savedMarginRef = useRef(0), loadedSvc = useRef<Map<string, string>>(new Map())
   const [editingPartIndex, setEditingPartIndex] = useState<number | null>(null)
   const [editingPart, setEditingPart] = useState<Part>({ description: '', unit_price: '', quantity: '1' })
   const [services, setServices] = useState<Service[]>([])
@@ -689,9 +692,11 @@ export default function EditInvoicePage() {
     const savedMargin = parseFloat(data.import_margin != null ? String(data.import_margin) : '0') || 0
     const savedFactor = 1 + savedMargin / 100
     const { data: partsData } = await supabase.from('invoice_items').select('*').eq('invoice_id', invoiceId).order('position', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })
-    if (partsData) setParts(partsData.map(p => ({ id: p.id, description: p.description, unit_price: String(p.unit_price), quantity: String(p.quantity), base_cost: p.base_cost != null ? String(p.base_cost) : (savedFactor !== 0 ? ((Number(p.unit_price) || 0) / savedFactor).toFixed(2) : String(p.unit_price)), payment_date: p.payment_date ?? null, kit_group: p.kit_group || undefined, kit_name: p.kit_name || undefined, source_item: p.source_item || undefined, mirror_src: p.mirror_src || undefined, cancel_status: normCancelStatus(p.cancel_status), image_url: p.image_url || null, price_tbc: !!p.price_tbc })))
+    savedMarginRef.current = savedMargin
+    if (partsData) { const rows: Part[] = partsData.map(p => ({ id: p.id, description: p.description, unit_price: String(p.unit_price), quantity: String(p.quantity), base_cost: p.base_cost != null ? String(p.base_cost) : (savedFactor !== 0 ? ((Number(p.unit_price) || 0) / savedFactor).toFixed(2) : String(p.unit_price)), payment_date: p.payment_date ?? null, kit_group: p.kit_group || undefined, kit_name: p.kit_name || undefined, source_item: p.source_item || undefined, mirror_src: p.mirror_src || undefined, cancel_status: normCancelStatus(p.cancel_status), image_url: p.image_url || null, price_tbc: !!p.price_tbc })); loadedParts.current = loadedOf(rows); setParts(rows) }
 
     const { data: servicesData } = await supabase.from('invoice_services').select('*').eq('invoice_id', invoiceId).order('created_at', { ascending: true })
+    if (servicesData) loadedSvc.current = new Map(servicesData.map(s => [String(s.id), String(s.price)]))
     if (servicesData) setServices(servicesData.map(s => ({ id: s.id, description: s.description, price: String(s.price), payment_date: s.payment_date ?? null, third_party: !!s.third_party })))
 
     const { data: paymentsData } = await supabase.from('invoice_incomes').select('*').eq('invoice_id', invoiceId).order('created_at', { ascending: true })
@@ -1913,29 +1918,13 @@ export default function EditInvoicePage() {
   const finalProfitPct = finalCost > 0 ? (finalProfit / finalCost) * 100 : 0
   const profitColor = (val: number) => val < 0 ? 'text-red-500' : 'text-blue-400'
 
-  // Live IMPORT MARGIN: whenever the margin changes, re-price every imported part
+  // Live IMPORT MARGIN (opening the screen never re-prices — lib/partReprice): whenever the margin changes, re-price every imported part
   // (those carrying a base_cost) as base_cost * (1 + margin/100). Manually-added
   // parts (no base_cost) are untouched. Depends only on importMargin, so it can't
   // loop. Persisted on SAVE CHANGES.
   useEffect(() => {
     if (loading) return
-    const margin = parseFloat(importMargin) || 0
-    const factor = 1 + margin / 100
-    setParts(prev => {
-      let changed = false
-      const next = prev.map(p => {
-        if (p.base_cost == null || p.base_cost === '') return p
-        // Item espelho da travessia (14/set/2026): o US$ é o gravado na linha de origem do BR, nunca recalculado.
-        if (p.mirror_src) return p
-        const base = parseFloat(p.base_cost) || 0
-        if (!(base > 0)) return p // donated stock (cost 0) is priced at MSRP, not by margin
-        const newPrice = (base * factor).toFixed(2)
-        if (newPrice === p.unit_price) return p
-        changed = true
-        return { ...p, unit_price: newPrice }
-      })
-      return changed ? next : prev
-    })
+    setParts(prev => repriceParts(prev, parseFloat(importMargin) || 0, savedMarginRef.current, loadedParts.current))
   }, [importMargin, loading])
 
   // Auto-CALCULATE: keep Full Project Labor solved so the grand total hits the
@@ -2084,6 +2073,7 @@ export default function EditInvoicePage() {
       if (error) { alert(error.message); return }
     }
     const updated = [...parts]; updated[editingPartIndex!] = part.mirror_src ? { ...part, cancel_status: normCancelStatus(editingPart.cancel_status) } : { ...editingPart, id: part.id, base_cost: base }; setParts(updated)
+    if (part.id) loadedParts.current.set(part.id, loadedOf([updated[editingPartIndex!]]).get(part.id)!)   // já gravado
     setEditingPartIndex(null); setEditingPart({ description: '', unit_price: '', quantity: '1' })
   }
   function cancelEditPart() { setEditingPartIndex(null); setEditingPart({ description: '', unit_price: '', quantity: '1' }) }
@@ -2109,6 +2099,7 @@ export default function EditInvoicePage() {
   }
   // HOURS on the service = 2× the real hours of its duties — display only (lib/serviceHours, 26/11/2026)
   const svcHoursMap = servicesHours(services, duties)
+  const hourRate = shownHourRate(servicesTotal, svcHoursMap.values())   // valor da hora que o cliente vê (25/12/2026)
   const svcHoursOf = (id?: string | null) => id ? svcHoursMap.get(id) ?? null : null
   function startEditService(index: number) { setEditingServiceIndex(index); setEditingService({ ...services[index], duty_ids: duties.filter(d => d.id && services[index].id && d.service_id === services[index].id).map(d => d.id) }) }
   // Toggle a service's PAID status (payment_date = today / cleared). Persists immediately for saved services.
@@ -2137,6 +2128,7 @@ export default function EditInvoicePage() {
     }
     const { duty_ids: _drop, ...plainSvc } = editingService
     const updated = [...services]; updated[editingServiceIndex!] = { ...plainSvc, id: svc.id }; setServices(updated)
+    if (svc.id) loadedSvc.current.set(svc.id, String(plainSvc.price))   // já gravado
     setEditingServiceIndex(null); setEditingService({ description: '', price: '' })
   }
   function cancelEditService() { setEditingServiceIndex(null); setEditingService({ description: '', price: '' }) }
@@ -2842,9 +2834,10 @@ export default function EditInvoicePage() {
           price_tbc: !!p.price_tbc && !(parseFloat(p.unit_price) > 0),
         })
       } else {
-        const upd: any = { position: i, payment_date: isValidDate(p.payment_date || '') ? p.payment_date : null }
+        const upd: any = { position: i }
+        if (dateTouched(p, loadedParts.current)) upd.payment_date = isValidDate(p.payment_date || '') ? p.payment_date : null
         // Item espelho da travessia: o save só mexe na posição e na data — o valor é da origem.
-        if (p.base_cost != null && p.base_cost !== '' && !p.mirror_src) {
+        if (p.base_cost != null && p.base_cost !== '' && !p.mirror_src && priceTouched(p, loadedParts.current)) {   // só o que mudou nesta tela
           upd.unit_price = parseFloat(p.unit_price) || 0
           upd.base_cost = parseFloat(p.base_cost) || 0
         }
@@ -2867,7 +2860,7 @@ export default function EditInvoicePage() {
     // Persist the auto-calculated Full Project Labor on an existing row (the
     // CALCULATE button that used to write inline is gone).
     const laborSvc = services.find(s => s.id && s.description === FULL_PROJECT_LABOR)
-    if (laborSvc && !portalLock) {   // QUOTE PORTAL M3: frozen in the sent revision — never re-saved from here
+    if (laborSvc && !portalLock && loadedSvc.current.get(laborSvc.id!) !== laborSvc.price) {   // QUOTE PORTAL M3: frozen in the sent revision — never re-saved from here
       const { error: e } = await supabase.from('invoice_services').update({ price: parseFloat(laborSvc.price) || 0 }).eq('id', laborSvc.id)
       if (e) { alert(e.message); return }
     }
@@ -4425,7 +4418,7 @@ export default function EditInvoicePage() {
               </div>
             )}
             <div className="border-t border-gray-700 pt-3 flex justify-between items-center">
-              <span className="font-bold text-lg">SERVICES TOTAL</span>
+              <span className="font-bold text-lg">SERVICES TOTAL{hourRate != null ? ` (${formatUSD(hourRate)}/h)` : ''}</span>
               <span className="text-2xl font-bold">{formatUSD(servicesTotal)}</span>
             </div>
           </div>

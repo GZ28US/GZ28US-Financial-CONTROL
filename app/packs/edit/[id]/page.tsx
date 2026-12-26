@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Header from '@/components/Header'
 import { supabase } from '@/lib/supabase'
@@ -473,9 +473,14 @@ export default function EditPackPage() {
   const finalProfitPct = totalCost > 0 ? (finalProfit / totalCost) * 100 : 0
 
   // ---- Live IMPORT MARGIN re-pricer (same as invoice) ----
+  // Abrir o pack nunca mexe no preço gravado: só recalcula quando a margem MUDA na tela (25/12/2026, ver lib/partReprice)
+  const lastMargin = useRef<number | null>(null)
   useEffect(() => {
-    if (loading || locked) return
-    const factor = 1 + (parseFloat(importMargin) || 0) / 100
+    if (loading) return
+    const margin = parseFloat(importMargin) || 0, before = lastMargin.current
+    lastMargin.current = margin
+    if (locked || before === null || before === margin) return
+    const factor = 1 + margin / 100
     setParts(prev => {
       let changed = false
       const next = prev.map(p => {
