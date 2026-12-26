@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse, after as nextAfter } from 'next/server'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { serviceDb, loadDocState, termsSha256 } from '@/lib/quoteDoc.server'
+import { clientFace } from '@/lib/quoteFace.server'
 import {
   cookieName, gateCookieName, COOKIE_PATH, linkByToken, linkFromCookie, portalAllows, publicDto, railsEnabled, payModeOk, limited,
   isCrawler, isInApp, uaClass, attribution, ipHash, gatePass, gatePassOk, verifyLandingToken, phoneDigits, normEmail,
@@ -190,7 +191,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
       const limit = Number(c.limit_amount)
       if (c.estimate === 'LIMIT' && !(limit > 0)) return err('err_limit')
       const consents = { erecords: true, terms: true, estimate: c.estimate, limit_amount: c.estimate === 'LIMIT' ? limit : null, parts_return: c.parts_return,
-        signer_name_sha256: createHash('sha256').update(raw).digest('hex'), consent_text: 'consent_erecords+consent_terms', language: lang }
+        signer_name_sha256: createHash('sha256').update(raw).digest('hex'), consent_text: 'consent_erecords+consent_terms', language: lang,
+        // o que ele viu ao assinar: total sem o FL tax + o aviso de que o imposto entra depois (25/12/2026)
+        ...(clientFace(s)?.totals?.excl_fl_tax ? { shown_total_excl_fl_tax: clientFace(s).totals.grand, fl_tax_notice: 'excl_fl_tax_sign' } : {}) }
       const otpOn = await settingOn(OTP_SETTING)
       const otp = otpOn ? await otpSignGate({ on: true, store: supabaseOtpStore(db), linkId: link.id, revisionId: s.live.id, channelAvailable: !!otpTarget(s) }) : null
       if (otp && !otp.ok) return err(otp.error, 403, { otp: true })

@@ -5,6 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { revisionPdf, receiptPdf, pdfSha, type CertMode, type PdfLineImages } from './docPdf.server'
 import type { DocState } from './quoteDoc.server'
+import { clientFace } from './quoteFace.server'
 import type { Lang } from './quoteStrings'
 
 const BUCKET = 'client-docs'
@@ -46,10 +47,13 @@ export async function clientRevisionPdf(db: SupabaseClient, s: DocState, revSeq?
   const ap = s.approvals.find(a => a.revision_id === rev.id) || null
   const code = rev.document?.header?.display_code || rev.document?.header?.code || 'quote'
   const name = `${code} rev ${rev.seq}${ap ? ' signed' : ''}.pdf`
-  const path = `${s.bundle.invoice.id}/rev-${rev.seq}${ap ? '-signed' : ''}.pdf`
-  const stored = ap ? ap.signed_pdf_path : rev.pdf_path
+  // QUOTE sem aprovação sai «Excl. FL Tax» (25/12/2026) e tem arquivo próprio: a cópia guardada antes, com o imposto, nunca é reusada.
+  const face = clientFace(s, rev), excl = !!face?.totals?.excl_fl_tax
+  const path = `${s.bundle.invoice.id}/rev-${rev.seq}${ap ? '-signed' : ''}${excl ? '-excl-fl-tax' : ''}.pdf`
+  const kept = ap ? ap.signed_pdf_path : rev.pdf_path
+  const stored = ap || (!!kept && String(kept).endsWith('-excl-fl-tax.pdf') === excl) ? kept : null
   if (stored) { const b = await fromStore(db, stored); if (b) return { buf: b, name } }
-  const buf = revisionPdf({ document: rev.document, seq: rev.seq, sha256: rev.sha256, approval: ap, cert: ap ? 'public' : 'none', incomesPaid: s.stage.paidBySeq, images: await lineImages(s, rev.document) })
+  const buf = revisionPdf({ document: face, seq: rev.seq, sha256: rev.sha256, approval: ap, cert: ap ? 'public' : 'none', incomesPaid: s.stage.paidBySeq, images: await lineImages(s, rev.document) })
   if (await toStore(db, path, buf)) {
     if (ap) await db.from('invoice_approvals').update({ signed_pdf_path: path, signed_pdf_sha256: pdfSha(buf) }).eq('id', ap.id)
     else await db.from('invoice_revisions').update({ pdf_path: path, pdf_sha256: pdfSha(buf) }).eq('id', rev.id)

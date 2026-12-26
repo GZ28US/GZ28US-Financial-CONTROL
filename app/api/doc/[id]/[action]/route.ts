@@ -2,11 +2,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/auth.server'
 import { serviceDb, loadDocState, buildRevision, publicUrl, type DocState } from '@/lib/quoteDoc.server'
+import { clientFace } from '@/lib/quoteFace.server'
 import { actionsAllow, publicDto, railsEnabled, payModeOk } from '@/lib/quotePublic.server'
 import { stripeClient, stripeMode } from '@/lib/stripe.server'
 import { readSetting } from '@/lib/appSettings.server'
 import { orlandoToday } from '@/lib/orlando'
-import { moneyCents, type Lang } from '@/lib/quoteStrings'
+import { moneyCents, t, type Lang } from '@/lib/quoteStrings'
 import { staffRevisionPdf, attemptReceiptPdf, pdfResponseHeaders } from '@/lib/docFiles.server'
 import { tabsExtras, tabAction } from '@/lib/docTabs.server'
 import { buildChangeOrder, coBand, approvedRevision } from '@/lib/changeOrder.server'
@@ -44,9 +45,10 @@ async function linkToken(db: ReturnType<typeof serviceDb>, invoiceId: string): P
 }
 
 function sendText(s: DocState, url: string, lang: Lang, pay: boolean): string {
-  const doc = s.live?.document
+  const doc = clientFace(s)            // quote não aprovada: total sem FL tax, com a nota (25/12/2026)
   const name = doc?.header?.client_first || ''
-  const grand = moneyCents(Math.round(Number(s.live?.grand_total || 0) * 100), lang)
+  const excl = !!doc?.totals?.excl_fl_tax
+  const grand = moneyCents(Math.round(Number((excl ? doc.totals.grand : s.live?.grand_total) || 0) * 100), lang) + (excl ? ` ${t(lang, 'excl_fl_tax')}` : '')
   const dep = (doc?.installments || [])[0]
   if (lang === 'pt') {
     return pay

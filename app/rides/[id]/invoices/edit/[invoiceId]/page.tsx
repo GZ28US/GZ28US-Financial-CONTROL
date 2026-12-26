@@ -4461,7 +4461,7 @@ export default function EditInvoicePage() {
             {flTaxOverride && <input type="text" value={flTaxOverrideReason} onChange={(e) => setFlTaxOverrideReason(e.target.value)} className={`${smallInputClass} flex-1 min-w-[14rem]`} placeholder="Reason (required)" />}
             <span className={`text-xl font-bold ml-auto ${money.taxable ? '' : 'text-gray-500'}`}>{money.taxable ? formatUSD(floridaTaxesAmount) : 'EXEMPT'}</span>
           </div>
-          <p className="text-sm text-gray-500 -mt-1">{FL_TAX_STATUS_LABEL[money.status]}{money.taxable ? ` · ${FL_TAX_RATE_LABEL} (6% Florida + 0.5% Orange County on the first $5,000 of each line) on ${formatUSD(money.taxBase)}` : ''}</p>
+          <p className="text-sm text-gray-500 -mt-1">{FL_TAX_STATUS_LABEL[money.status]}{money.taxable ? ` · ${FL_TAX_RATE_LABEL} (6% Florida + 0.5% Orange County on the first $5,000 of each line) on ${formatUSD(money.taxBase)}` : ''}{isQuote && money.taxable ? ' · NOT SHOWN TO THE CLIENT ON THE QUOTE (Excl. FL Tax)' : ''}</p>
           <div className="border-t border-gray-700 pt-3 flex justify-between items-center">
             <span className="font-bold text-xl">GRAND TOTAL</span>
             <span className="text-3xl font-bold">{formatUSD(grandTotal)}</span>

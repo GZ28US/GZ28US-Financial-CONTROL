@@ -20,6 +20,7 @@ import { settingOn, readSetting } from './appSettings.server'
 import { buildPortalMail, type PortalMailKind } from './quoteMail.server'
 import { maskEmail } from './quotePublic.server'
 import { loadDocState, publicUrl, firstName, PUBLIC_BASE, type DocState } from './quoteDoc.server'
+import { clientFace } from './quoteFace.server'
 import { transport as realTransportPicker, type Transport } from './notifyTransport.server'
 import { withSignature, normalizeTo } from './waSignature'
 import { WA_REPORTS_US } from './waSelfGuard.server'
@@ -130,11 +131,12 @@ function waVars(s: DocState, ctx: { invoiceId: string; attemptId?: string | null
   const h = rev?.document?.header || {}
   const c = s.bundle.client
   const grand = rev ? Math.round(Number(rev.grand_total || 0) * 100) : Math.round(Number(s.bundle.money?.grand || 0) * 100)
-  const dep = ((rev?.document?.installments || []) as any[])[0]
+  const face = clientFace(s), excl = !!face?.totals?.excl_fl_tax      // quote não aprovada: total sem FL tax, com a nota (25/12/2026)
+  const dep = ((face?.installments || []) as any[])[0]
   const att = ctx.attemptId ? s.attempts.find(a => a.id === ctx.attemptId) : [...s.attempts].reverse().find(a => a.status === 'SUCCEEDED' || a.status === 'PROCESSING')
   return {
     code: S(h.display_code || s.bundle.invoice.invoice_code || ''), car: S(h.car || ''), client: S(c?.name || ''), first: S(firstName(c?.name)),
-    total: moneyCents(grand, lang), channel: S(rev?.sent_channel || ''), until: s.terms?.valid_until ? fmtDay(s.terms.valid_until, lang) : '',
+    total: excl ? `${moneyCents(Math.round(Number(face.totals.grand) * 100), lang)} ${t(lang, 'excl_fl_tax')}` : moneyCents(grand, lang), channel: S(rev?.sent_channel || ''), until: s.terms?.valid_until ? fmtDay(s.terms.valid_until, lang) : '',
     deposit: dep ? moneyCents(Number(dep.amount_cents), lang) : '', amount: att ? moneyCents(Number(att.amount_cents), lang) : '',
     method: S(att?.rail === 'us_bank_account' ? 'ACH' : att?.rail || ''), signer: S(s.approvalOnLive?.signer_name || ''),
     docUrl: `${PUBLIC_BASE}/doc/${ctx.invoiceId}`, link, test: !!s.liveLink?.is_test || s.isTest, lang,

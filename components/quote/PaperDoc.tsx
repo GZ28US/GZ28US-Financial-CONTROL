@@ -170,15 +170,15 @@ export default function PaperDoc({ doc, plan, lang, isInvoice, images }: { doc: 
             <table className="pi-totals-tbl"><tbody>
               <tr className="pi-psrow"><td>{T.itemsServices}</td><td className="r">{money(Number(tot.subtotal ?? itemsTotal + servicesTotal), lang)}</td></tr>
               {Number(tot.discount) > 0 && <tr className="pi-discrow"><td>{t(lang, 'discount')} ({tot.discount_pct}%)</td><td className="r">— {money(tot.discount, lang)}</td></tr>}
-              {tot.taxable
+              {tot.excl_fl_tax ? null : tot.taxable
                 ? <tr className="pi-psrow"><td>{t(lang, 'fl_tax')}</td><td className="r">{money(tot.fl_tax, lang)}</td></tr>
                 : ['EXPORT', 'OUT_OF_STATE', 'OVERRIDE_EXEMPT'].includes(String(tot.fl_status || '')) && <tr className="pi-psrow"><td>{T.exempt}</td><td className="r">—</td></tr>}
-              <tr className="pi-grandrow"><td>{T.grand}</td><td className="r">{money(Number(tot.grand || 0), lang)}</td></tr>
+              <tr className="pi-grandrow"><td>{T.grand}{tot.excl_fl_tax && <div style={{ fontSize: 9 }}>{t(lang, 'excl_fl_tax')}</div>}</td><td className="r">{money(Number(tot.grand || 0), lang)}</td></tr>
             </tbody></table>
           </div>
 
           {plan.length > 0 && <div className="pi-sec">
-            <div className="pi-sec-title">{T.plan}</div>
+            <div className="pi-sec-title">{T.plan}{tot.excl_fl_tax ? ` — ${t(lang, 'excl_fl_tax')}` : ''}</div>
             <table className="pi-table">
               <thead><tr><th style={{ width: '6%' }}>#</th><th style={{ width: '54%' }}>{T.desc}</th><th style={{ width: '20%' }}>{T.due}</th><th className="r" style={{ width: '20%' }}>{T.amount}</th></tr></thead>
               <tbody>

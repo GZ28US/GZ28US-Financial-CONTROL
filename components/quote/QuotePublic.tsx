@@ -302,7 +302,8 @@ function SignCard({ d, T, busy, call, flash, errMsg, setD, grand, lang }: { d: D
       <input value={gate} onChange={e => setGate(e.target.value)} placeholder={d.gate.hint?.kind === 'phone' ? T('gate_phone_ph') : T('gate_email_ph')}
         inputMode={d.gate.hint?.kind === 'phone' ? 'numeric' : 'email'} className="w-full bg-black border border-gray-700 rounded-lg px-3 min-h-[44px] text-white" /></div>}
     {otp.ui}
-    <button disabled={busy} onClick={sign} className="w-full min-h-[56px] rounded-xl bg-emerald-500 text-black font-bold disabled:opacity-60">{T('approve_btn', { amount: money(grand, lang) })}</button>
+    {d.document?.totals?.excl_fl_tax && <p className="text-sm text-gray-300 mb-2">{T('excl_fl_tax_sign')}</p>}
+    <button disabled={busy} onClick={sign} className="w-full min-h-[56px] rounded-xl bg-emerald-500 text-black font-bold disabled:opacity-60">{T('approve_btn', { amount: money(grand, lang) + (d.document?.totals?.excl_fl_tax ? ` ${T('excl_fl_tax')}` : '') })}</button>
     <button onClick={() => setOpen(false)} className="text-xs text-gray-500 mt-2 underline min-h-[44px]">{T('not_now')}</button>
   </Card>
 }

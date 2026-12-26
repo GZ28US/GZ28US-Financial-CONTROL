@@ -380,7 +380,7 @@ export default function ViewInvoicePage() {
       // on every report, always.
       const promisedLine = isValidDate(invoice.expected_conclusion_date) && !isValidDate(invoice.conclusion_date)
         ? `\n🗓 PROMISED TO: *${formatDate(invoice.expected_conclusion_date)}*` : ''
-      const head = `*GZ28 V8 SpeedShop*\n${isClient ? 'Shopping ' : ''}${docNoun} ${invoice.invoice_code}${ownerLbl ? ` — ${ownerLbl}` : ''}\nGrand Total: *${formatUSD(grandTotal)}*${promisedLine}`
+      const head = `*GZ28 V8 SpeedShop*\n${isClient ? 'Shopping ' : ''}${docNoun} ${invoice.invoice_code}${ownerLbl ? ` — ${ownerLbl}` : ''}\nGrand Total: *${formatUSD(clientTotal)}*${exclFlTax ? ' Excl. FL Tax' : ''}${promisedLine}`
       const markupLine = `MarkUp: *${formatUSD(finalProfit)} / ${finalProfitPct.toFixed(1)}%*`
       // CLIENTE vê só o VALOR EM ABERTO (Márcio, 30/09/2026: «Substitua o Grand Total somente pelo
       // valor em aberto… msgs pro cliente both apps»): Grand Total − incomes QUITADAS (paid_at).
@@ -526,6 +526,9 @@ export default function ViewInvoicePage() {
   const hasDiscount = (invoice.global_discount || 0) > 0
   const globalDiscountAmount = money.discount
   const grandTotal = money.grand
+  // QUOTE PARA O CLIENTE SEM FL TAX (Márcio 25/12/2026): impressão, PDF e legenda mostram o subtotal com «Excl. FL Tax»; a tela interna segue inteira.
+  const exclFlTax = !!invoice?.is_quote && money.taxable && money.tax > 0
+  const clientTotal = exclFlTax ? Math.round((money.subtotal - money.discount) * 100) / 100 : grandTotal
   // Match the edit page exactly: income counts only payments explicitly marked
   // PAID (paid_at), and the Florida parts tax is itself an expense GZ28 owes —
   // included in both the global and paid expense totals.
@@ -795,10 +798,10 @@ export default function ViewInvoicePage() {
                 <tbody>
                   <tr className="pi-psrow"><td>{T.itemsServices}</td><td className="r">{formatUSD(partsAndServicesTotal)}</td></tr>
                   {hasDiscount && <tr className="pi-discrow"><td>{T.discount} ({invoice.global_discount}%)</td><td className="r">— {formatUSD(globalDiscountAmount)}</td></tr>}
-                  {money.taxable
+                  {exclFlTax ? null : money.taxable
                     ? <tr className="pi-psrow"><td>{T.flTax} ({FL_TAX_RATE_LABEL})</td><td className="r">{formatUSD(floridaTaxesAmount)}</td></tr>
                     : (money.status === 'EXPORT' || money.status === 'OUT_OF_STATE' || money.status === 'OVERRIDE_EXEMPT') && <tr className="pi-psrow"><td>{T.flExempt}</td><td className="r">—</td></tr>}
-                  <tr className="pi-grandrow"><td>{T.grand}</td><td className="r">{formatUSD(grandTotal)}</td></tr>
+                  <tr className="pi-grandrow"><td>{T.grand}{exclFlTax && <div style={{ fontSize: 9 }}>Excl. FL Tax</div>}</td><td className="r">{formatUSD(clientTotal)}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -825,7 +828,7 @@ export default function ViewInvoicePage() {
                     </tr>
                   ))}
                   <tr className="pi-pay-subtotal"><td colSpan={3} className="r">{T.totalPaidL}</td><td className="r">{formatUSD(totalPaid)}</td>{hasBrlIncome && <td className="r">{`R$ ${totalPaidBrl.toFixed(2)}`}</td>}</tr>
-                  <tr className="pi-balance"><td colSpan={3} className="r">{T.balance}</td><td className="r">{balance === 0 ? '$ —' : formatUSD(balance)}</td>{hasBrlIncome && <td className="r"></td>}</tr>
+                  <tr className="pi-balance"><td colSpan={3} className="r">{T.balance}</td><td className="r">{totalPaid - clientTotal === 0 ? '$ —' : formatUSD(totalPaid - clientTotal)}</td>{hasBrlIncome && <td className="r"></td>}</tr>
                 </tbody>
               </table>
             </div>}
@@ -1107,7 +1110,7 @@ export default function ViewInvoicePage() {
           <div className={sectionClass}>
             <div className={rowClass}><span className={labelClass}>ITEMS + SERVICES TOTAL</span><span className="font-bold">{formatUSD(partsAndServicesTotal)}</span></div>
             {hasDiscount && <div className={rowClass}><span className={labelClass}>GLOBAL DISCOUNT ({invoice.global_discount}%)</span><span className="font-bold text-red-400">- {formatUSD(globalDiscountAmount)}</span></div>}
-            <div className={rowClass}><span className={labelClass}>FL SALES TAX{money.taxable ? ` (${FL_TAX_RATE_LABEL})` : ''} <span className="text-gray-500 font-normal text-sm">· {FL_TAX_STATUS_LABEL[money.status]}</span></span><span className={`font-bold ${money.taxable ? '' : 'text-gray-500'}`}>{money.taxable ? formatUSD(floridaTaxesAmount) : 'EXEMPT'}</span></div>
+            <div className={rowClass}><span className={labelClass}>FL SALES TAX{money.taxable ? ` (${FL_TAX_RATE_LABEL})` : ''} <span className="text-gray-500 font-normal text-sm">· {FL_TAX_STATUS_LABEL[money.status]}{exclFlTax ? ' · NOT SHOWN TO THE CLIENT ON THE QUOTE (Excl. FL Tax)' : ''}</span></span><span className={`font-bold ${money.taxable ? '' : 'text-gray-500'}`}>{money.taxable ? formatUSD(floridaTaxesAmount) : 'EXEMPT'}</span></div>
             <div className="px-4 py-3 flex justify-between"><span className="font-bold text-xl">GRAND TOTAL</span><span className="text-3xl font-bold">{formatUSD(grandTotal)}</span></div>
           </div>
 

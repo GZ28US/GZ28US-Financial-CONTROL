@@ -247,10 +247,11 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
   const PS = { fillColor: C.ps, fontStyle: 'bold' as const }
   const tb: any[] = [[cell(T.itemsServices, PS), cell(money(Number(tot.subtotal ?? (Number(tot.parts || 0) + Number(tot.services || 0))), lang), { ...R, ...PS })]]
   if (Number(tot.discount) > 0) tb.push([cell(`${t(lang, 'discount')} (${tot.discount_pct}%)`, { ...PS, textColor: C.red }), cell(`- ${money(tot.discount, lang)}`, { ...R, ...PS, textColor: C.red })])
-  if (tot.taxable) tb.push([cell(t(lang, 'fl_tax'), PS), cell(money(tot.fl_tax, lang), { ...R, ...PS })])
+  if (tot.excl_fl_tax) { /* quote: sem valor de imposto; a nota vai no total */ }
+  else if (tot.taxable) tb.push([cell(t(lang, 'fl_tax'), PS), cell(money(tot.fl_tax, lang), { ...R, ...PS })])
   else if (['EXPORT', 'OUT_OF_STATE', 'OVERRIDE_EXEMPT'].includes(String(tot.fl_status || ''))) tb.push([cell(lang === 'pt' ? 'Isento de imposto sobre vendas da Flórida' : 'Florida sales tax exempt', PS), cell('-', { ...R, ...PS })])
   const G = { fillColor: C.navy, textColor: C.gold, fontStyle: 'bold' as const, fontSize: px(11), cellPadding: { top: px(5), bottom: px(5), left: px(6), right: px(6) } }
-  tb.push([cell(t(lang, 'grand_total'), G), cell(money(Number(tot.grand || 0), lang), { ...R, ...G })])
+  tb.push([cell(t(lang, 'grand_total') + (tot.excl_fl_tax ? `\n${t(lang, 'excl_fl_tax')}` : ''), G), cell(money(Number(tot.grand || 0), lang), { ...R, ...G })])
   const totW = px(250) * 1.25
   autoTable(pdf, { ...tableBase(), startY: y, margin: { left: k.W - M - totW, right: M, top: M, bottom: M + 14 }, tableWidth: totW,
     styles: { ...tableBase().styles, lineWidth: 0 }, alternateRowStyles: {}, body: tb, columnStyles: { 0: { cellWidth: totW * 0.6 }, 1: { cellWidth: totW * 0.4 } },
@@ -265,7 +266,7 @@ export function revisionPdf(o: { document: any; seq: number; sha256: string; app
     const body: any[] = inst.map((i: any) => [cell(String(i.seq)), cell(i.label_text || i.label_key), cell(dueOf(i)),
       cell(moneyCents(i.amount_cents, lang) + (o.incomesPaid?.[i.seq] ? ` · ${t(lang, 'paid')}` : ''), R)])
     const sum = inst.reduce((s: number, i: any) => s + (Number(i.amount_cents) || 0), 0)
-    body.push([cell(T.planTotal, { ...R, ...SUB }, 3), cell(moneyCents(sum, lang), { ...R, ...SUB })])
+    body.push([cell(T.planTotal + (tot.excl_fl_tax ? ` (${t(lang, 'excl_fl_tax')})` : ''), { ...R, ...SUB }, 3), cell(moneyCents(sum, lang), { ...R, ...SUB })])
     autoTable(pdf, { ...tableBase(), startY: y,
       head: [['#', T.desc, T.due, cell(T.amount, R)].map(c => typeof c === 'string' ? pdfText(c.toUpperCase()) : { ...c, content: c.content.toUpperCase() })],
       body, columnStyles: { 0: { cellWidth: k.CW * 0.06 }, 1: { cellWidth: k.CW * 0.54 }, 2: { cellWidth: k.CW * 0.20 }, 3: { cellWidth: k.CW * 0.20 } } })

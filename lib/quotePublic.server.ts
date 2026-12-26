@@ -15,6 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { settingOn, readSetting } from './appSettings.server'
 import { stripeMode } from './stripe.server'
 import { termsSha256, type DocState } from './quoteDoc.server'
+import { clientFace } from './quoteFace.server'
 import { TERMS_TEXT, FL_ESTIMATE_TEXT, type Lang } from './quoteStrings'
 import { orlandoDay } from './orlando'
 import { isQuote } from './invoiceStage'
@@ -166,7 +167,7 @@ export const normEmail = (e: string) => e.normalize('NFKC').trim().toLowerCase()
 // ── the client DTO (never base_cost, expenses, markup, grade, phone, e-mail, other invoices) ───────────────────────────
 export function publicDto(s: DocState, link: { id: string; gate: string; gate_tier: string | null; is_test: boolean }, opts: { rails: string[]; payOk: boolean; inApp: boolean; gateOk: boolean }) {
   const live = s.live
-  const doc = live?.document || null
+  const doc = clientFace(s)            // quote não aprovada: sem valor de FL tax (lib/quoteFace.server, 25/12/2026)
   const lang: Lang = (s.terms?.language || 'en') as Lang
   const ap = s.approvalOnLive
   const client = s.bundle.client

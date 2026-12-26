@@ -89,7 +89,8 @@ export default function QuoteStaffPanel({ invoiceId, reloadKey, onChanged }: { i
           {s.liveLink?.gate === 'CONTACT' ? ` · gate ${s.liveLink.gate_tier === 'PHONE4' ? 'phone' : 'e-mail'}` : ''} · Stripe {s.stripeMode || 'off'}
         </div>
         <div className="mt-3 flex items-end justify-between">
-          <div><div className="text-xs text-gray-400">GRAND TOTAL</div><div className="text-2xl font-bold">{usd(s.money?.grand)}</div></div>
+          <div><div className="text-xs text-gray-400">GRAND TOTAL</div><div className="text-2xl font-bold">{usd(s.money?.grand)}</div>
+            {isQuote && s.money?.taxable && s.money?.tax > 0 && <div className="text-xs text-amber-300">client sees {usd(s.money.subtotal - s.money.discount)} Excl. FL Tax · tax {usd(s.money.tax)} not shown on the quote</div>}</div>
           {!isQuote && <div className="text-right text-sm"><div className="text-emerald-400">received {usd(s.received)}</div><div className="text-amber-300">open {usd(s.openBalance)}</div>
             {inv.expected_conclusion_date && <div className="text-xs text-gray-300">🗓 PROMISED TO {fmtDay(String(inv.expected_conclusion_date).slice(0, 10))}</div>}</div>}
         </div>
